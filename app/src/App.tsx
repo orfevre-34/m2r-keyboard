@@ -41,7 +41,7 @@ import {
   sensorBindingToLivePayload,
   studioSnapshotToKeymapLayers,
 } from "./data/m2rLayout";
-import m2rIconUrl from "./assets/m2r-icon.svg";
+import { M2rIcon } from "./components/M2rIcon";
 import { BatteryView } from "./views/BatteryView";
 import { TrackballView } from "./views/TrackballView";
 import { EncoderView } from "./views/EncoderView";
@@ -860,7 +860,7 @@ export function App() {
       <aside className="sidebar" aria-label="ナビゲーション">
         <div className="brand-header">
           <h1 className="brand-title">
-            <img src={m2rIconUrl} alt="" className="brand-mark-img" width={26} height={26} />
+            <M2rIcon className="brand-mark-img" width={26} height={26} />
             M2R Console
           </h1>
           <span

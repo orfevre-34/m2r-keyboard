@@ -159,7 +159,7 @@ mod win_widget {
     static SHARED: OnceLock<Arc<SharedWidget>> = OnceLock::new();
 
     /// Windows のタスクバーがライトテーマか判定する (SystemUsesLightTheme)
-    fn is_windows_taskbar_light() -> bool {
+    pub(super) fn is_windows_taskbar_light() -> bool {
         let mut value: u32 = 0;
         let mut size: u32 = std::mem::size_of::<u32>() as u32;
         let status = unsafe {
@@ -1033,5 +1033,17 @@ mod tests {
 
         st.enabled = false;
         assert_eq!(format_menubar_title(&st), "");
+    }
+}
+
+/// 現在のタスクバーがライトテーマかを返す（トレイアイコンの明暗切替に使用）
+pub fn is_taskbar_light() -> bool {
+    #[cfg(windows)]
+    {
+        win_widget::is_windows_taskbar_light()
+    }
+    #[cfg(not(windows))]
+    {
+        true
     }
 }

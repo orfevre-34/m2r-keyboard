@@ -19,10 +19,22 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
-use widget::{start_taskbar_widget, update_taskbar_widget, WidgetAction, WidgetRenderState};
+use widget::{
+    is_taskbar_light, start_taskbar_widget, update_taskbar_widget, WidgetAction, WidgetRenderState,
+};
 use zmk_config::{KeymapLayer, ZmkConfigBundle};
 
 const MAX_HISTORY: usize = 120;
+const TRAY_ID: &str = "main-tray";
+
+/// OS のタスクバーテーマ（ライト／ダーク）に応じたモノクロアウトラインのトレイアイコンを返す
+fn tray_icon_for_theme(light_taskbar: bool) -> tauri::image::Image<'static> {
+    if light_taskbar {
+        tauri::include_image!("icons/tray-light.png")
+    } else {
+        tauri::include_image!("icons/tray-dark.png")
+    }
+}
 
 struct AppState {
     settings: Mutex<AppSettings>,
@@ -921,8 +933,9 @@ pub fn run() {
             let menu = Menu::with_items(app, &[&item_open, &item_hud, &item_refresh, &item_quit])?;
 
             let st_tray = app_state.clone();
-            let mut tray_builder = TrayIconBuilder::with_id("main-tray")
-                .icon(app.default_window_icon().unwrap().clone())
+            let initial_tray_light = is_taskbar_light();
+            let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
+                .icon(tray_icon_for_theme(initial_tray_light))
                 .tooltip("M2R Console")
                 .menu(&menu)
                 .on_menu_event(move |app, event| match event.id().as_ref() {
@@ -946,6 +959,7 @@ pub fn run() {
                     &KeyboardStatus::default(),
                 ));
                 tray_builder = tray_builder
+                    .icon_as_template(true)
                     .title(initial_title)
                     .show_menu_on_left_click(true);
             }
@@ -992,11 +1006,19 @@ pub fn run() {
                 },
             );
 
-            // バックグラウンド BLE バッテリー定期ポーリング
+            // バックグラウンド BLE バッテリー定期ポーリング（併せて OS タスクバーテーマ変化へトレイアイコンを追従）
             let h_poll = handle.clone();
             let st_poll = app_state.clone();
             tauri::async_runtime::spawn(async move {
+                let mut last_tray_light = initial_tray_light;
                 loop {
+                    let cur_tray_light = is_taskbar_light();
+                    if cur_tray_light != last_tray_light {
+                        if let Some(tray) = h_poll.tray_by_id(TRAY_ID) {
+                            let _ = tray.set_icon(Some(tray_icon_for_theme(cur_tray_light)));
+                        }
+                        last_tray_light = cur_tray_light;
+                    }
                     let _ = poll_once(h_poll.clone(), st_poll.clone()).await;
                     let interval = st_poll.settings.lock().unwrap().poll_interval_sec.max(10);
                     tokio::time::sleep(std::time::Duration::from_secs(interval)).await;
