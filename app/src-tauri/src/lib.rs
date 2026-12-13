@@ -15,7 +15,9 @@ use std::sync::{Arc, Mutex};
 use studio::{StudioBinding, StudioSnapshot};
 use updater::AppUpdateInfo;
 use tauri::menu::{Menu, MenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+#[cfg(not(target_os = "macos"))]
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use widget::{start_taskbar_widget, update_taskbar_widget, WidgetAction, WidgetRenderState};
 use zmk_config::{KeymapLayer, ZmkConfigBundle};
@@ -26,9 +28,9 @@ struct AppState {
     settings: Mutex<AppSettings>,
     status: Mutex<KeyboardStatus>,
     history: Mutex<VecDeque<BatteryHistoryPoint>>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     studio: tokio::sync::Mutex<Option<studio::StudioSession>>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     layer_sub: tokio::sync::Mutex<Option<ble::LayerSubscription>>,
     active_layer: Mutex<u8>,
     building: Mutex<bool>,
@@ -178,12 +180,18 @@ fn broadcast_keymap_preview(app: AppHandle, layers: Vec<KeymapLayer>) {
 fn sync_widget_and_emit(app: &AppHandle, state: &AppState) {
     let cfg = state.settings.lock().unwrap().clone();
     let st = state.status.lock().unwrap().clone();
-    update_taskbar_widget(WidgetRenderState::from_parts(&cfg, &st));
+    let render_state = WidgetRenderState::from_parts(&cfg, &st);
+    #[cfg(target_os = "macos")]
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let title = widget::format_menubar_title(&render_state);
+        let _ = tray.set_title(Some(title));
+    }
+    update_taskbar_widget(render_state);
     let _ = app.emit("keyboard-status", &st);
 }
 
 async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, status: &mut KeyboardStatus) {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         if !status.connected || status.device_id.is_empty() {
             let mut guard = state.layer_sub.lock().await;
@@ -280,7 +288,7 @@ async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, statu
             }
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (app, state, status);
     }
@@ -384,7 +392,7 @@ async fn send_control_and_refresh(
     }
 
     // 既存購読ハンドルが開いていればそれを再利用して制御コマンドを送る
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let sent_via_sub = {
         let guard = state.layer_sub.lock().await;
         if let Some(sub) = guard.as_ref() {
@@ -397,7 +405,7 @@ async fn send_control_and_refresh(
             None
         }
     };
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let sent_via_sub: Option<Result<(), String>> = None;
 
     match sent_via_sub {
@@ -475,7 +483,7 @@ async fn write_encoder_payload(state: &Arc<AppState>, payload: Vec<u8>) -> Resul
         return Err("接続先の BLE デバイスが見つかりません。先にバッテリー更新を実行してください。".into());
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let sent_via_sub = {
         let guard = state.layer_sub.lock().await;
         if let Some(sub) = guard.as_ref() {
@@ -488,7 +496,7 @@ async fn write_encoder_payload(state: &Arc<AppState>, payload: Vec<u8>) -> Resul
             None
         }
     };
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let sent_via_sub: Option<Result<(), String>> = None;
 
     match sent_via_sub {
@@ -508,7 +516,7 @@ async fn read_encoder_live_inner(state: &Arc<AppState>) -> Result<EncoderLiveSta
         return Err("接続先の BLE デバイスが見つかりません。先にバッテリー更新を実行してください。".into());
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let read_via_sub = {
         let guard = state.layer_sub.lock().await;
         if let Some(sub) = guard.as_ref() {
@@ -521,7 +529,7 @@ async fn read_encoder_live_inner(state: &Arc<AppState>) -> Result<EncoderLiveSta
             None
         }
     };
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let read_via_sub: Option<Result<EncoderLiveState, String>> = None;
 
     match read_via_sub {
@@ -599,7 +607,7 @@ async fn studio_connect(
         return Err("現在は USB 出力モードのため ZMK Studio (BLE) に接続できません。出力先を BLE へ切り替えてから接続してください。".into());
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         // 古いセッションを先に閉じて CCCD / イベント購読の競合を防ぐ
         {
@@ -615,15 +623,15 @@ async fn studio_connect(
         *guard = Some(session);
         Ok(snap)
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
-        Err("ZMK Studio BLE は Windows のみ対応しています。".into())
+        Err("ZMK Studio BLE はこのプラットフォームに未対応です。".into())
     }
 }
 
 #[tauri::command]
 async fn studio_refresh(state: State<'_, Arc<AppState>>) -> Result<StudioSnapshot, String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         let mut guard = state.studio.lock().await;
         let session = guard
@@ -631,8 +639,9 @@ async fn studio_refresh(state: State<'_, Arc<AppState>>) -> Result<StudioSnapsho
             .ok_or_else(|| "ZMK Studio に接続されていません。".to_string())?;
         session.fetch_snapshot().await
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
+        let _ = state;
         Err("Unsupported platform".into())
     }
 }
@@ -644,7 +653,7 @@ async fn studio_set_binding(
     key_position: i32,
     binding: StudioBinding,
 ) -> Result<(), String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         let mut guard = state.studio.lock().await;
         let session = guard
@@ -652,15 +661,16 @@ async fn studio_set_binding(
             .ok_or_else(|| "ZMK Studio に接続されていません。".to_string())?;
         session.set_binding(layer_id, key_position, &binding).await
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
+        let _ = (state, layer_id, key_position, binding);
         Err("Unsupported platform".into())
     }
 }
 
 #[tauri::command]
 async fn studio_save(state: State<'_, Arc<AppState>>) -> Result<(), String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         let mut guard = state.studio.lock().await;
         let session = guard
@@ -668,15 +678,16 @@ async fn studio_save(state: State<'_, Arc<AppState>>) -> Result<(), String> {
             .ok_or_else(|| "ZMK Studio に接続されていません。".to_string())?;
         session.save_changes().await
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
+        let _ = state;
         Err("Unsupported platform".into())
     }
 }
 
 #[tauri::command]
 async fn studio_discard(state: State<'_, Arc<AppState>>) -> Result<(), String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         let mut guard = state.studio.lock().await;
         let session = guard
@@ -684,8 +695,9 @@ async fn studio_discard(state: State<'_, Arc<AppState>>) -> Result<(), String> {
             .ok_or_else(|| "ZMK Studio に接続されていません。".to_string())?;
         session.discard_changes().await
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
+        let _ = state;
         Err("Unsupported platform".into())
     }
 }
@@ -816,7 +828,15 @@ fn open_release_page(url: String) -> Result<(), String> {
             .map_err(|e| format!("ブラウザの起動に失敗しました: {e}"))?;
         Ok(())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| format!("ブラウザの起動に失敗しました: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = url;
         Err("Unsupported platform".into())
@@ -878,20 +898,20 @@ pub fn run() {
         settings: Mutex::new(initial_settings.clone()),
         status: Mutex::new(KeyboardStatus::default()),
         history: Mutex::new(VecDeque::with_capacity(MAX_HISTORY)),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         studio: tokio::sync::Mutex::new(None),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         layer_sub: tokio::sync::Mutex::new(None),
         active_layer: Mutex::new(0),
         building: Mutex::new(false),
     });
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(app_state.clone())
         .setup(move |app| {
             let handle = app.handle().clone();
 
-            // システムトレイ構築
+            // システムトレイ / macOS メニューバー構築
             let item_open = MenuItem::with_id(app, "open", "M2R Console を開く", true, None::<&str>)?;
             let item_hud =
                 MenuItem::with_id(app, "hud", "キーマップ HUD 表示 (ホイール押下)", true, None::<&str>)?;
@@ -901,7 +921,7 @@ pub fn run() {
             let menu = Menu::with_items(app, &[&item_open, &item_hud, &item_refresh, &item_quit])?;
 
             let st_tray = app_state.clone();
-            let _tray = TrayIconBuilder::new()
+            let mut tray_builder = TrayIconBuilder::with_id("main-tray")
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("M2R Console")
                 .menu(&menu)
@@ -917,8 +937,22 @@ pub fn run() {
                     }
                     "quit" => app.exit(0),
                     _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
+                });
+
+            #[cfg(target_os = "macos")]
+            {
+                let initial_title = widget::format_menubar_title(&WidgetRenderState::from_parts(
+                    &initial_settings,
+                    &KeyboardStatus::default(),
+                ));
+                tray_builder = tray_builder
+                    .title(initial_title)
+                    .show_menu_on_left_click(true);
+            }
+
+            #[cfg(not(target_os = "macos"))]
+            {
+                tray_builder = tray_builder.on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
@@ -927,8 +961,10 @@ pub fn run() {
                     {
                         toggle_main_window(tray.app_handle());
                     }
-                })
-                .build(app)?;
+                });
+            }
+
+            let _tray = tray_builder.build(app)?;
 
             // BatteryHub 方式のネイティブ タスクバーウィジェットを起動
             let h_widget = handle.clone();
@@ -1026,6 +1062,17 @@ pub fn run() {
             install_app_update,
             open_release_page,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running M2R Console");
+        .build(tauri::generate_context!())
+        .expect("error while building M2R Console");
+
+    app.run(|app_handle, event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = event {
+            show_main_window(app_handle);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (app_handle, event);
+        }
+    });
 }

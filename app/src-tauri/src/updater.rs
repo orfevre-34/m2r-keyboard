@@ -1,5 +1,5 @@
 //! GitHub Releases から M2R Console の最新バージョンを確認し、
-//! Windows NSIS インストーラをダウンロードしてサイレント上書き更新・自動再起動する。
+//! Windows (.exe) / macOS (.dmg) インストーラをダウンロードして自動上書き更新・再起動する。
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -85,14 +85,34 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
     }
 }
 
-/// ダウンロード先 URL が公式リポジトリのリリース資産 (.exe) であることを検証する
+#[cfg(windows)]
+const CURL_BIN: &str = "curl.exe";
+#[cfg(not(windows))]
+const CURL_BIN: &str = "curl";
+
+fn is_supported_installer_ext(lower: &str) -> bool {
+    #[cfg(windows)]
+    {
+        lower.ends_with(".exe")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        lower.ends_with(".dmg")
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        lower.ends_with(".exe") || lower.ends_with(".dmg")
+    }
+}
+
+/// ダウンロード先 URL が公式リポジトリのリリース資産 (.exe / .dmg) であることを検証する
 pub fn validate_installer_url(url: &str) -> Result<(), String> {
     if !url.starts_with(ALLOWED_DOWNLOAD_PREFIX) {
         return Err("許可されていないダウンロード元 URL です。".into());
     }
     let lower = url.to_ascii_lowercase();
-    if !lower.ends_with(".exe") {
-        return Err("インストーラ URL が .exe ではありません。".into());
+    if !is_supported_installer_ext(&lower) {
+        return Err("この OS 向けのインストーラ URL ではありません。".into());
     }
     if url.contains("..") || url.contains('"') || url.contains('\'') || url.contains('`') {
         return Err("インストーラ URL に不正な文字が含まれています。".into());
@@ -107,7 +127,7 @@ fn sanitize_installer_name(name: &str) -> Result<String, String> {
         .and_then(|n| n.to_str())
         .ok_or_else(|| "不正なインストーラファイル名です。".to_string())?;
     if base.is_empty()
-        || !base.to_ascii_lowercase().ends_with(".exe")
+        || !is_supported_installer_ext(&base.to_ascii_lowercase())
         || base.contains("..")
         || base.contains('\\')
         || base.contains('/')
@@ -115,6 +135,49 @@ fn sanitize_installer_name(name: &str) -> Result<String, String> {
         return Err("不正なインストーラファイル名です。".into());
     }
     Ok(base.to_string())
+}
+
+fn select_platform_installer(assets: &[GithubAsset]) -> Option<&GithubAsset> {
+    #[cfg(windows)]
+    {
+        assets
+            .iter()
+            .find(|a| {
+                let low = a.name.to_ascii_lowercase();
+                low.ends_with("-setup.exe") && validate_installer_url(&a.browser_download_url).is_ok()
+            })
+            .or_else(|| {
+                assets.iter().find(|a| {
+                    let low = a.name.to_ascii_lowercase();
+                    low.ends_with(".exe") && validate_installer_url(&a.browser_download_url).is_ok()
+                })
+            })
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let arch_patterns: &[&str] = if cfg!(target_arch = "aarch64") {
+            &["aarch64.dmg", "arm64.dmg", "universal.dmg"]
+        } else {
+            &["x64.dmg", "x86_64.dmg", "universal.dmg"]
+        };
+        for pat in arch_patterns {
+            if let Some(found) = assets.iter().find(|a| {
+                let low = a.name.to_ascii_lowercase();
+                low.ends_with(pat) && validate_installer_url(&a.browser_download_url).is_ok()
+            }) {
+                return Some(found);
+            }
+        }
+        assets.iter().find(|a| {
+            let low = a.name.to_ascii_lowercase();
+            low.ends_with(".dmg") && validate_installer_url(&a.browser_download_url).is_ok()
+        })
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = assets;
+        None
+    }
 }
 
 /// GitHub Releases latest JSON を AppUpdateInfo に変換する
@@ -128,20 +191,7 @@ pub fn parse_github_release_json(json: &str, current: &str) -> Result<AppUpdateI
         .trim_start_matches(['v', 'V'])
         .to_string();
 
-    // NSIS セットアップ exe を優先的に選択（.uf2 等のファームウェアは除外）
-    let installer = rel
-        .assets
-        .iter()
-        .find(|a| {
-            let low = a.name.to_ascii_lowercase();
-            low.ends_with("-setup.exe") && validate_installer_url(&a.browser_download_url).is_ok()
-        })
-        .or_else(|| {
-            rel.assets.iter().find(|a| {
-                let low = a.name.to_ascii_lowercase();
-                low.ends_with(".exe") && validate_installer_url(&a.browser_download_url).is_ok()
-            })
-        });
+    let installer = select_platform_installer(&rel.assets);
 
     let has_update = is_newer_version(current, &latest_ver);
     let release_notes = rel
@@ -156,7 +206,7 @@ pub fn parse_github_release_json(json: &str, current: &str) -> Result<AppUpdateI
         if installer.is_some() {
             format!("新しいバージョン v{latest_ver} が利用可能です。")
         } else {
-            format!("v{latest_ver} が公開されていますが、Windows インストーラが見つかりません。")
+            format!("v{latest_ver} が公開されていますが、この OS 向けのインストーラが見つかりません。")
         }
     } else {
         format!("最新バージョン (v{current}) を使用中です。")
@@ -182,7 +232,7 @@ pub async fn check_app_update() -> Result<AppUpdateInfo, String> {
     let current = current_version();
     let user_agent = format!("m2r-console/{current}");
 
-    let mut cmd = tokio::process::Command::new("curl.exe");
+    let mut cmd = tokio::process::Command::new(CURL_BIN);
     cmd.args([
         "-sSL",
         "--max-time",
@@ -258,7 +308,7 @@ pub async fn download_installer(
         .ok_or_else(|| "一時パスの変換に失敗しました。".to_string())?;
 
     let user_agent = format!("m2r-console/{}", current_version());
-    let mut cmd = tokio::process::Command::new("curl.exe");
+    let mut cmd = tokio::process::Command::new(CURL_BIN);
     cmd.args([
         "-fsSL",
         "--max-time",
@@ -359,9 +409,75 @@ Remove-Item -Force '{installer}' -ErrorAction SilentlyContinue
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn spawn_silent_installer_and_relaunch(installer_path: &Path) -> Result<(), String> {
+    let pid = std::process::id();
+    let current_exe = std::env::current_exe()
+        .map_err(|e| format!("現在の実行ファイルパスを取得できません: {e}"))?;
+
+    // .app バンドル内から実行中ならそのパスを上書き対象にする（そうでなければ /Applications/M2R Console.app）
+    let target_app = current_exe
+        .ancestors()
+        .find(|p| p.extension().and_then(|e| e.to_str()) == Some("app"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/Applications/M2R Console.app"));
+
+    let script_path = installer_path
+        .parent()
+        .unwrap_or_else(|| Path::new("/tmp"))
+        .join("apply-update.sh");
+
+    let script = r#"#!/bin/sh
+PID="$1"
+DMG="$2"
+TARGET_APP="$3"
+MNT="$(mktemp -d /tmp/m2r-update-mnt.XXXXXX)"
+
+i=0
+while [ "$i" -lt 50 ]; do
+  if ! kill -0 "$PID" 2>/dev/null; then
+    break
+  fi
+  sleep 0.2
+  i=$((i + 1))
+done
+
+if hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MNT" >/dev/null 2>&1; then
+  SRC_APP="$(find "$MNT" -maxdepth 2 -name '*.app' -print -quit)"
+  if [ -n "$SRC_APP" ] && [ -d "$SRC_APP" ]; then
+    rm -rf "$TARGET_APP"
+    ditto "$SRC_APP" "$TARGET_APP"
+    xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
+  fi
+  hdiutil detach "$MNT" -quiet 2>/dev/null || hdiutil detach "$MNT" -force -quiet 2>/dev/null || true
+fi
+rmdir "$MNT" 2>/dev/null || true
+rm -f "$DMG"
+if [ -d "$TARGET_APP" ]; then
+  open -a "$TARGET_APP"
+fi
+"#;
+
+    std::fs::write(&script_path, script)
+        .map_err(|e| format!("更新スクリプトの作成に失敗しました: {e}"))?;
+
+    std::process::Command::new("/bin/sh")
+        .arg(&script_path)
+        .arg(pid.to_string())
+        .arg(installer_path)
+        .arg(&target_app)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("アップデーターの起動に失敗しました: {e}"))?;
+
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn spawn_silent_installer_and_relaunch(_installer_path: &Path) -> Result<(), String> {
-    Err("自動アップデートは Windows のみ対応しています。".into())
+    Err("自動アップデートはこのプラットフォームに未対応です。".into())
 }
 
 #[cfg(test)]
@@ -380,20 +496,25 @@ mod tests {
     }
 
     #[test]
-    fn installer_url_validation_allows_only_official_repo_exe() {
-        assert!(validate_installer_url(
-            "https://github.com/orfevre-34/m2r-keyboard/releases/download/v0.2.0/M2R%20Console_0.2.0_x64-setup.exe"
-        )
-        .is_ok());
+    fn installer_url_validation_allows_only_official_repo_installer() {
+        #[cfg(windows)]
+        let valid = "https://github.com/orfevre-34/m2r-keyboard/releases/download/v0.2.0/M2R%20Console_0.2.0_x64-setup.exe";
+        #[cfg(target_os = "macos")]
+        let valid = "https://github.com/orfevre-34/m2r-keyboard/releases/download/v0.2.0/M2R%20Console_0.2.0_aarch64.dmg";
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let valid = "https://github.com/orfevre-34/m2r-keyboard/releases/download/v0.2.0/M2R%20Console_0.2.0_x64-setup.exe";
+
+        assert!(validate_installer_url(valid).is_ok());
         assert!(validate_installer_url(
             "https://github.com/orfevre-34/m2r-keyboard/releases/download/v0.2.0/m2r_right.uf2"
         )
         .is_err());
         assert!(validate_installer_url("https://evil.example.com/setup.exe").is_err());
+        assert!(validate_installer_url("https://evil.example.com/setup.dmg").is_err());
     }
 
     #[test]
-    fn parse_release_selects_nsis_setup_exe_and_ignores_uf2() {
+    fn parse_release_selects_platform_installer_and_ignores_uf2() {
         let json = r#"{
             "tag_name": "v0.2.0",
             "html_url": "https://github.com/orfevre-34/m2r-keyboard/releases/tag/v0.2.0",
@@ -409,16 +530,45 @@ mod tests {
                     "name": "M2R Console_0.2.0_x64-setup.exe",
                     "browser_download_url": "https://github.com/orfevre-34/m2r-keyboard/releases/download/v0.2.0/M2R%20Console_0.2.0_x64-setup.exe",
                     "size": 1750000
+                },
+                {
+                    "name": "M2R Console_0.2.0_aarch64.dmg",
+                    "browser_download_url": "https://github.com/orfevre-34/m2r-keyboard/releases/download/v0.2.0/M2R%20Console_0.2.0_aarch64.dmg",
+                    "size": 3200000
+                },
+                {
+                    "name": "M2R Console_0.2.0_x64.dmg",
+                    "browser_download_url": "https://github.com/orfevre-34/m2r-keyboard/releases/download/v0.2.0/M2R%20Console_0.2.0_x64.dmg",
+                    "size": 3300000
                 }
             ]
         }"#;
         let info = parse_github_release_json(json, "0.1.0").expect("parse ok");
         assert!(info.has_update);
         assert_eq!(info.latest_version.as_deref(), Some("0.2.0"));
-        assert_eq!(
-            info.installer_name.as_deref(),
-            Some("M2R Console_0.2.0_x64-setup.exe")
-        );
-        assert_eq!(info.installer_size, Some(1750000));
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                info.installer_name.as_deref(),
+                Some("M2R Console_0.2.0_x64-setup.exe")
+            );
+            assert_eq!(info.installer_size, Some(1750000));
+        }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            assert_eq!(
+                info.installer_name.as_deref(),
+                Some("M2R Console_0.2.0_aarch64.dmg")
+            );
+            assert_eq!(info.installer_size, Some(3200000));
+        }
+        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+        {
+            assert_eq!(
+                info.installer_name.as_deref(),
+                Some("M2R Console_0.2.0_x64.dmg")
+            );
+            assert_eq!(info.installer_size, Some(3300000));
+        }
     }
 }

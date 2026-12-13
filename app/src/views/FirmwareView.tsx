@@ -111,7 +111,11 @@ export function FirmwareView({
                 <label htmlFor="zmk-path" className="row-title">
                   zmk-config パス
                 </label>
-                <span className="row-desc">既定: %APPDATA%\m2r-console\zmk-config（OneDrive 等で別 PC 同期可）</span>
+                <span className="row-desc">
+                  {typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent)
+                    ? "既定: ~/Library/Application Support/m2r-console/zmk-config（iCloud / Dropbox 等で別 PC 同期可）"
+                    : "既定: %APPDATA%\\m2r-console\\zmk-config（OneDrive 等で別 PC 同期可）"}
+                </span>
               </div>
               <div className="inline-field" style={{ flex: "1 1 220px", maxWidth: 260 }}>
                 <FolderOpen size={14} strokeWidth={1.75} style={{ color: "var(--ink-muted)", flexShrink: 0 }} />

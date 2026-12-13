@@ -115,6 +115,8 @@ function batFillColor(pct: number | null): string {
   return "var(--status-red)";
 }
 
+const IS_MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent);
+
 const TAB_META: Record<NavTab, { title: string; sub: string }> = {
   keymap: {
     title: "キーマップ",
@@ -141,8 +143,10 @@ const TAB_META: Record<NavTab, { title: string; sub: string }> = {
     sub: "XIAO nRF52840 オンボード RGB LED の起動時残量カラー設定",
   },
   widget: {
-    title: "タスクバーウィジェット",
-    sub: "Windows タスクバー直接描画ウィジェットのスタイル・位置・配色",
+    title: IS_MAC ? "メニューバー" : "タスクバーウィジェット",
+    sub: IS_MAC
+      ? "macOS メニューバーのバッテリー表示スタイルと常駐・自動起動設定"
+      : "Windows タスクバー直接描画ウィジェットのスタイル・位置・配色",
   },
   firmware: {
     title: "ビルド & 書込",
@@ -845,7 +849,7 @@ export function App() {
     { id: "trackball", label: "トラックボール", icon: Disc },
     { id: "encoder", label: "エンコーダー", icon: ArrowUpDown },
     { id: "led", label: "LED インジケータ", icon: Sparkles },
-    { id: "widget", label: "タスクバー", icon: LayoutPanelTop },
+    { id: "widget", label: IS_MAC ? "メニューバー" : "タスクバー", icon: LayoutPanelTop },
     { id: "firmware", label: "ビルド & 書込", icon: Cpu },
   ];
 

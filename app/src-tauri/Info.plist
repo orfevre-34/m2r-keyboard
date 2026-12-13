@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>M2R Console uses Bluetooth to monitor keyboard battery levels, switch Bluetooth profiles, sync active layers, control the rotary encoder, and connect to ZMK Studio.</string>
+  <key>NSBluetoothPeripheralUsageDescription</key>
+  <string>M2R Console uses Bluetooth to communicate with your M2R keyboard.</string>
+</dict>
+</plist>

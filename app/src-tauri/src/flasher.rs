@@ -33,27 +33,64 @@ pub struct BuildLogEvent {
     pub success: Option<bool>,
 }
 
-/// A:\〜Z:\ から INFO_UF2.TXT が存在するブートローダードライブを検出する
+fn parse_uf2_drive(root: &Path) -> Option<Uf2DriveInfo> {
+    let info_path = root.join("INFO_UF2.TXT");
+    let content = fs::read_to_string(&info_path).ok()?;
+    let mut model = String::new();
+    let mut board_id = String::new();
+    for line in content.lines() {
+        if let Some(v) = line.strip_prefix("Model:") {
+            model = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("Board-ID:") {
+            board_id = v.trim().to_string();
+        }
+    }
+    Some(Uf2DriveInfo {
+        drive_root: root.to_string_lossy().to_string(),
+        model,
+        board_id,
+    })
+}
+
+/// INFO_UF2.TXT が存在するブートローダードライブを検出する（Windows: D:\〜Z:\ / macOS: /Volumes/*）
 pub fn detect_uf2_drives() -> Vec<Uf2DriveInfo> {
     let mut found = Vec::new();
-    for letter in b'D'..=b'Z' {
-        let root = format!("{}:\\", letter as char);
-        let info_path = Path::new(&root).join("INFO_UF2.TXT");
-        if let Ok(content) = fs::read_to_string(&info_path) {
-            let mut model = String::new();
-            let mut board_id = String::new();
-            for line in content.lines() {
-                if let Some(v) = line.strip_prefix("Model:") {
-                    model = v.trim().to_string();
-                } else if let Some(v) = line.strip_prefix("Board-ID:") {
-                    board_id = v.trim().to_string();
+    #[cfg(windows)]
+    {
+        for letter in b'D'..=b'Z' {
+            let root = format!("{}:\\", letter as char);
+            if let Some(info) = parse_uf2_drive(Path::new(&root)) {
+                found.push(info);
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(entries) = fs::read_dir("/Volumes") {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    if let Some(info) = parse_uf2_drive(&p) {
+                        found.push(info);
+                    }
                 }
             }
-            found.push(Uf2DriveInfo {
-                drive_root: root,
-                model,
-                board_id,
-            });
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        for base in ["/media", "/run/media"] {
+            if let Ok(users) = fs::read_dir(base) {
+                for u in users.flatten() {
+                    if let Ok(vols) = fs::read_dir(u.path()) {
+                        for v in vols.flatten() {
+                            if let Some(info) = parse_uf2_drive(&v.path()) {
+                                found.push(info);
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     found
@@ -115,16 +152,33 @@ pub fn flash_uf2(config_root: &Path, uf2_name: &str, drive_root: &str) -> Result
     Ok(format!("{uf2_name} を {drive_root} に書き込みました。"))
 }
 
-/// build.ps1 を非同期実行し、ログをリアルタイムに UI へ配信する
+#[cfg(not(windows))]
+fn find_docker_binary() -> String {
+    let candidates = [
+        "/opt/homebrew/bin/docker",
+        "/usr/local/bin/docker",
+        "/Applications/Docker.app/Contents/Resources/bin/docker",
+    ];
+    for c in candidates {
+        if Path::new(c).exists() {
+            return c.to_string();
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        let orb = PathBuf::from(home).join(".orbstack/bin/docker");
+        if orb.exists() {
+            return orb.to_string_lossy().to_string();
+        }
+    }
+    "docker".to_string()
+}
+
+/// Docker ビルドを非同期実行し、ログをリアルタイムに UI へ配信する
 pub async fn run_build(
     app: AppHandle,
     config_root: PathBuf,
     shields: Vec<String>,
 ) -> Result<(), String> {
-    let script = config_root.join("build.ps1");
-    if !script.exists() {
-        return Err(format!("build.ps1 が見つかりません: {}", script.display()));
-    }
     if shields.is_empty() {
         return Err("ビルド対象のシールドが指定されていません。".into());
     }
@@ -136,33 +190,129 @@ pub async fn run_build(
         }
     }
 
-    let shield_arr = shields
-        .iter()
-        .map(|s| format!("'{s}'"))
-        .collect::<Vec<_>>()
-        .join(",");
-    let ps_cmd = format!(
-        "& '{}' -Shields @({})",
-        script.to_string_lossy().replace('\'', "''"),
-        shield_arr
-    );
+    #[cfg(windows)]
+    let mut child = {
+        let script = config_root.join("build.ps1");
+        if !script.exists() {
+            return Err(format!("build.ps1 が見つかりません: {}", script.display()));
+        }
+        let shield_arr = shields
+            .iter()
+            .map(|s| format!("'{s}'"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let ps_cmd = format!(
+            "& '{}' -Shields @({})",
+            script.to_string_lossy().replace('\'', "''"),
+            shield_arr
+        );
 
-    let _ = app.emit(
-        "build-log",
-        BuildLogEvent {
-            line: format!("> pwsh -Command \"{ps_cmd}\""),
-            is_error: false,
-            finished: false,
-            success: None,
-        },
-    );
+        let _ = app.emit(
+            "build-log",
+            BuildLogEvent {
+                line: format!("> pwsh -Command \"{ps_cmd}\""),
+                is_error: false,
+                finished: false,
+                success: None,
+            },
+        );
 
-    let mut child = Command::new("pwsh")
-        .args(["-NoProfile", "-Command", &ps_cmd])
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("pwsh の起動に失敗しました: {e}"))?;
+        Command::new("pwsh")
+            .args(["-NoProfile", "-Command", &ps_cmd])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("pwsh の起動に失敗しました: {e}"))?
+    };
+
+    #[cfg(not(windows))]
+    let mut child = {
+        let config_dir = config_root.join("config");
+        if !config_dir.exists() {
+            return Err(format!("config フォルダが見つかりません: {}", config_dir.display()));
+        }
+        let out_dir = config_root.join("out");
+        fs::create_dir_all(&out_dir)
+            .map_err(|e| format!("out フォルダの作成に失敗しました: {e}"))?;
+
+        let docker_bin = find_docker_binary();
+        let volume = "m2r-zmk-config-ws";
+        let image = "zmkfirmware/zmk-build-arm:stable";
+        let board = "xiao_ble//zmk";
+        let shields_arg = shields.join(" ");
+
+        let sh_script = format!(
+            r#"set -euo pipefail
+DOCKER_BIN="$1"
+CONFIG_DIR="$2"
+OUT_DIR="$3"
+VOLUME="{volume}"
+IMAGE="{image}"
+BOARD="{board}"
+
+"$DOCKER_BIN" volume create "$VOLUME" >/dev/null
+
+echo "[1/2] Updating west workspace..."
+"$DOCKER_BIN" run --rm \
+  -v "$CONFIG_DIR:/ws/config:ro" \
+  -v "$OUT_DIR:/out" \
+  -v "$VOLUME:/ws" \
+  -w /ws \
+  "$IMAGE" bash -euo pipefail -c '
+    if [ ! -d /ws/.west ]; then west init -l /ws/config; fi
+    west update
+  '
+
+for shield in {shields_arg}; do
+  side="${{shield#m2r_}}"
+  if [ "$shield" = "settings_reset" ]; then
+    out_name="settings_reset.uf2"
+  else
+    out_name="m2r_${{side}}.uf2"
+  fi
+  echo "[2/2] Building $shield -> $out_name..."
+  "$DOCKER_BIN" run --rm \
+    -v "$CONFIG_DIR:/ws/config:ro" \
+    -v "$OUT_DIR:/out" \
+    -v "$VOLUME:/ws" \
+    -w /ws \
+    "$IMAGE" bash -euo pipefail -c "
+      west zephyr-export >/dev/null
+      west build -p always -s zmk/app -d /ws/build/$side -b '$BOARD' -- \
+        -DSHIELD=$shield \
+        -DZMK_CONFIG=/ws/config \
+        -DZMK_EXTRA_MODULES=/ws/config/m2r-layer-notify
+      cp /ws/build/$side/zephyr/zmk.uf2 /out/$out_name
+    "
+done
+ls -lh "$OUT_DIR"/*.uf2
+"#
+        );
+
+        let _ = app.emit(
+            "build-log",
+            BuildLogEvent {
+                line: format!("> {docker_bin} build ({shields_arg})"),
+                is_error: false,
+                finished: false,
+                success: None,
+            },
+        );
+
+        Command::new("/bin/bash")
+            .args([
+                "-c",
+                &sh_script,
+                "--",
+                &docker_bin,
+                &config_dir.to_string_lossy(),
+                &out_dir.to_string_lossy(),
+            ])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Docker ビルドの起動に失敗しました（Docker Desktop / OrbStack が起動しているか確認してください）: {e}"))?
+    };
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();

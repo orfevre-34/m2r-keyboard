@@ -10,6 +10,8 @@
    - ファームウェア変更時: `pwsh -File firmware\zmk-config\build.ps1` でビルドを確認する。
 2. **ローカル M2R Console の自動更新**（`app/` または同梱テンプレートに影響する変更時）:
    - バージョン（`app/package.json`, `app/src-tauri/tauri.conf.json`, `app/src-tauri/Cargo.toml`, `app/src-tauri/Cargo.lock`）を適切にインクリメントする。
-   - `app/` で `pnpm tauri build` を実行し、生成された NSIS インストーラを `/S` でサイレント上書きインストールして `M2R Console` を再起動する。
+   - `app/` で `pnpm tauri build` を実行し、ローカル環境に合わせて上書きインストールして `M2R Console` を再起動する:
+     - **Windows**: 生成された NSIS インストーラを `/S` でサイレント上書きインストールして再起動する。
+     - **macOS**: 生成された `M2R Console.app` を `/Applications/M2R Console.app` に上書き配置して `open -a "M2R Console"` で再起動する。
 3. **Git コミット・プッシュ・GitHub Release 更新**:
    - 変更をコミット・プッシュし、対応するバージョンタグ（`vX.Y.Z`）をプッシュして GitHub Release（`.github/workflows/release.yml`）の公開まで確認する。

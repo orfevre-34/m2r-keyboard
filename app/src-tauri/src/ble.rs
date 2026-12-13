@@ -117,30 +117,53 @@ pub fn now_unix_sec() -> u64 {
 }
 
 /// ZMK Studio BLE Service UUID: 00000000-0196-6107-c967-c5cfb1c2482a
+pub const ZMK_STUDIO_SERVICE_UUID_STR: &str = "00000000-0196-6107-c967-c5cfb1c2482a";
+/// ZMK Studio BLE RPC Characteristic UUID: 00000001-0196-6107-c967-c5cfb1c2482a
+pub const ZMK_STUDIO_RPC_CHAR_UUID_STR: &str = "00000001-0196-6107-c967-c5cfb1c2482a";
+/// M2R アクティブレイヤー通知 BLE Service UUID
+pub const M2R_LAYER_SERVICE_UUID_STR: &str = "7d2e0000-4d32-5200-8000-00805f9b34fb";
+/// M2R アクティブレイヤー通知 BLE Characteristic UUID
+#[allow(dead_code)]
+pub const M2R_LAYER_CHAR_UUID_STR: &str = "7d2e0001-4d32-5200-8000-00805f9b34fb";
+/// M2R 出力モード・BT プロファイル状態 BLE Characteristic UUID
+pub const M2R_STATUS_CHAR_UUID_STR: &str = "7d2e0002-4d32-5200-8000-00805f9b34fb";
+/// M2R 出力モード・BT プロファイル制御 BLE Characteristic UUID
+pub const M2R_CONTROL_CHAR_UUID_STR: &str = "7d2e0003-4d32-5200-8000-00805f9b34fb";
+/// M2R ロータリーエンコーダーライブ制御 BLE Characteristic UUID
+pub const M2R_ENCODER_CHAR_UUID_STR: &str = "7d2e0004-4d32-5200-8000-00805f9b34fb";
+
+/// ZMK Studio BLE Service UUID: 00000000-0196-6107-c967-c5cfb1c2482a
+#[cfg(windows)]
 pub const ZMK_STUDIO_SERVICE_GUID: windows::core::GUID =
     windows::core::GUID::from_u128(0x00000000_0196_6107_c967_c5cfb1c2482a);
 
 /// ZMK Studio BLE RPC Characteristic UUID: 00000001-0196-6107-c967-c5cfb1c2482a
+#[cfg(windows)]
 pub const ZMK_STUDIO_RPC_CHAR_GUID: windows::core::GUID =
     windows::core::GUID::from_u128(0x00000001_0196_6107_c967_c5cfb1c2482a);
 
 /// M2R アクティブレイヤー通知 BLE Service UUID: 7d2e0000-4d32-5200-8000-00805f9b34fb
+#[cfg(windows)]
 pub const M2R_LAYER_SERVICE_GUID: windows::core::GUID =
     windows::core::GUID::from_u128(0x7d2e0000_4d32_5200_8000_00805f9b34fb);
 
 /// M2R アクティブレイヤー通知 BLE Characteristic UUID: 7d2e0001-4d32-5200-8000-00805f9b34fb
+#[cfg(windows)]
 pub const M2R_LAYER_CHAR_GUID: windows::core::GUID =
     windows::core::GUID::from_u128(0x7d2e0001_4d32_5200_8000_00805f9b34fb);
 
 /// M2R 出力モード・BT プロファイル状態 BLE Characteristic UUID: 7d2e0002-4d32-5200-8000-00805f9b34fb
+#[cfg(windows)]
 pub const M2R_STATUS_CHAR_GUID: windows::core::GUID =
     windows::core::GUID::from_u128(0x7d2e0002_4d32_5200_8000_00805f9b34fb);
 
 /// M2R 出力モード・BT プロファイル制御 BLE Characteristic UUID: 7d2e0003-4d32-5200-8000-00805f9b34fb
+#[cfg(windows)]
 pub const M2R_CONTROL_CHAR_GUID: windows::core::GUID =
     windows::core::GUID::from_u128(0x7d2e0003_4d32_5200_8000_00805f9b34fb);
 
 /// M2R ロータリーエンコーダーライブ制御 BLE Characteristic UUID: 7d2e0004-4d32-5200-8000-00805f9b34fb
+#[cfg(windows)]
 pub const M2R_ENCODER_CHAR_GUID: windows::core::GUID =
     windows::core::GUID::from_u128(0x7d2e0004_4d32_5200_8000_00805f9b34fb);
 
@@ -994,12 +1017,451 @@ mod win_ble {
 #[cfg(windows)]
 pub use win_ble::LayerSubscription;
 
+#[cfg(target_os = "macos")]
+pub mod macos_ble {
+    use super::*;
+    use std::ffi::{c_char, CStr, CString};
+    use std::sync::{Mutex, OnceLock};
+    use tokio::sync::mpsc;
+
+    type LayerCbFn = extern "C" fn(u8);
+    type BytesCbFn = extern "C" fn(*const u8, usize);
+
+    extern "C" {
+        fn m2r_ble_free_str(s: *mut c_char);
+        fn m2r_ble_free_buf(buf: *mut u8);
+        fn m2r_ble_set_callbacks(
+            on_layer: Option<LayerCbFn>,
+            on_status: Option<BytesCbFn>,
+            on_studio: Option<BytesCbFn>,
+        );
+        fn m2r_ble_list_devices(err_out: *mut *mut c_char) -> *mut c_char;
+        fn m2r_ble_poll_status(name_filter: *const c_char) -> *mut c_char;
+        fn m2r_ble_subscribe_layer(
+            device_id: *const c_char,
+            out_initial_layer: *mut u8,
+            out_has_status: *mut u8,
+            out_has_encoder: *mut u8,
+            out_status_buf: *mut *mut u8,
+            out_status_len: *mut usize,
+            err_out: *mut *mut c_char,
+        ) -> i32;
+        fn m2r_ble_unsubscribe_layer();
+        fn m2r_ble_read_char(
+            device_id: *const c_char,
+            service_uuid: *const c_char,
+            char_uuid: *const c_char,
+            out_buf: *mut *mut u8,
+            out_len: *mut usize,
+            err_out: *mut *mut c_char,
+        ) -> i32;
+        fn m2r_ble_write_char(
+            device_id: *const c_char,
+            service_uuid: *const c_char,
+            char_uuid: *const c_char,
+            data: *const u8,
+            len: usize,
+            err_out: *mut *mut c_char,
+        ) -> i32;
+        fn m2r_ble_subscribe_studio(device_id: *const c_char, err_out: *mut *mut c_char) -> i32;
+        fn m2r_ble_unsubscribe_studio();
+    }
+
+    type BoxLayerCb = Box<dyn Fn(u8) + Send + Sync + 'static>;
+    type BoxStatusCb = Box<dyn Fn(Vec<u8>) + Send + Sync + 'static>;
+
+    static LAYER_CB: OnceLock<Mutex<Option<BoxLayerCb>>> = OnceLock::new();
+    static STATUS_CB: OnceLock<Mutex<Option<BoxStatusCb>>> = OnceLock::new();
+    static STUDIO_TX: OnceLock<Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>> = OnceLock::new();
+    static CALLBACKS_INIT: OnceLock<()> = OnceLock::new();
+
+    fn layer_slot() -> &'static Mutex<Option<BoxLayerCb>> {
+        LAYER_CB.get_or_init(|| Mutex::new(None))
+    }
+
+    fn status_slot() -> &'static Mutex<Option<BoxStatusCb>> {
+        STATUS_CB.get_or_init(|| Mutex::new(None))
+    }
+
+    fn studio_slot() -> &'static Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>> {
+        STUDIO_TX.get_or_init(|| Mutex::new(None))
+    }
+
+    extern "C" fn on_layer_trampoline(layer_idx: u8) {
+        if let Ok(guard) = layer_slot().lock() {
+            if let Some(cb) = guard.as_ref() {
+                cb(layer_idx);
+            }
+        }
+    }
+
+    extern "C" fn on_status_trampoline(data: *const u8, len: usize) {
+        if data.is_null() || len == 0 {
+            return;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(data, len).to_vec() };
+        if let Ok(guard) = status_slot().lock() {
+            if let Some(cb) = guard.as_ref() {
+                cb(bytes);
+            }
+        }
+    }
+
+    extern "C" fn on_studio_trampoline(data: *const u8, len: usize) {
+        if data.is_null() || len == 0 {
+            return;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(data, len).to_vec() };
+        if let Ok(guard) = studio_slot().lock() {
+            if let Some(tx) = guard.as_ref() {
+                let _ = tx.send(bytes);
+            }
+        }
+    }
+
+    fn ensure_callbacks_registered() {
+        CALLBACKS_INIT.get_or_init(|| unsafe {
+            m2r_ble_set_callbacks(
+                Some(on_layer_trampoline),
+                Some(on_status_trampoline),
+                Some(on_studio_trampoline),
+            );
+        });
+    }
+
+    unsafe fn take_c_string(ptr: *mut c_char) -> Option<String> {
+        if ptr.is_null() {
+            return None;
+        }
+        let s = CStr::from_ptr(ptr).to_string_lossy().into_owned();
+        m2r_ble_free_str(ptr);
+        Some(s)
+    }
+
+    unsafe fn take_c_bytes(ptr: *mut u8, len: usize) -> Option<Vec<u8>> {
+        if ptr.is_null() || len == 0 {
+            if !ptr.is_null() {
+                m2r_ble_free_buf(ptr);
+            }
+            return None;
+        }
+        let v = std::slice::from_raw_parts(ptr, len).to_vec();
+        m2r_ble_free_buf(ptr);
+        Some(v)
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct RawPollResult {
+        found: bool,
+        connected: bool,
+        device_name: String,
+        device_id: String,
+        bluetooth_address: String,
+        #[serde(default)]
+        channels: Vec<BatteryChannel>,
+        #[serde(default)]
+        studio_available: bool,
+        #[serde(default)]
+        encoder_live_available: bool,
+        #[serde(default)]
+        status_bytes: Option<Vec<u8>>,
+        #[serde(default)]
+        last_error: Option<String>,
+    }
+
+    pub fn list_paired_ble_devices() -> Result<Vec<BleDeviceInfo>, String> {
+        ensure_callbacks_registered();
+        let mut err_ptr: *mut c_char = std::ptr::null_mut();
+        let json_ptr = unsafe { m2r_ble_list_devices(&mut err_ptr) };
+        if let Some(err) = unsafe { take_c_string(err_ptr) } {
+            if !json_ptr.is_null() {
+                unsafe { m2r_ble_free_str(json_ptr) };
+            }
+            return Err(err);
+        }
+        let json = unsafe { take_c_string(json_ptr) }.unwrap_or_else(|| "[]".to_string());
+        serde_json::from_str::<Vec<BleDeviceInfo>>(&json)
+            .map_err(|e| format!("BLE device list parse error: {e}"))
+    }
+
+    pub fn poll_keyboard_status(name_filter: &str) -> KeyboardStatus {
+        ensure_callbacks_registered();
+        let now = now_unix_sec();
+        let c_filter = CString::new(name_filter).unwrap_or_else(|_| CString::new("").unwrap());
+        let json_ptr = unsafe { m2r_ble_poll_status(c_filter.as_ptr()) };
+        let Some(json) = (unsafe { take_c_string(json_ptr) }) else {
+            return KeyboardStatus {
+                updated_at: now,
+                last_error: Some("CoreBluetooth poll returned empty response".into()),
+                ..Default::default()
+            };
+        };
+
+        let Ok(raw) = serde_json::from_str::<RawPollResult>(&json) else {
+            return KeyboardStatus {
+                updated_at: now,
+                last_error: Some("CoreBluetooth poll JSON parse failed".into()),
+                ..Default::default()
+            };
+        };
+
+        let mut status = KeyboardStatus {
+            found: raw.found,
+            connected: raw.connected,
+            device_name: raw.device_name,
+            device_id: raw.device_id,
+            bluetooth_address: raw.bluetooth_address,
+            channels: raw.channels,
+            studio_available: raw.studio_available,
+            encoder_live_available: raw.encoder_live_available,
+            updated_at: now,
+            last_error: raw.last_error,
+            ..Default::default()
+        };
+
+        if let Some(bytes) = raw.status_bytes {
+            if let Some(tb) = parse_transport_bt_full(&bytes) {
+                status.transport_bt = tb;
+            }
+        }
+
+        if let Some(c0) = status.channels.first() {
+            status.right_battery = Some(c0.percent);
+        }
+        if let Some(c1) = status.channels.get(1) {
+            if c1.percent > 0 {
+                status.left_battery = Some(c1.percent);
+            }
+        }
+
+        status
+    }
+
+    pub fn read_char_raw(
+        device_id: &str,
+        service_uuid: &str,
+        char_uuid: &str,
+    ) -> Result<Vec<u8>, String> {
+        ensure_callbacks_registered();
+        let c_dev = CString::new(device_id).map_err(|e| e.to_string())?;
+        let c_svc = CString::new(service_uuid).map_err(|e| e.to_string())?;
+        let c_ch = CString::new(char_uuid).map_err(|e| e.to_string())?;
+        let mut buf_ptr: *mut u8 = std::ptr::null_mut();
+        let mut buf_len: usize = 0;
+        let mut err_ptr: *mut c_char = std::ptr::null_mut();
+
+        let rc = unsafe {
+            m2r_ble_read_char(
+                c_dev.as_ptr(),
+                c_svc.as_ptr(),
+                c_ch.as_ptr(),
+                &mut buf_ptr,
+                &mut buf_len,
+                &mut err_ptr,
+            )
+        };
+        let err = unsafe { take_c_string(err_ptr) };
+        let data = unsafe { take_c_bytes(buf_ptr, buf_len) };
+
+        if rc != 0 {
+            return Err(err.unwrap_or_else(|| "GATT 読み取りに失敗しました。".into()));
+        }
+        data.ok_or_else(|| "GATT 読み取りデータが空でした。".into())
+    }
+
+    pub fn write_char_raw(
+        device_id: &str,
+        service_uuid: &str,
+        char_uuid: &str,
+        payload: &[u8],
+    ) -> Result<(), String> {
+        ensure_callbacks_registered();
+        let c_dev = CString::new(device_id).map_err(|e| e.to_string())?;
+        let c_svc = CString::new(service_uuid).map_err(|e| e.to_string())?;
+        let c_ch = CString::new(char_uuid).map_err(|e| e.to_string())?;
+        let mut err_ptr: *mut c_char = std::ptr::null_mut();
+
+        let rc = unsafe {
+            m2r_ble_write_char(
+                c_dev.as_ptr(),
+                c_svc.as_ptr(),
+                c_ch.as_ptr(),
+                payload.as_ptr(),
+                payload.len(),
+                &mut err_ptr,
+            )
+        };
+        let err = unsafe { take_c_string(err_ptr) };
+        if rc != 0 {
+            return Err(err.unwrap_or_else(|| "GATT 書き込みに失敗しました。".into()));
+        }
+        Ok(())
+    }
+
+    pub fn send_m2r_control(device_id: &str, opcode: u8, arg: u8) -> Result<(), String> {
+        write_char_raw(
+            device_id,
+            M2R_LAYER_SERVICE_UUID_STR,
+            M2R_CONTROL_CHAR_UUID_STR,
+            &[opcode, arg],
+        )
+    }
+
+    pub fn read_m2r_encoder(device_id: &str) -> Result<EncoderLiveState, String> {
+        let bytes = read_char_raw(
+            device_id,
+            M2R_LAYER_SERVICE_UUID_STR,
+            M2R_ENCODER_CHAR_UUID_STR,
+        )?;
+        parse_encoder_live_state(&bytes)
+            .ok_or_else(|| "エンコーダー設定データの形式が不正です。".to_string())
+    }
+
+    pub fn write_m2r_encoder(device_id: &str, payload: &[u8]) -> Result<(), String> {
+        write_char_raw(
+            device_id,
+            M2R_LAYER_SERVICE_UUID_STR,
+            M2R_ENCODER_CHAR_UUID_STR,
+            payload,
+        )
+    }
+
+    pub fn subscribe_studio(
+        device_id: &str,
+        tx: mpsc::UnboundedSender<Vec<u8>>,
+    ) -> Result<(), String> {
+        ensure_callbacks_registered();
+        *studio_slot().lock().unwrap() = Some(tx);
+        let c_dev = CString::new(device_id).map_err(|e| e.to_string())?;
+        let mut err_ptr: *mut c_char = std::ptr::null_mut();
+        let rc = unsafe { m2r_ble_subscribe_studio(c_dev.as_ptr(), &mut err_ptr) };
+        let err = unsafe { take_c_string(err_ptr) };
+        if rc != 0 {
+            *studio_slot().lock().unwrap() = None;
+            return Err(err.unwrap_or_else(|| "ZMK Studio Indicate 購読に失敗しました。".into()));
+        }
+        Ok(())
+    }
+
+    pub fn unsubscribe_studio() {
+        *studio_slot().lock().unwrap() = None;
+        unsafe { m2r_ble_unsubscribe_studio() };
+    }
+
+    pub struct LayerSubscription {
+        pub device_id: String,
+        has_status_ch: bool,
+        has_encoder_ch: bool,
+    }
+
+    impl Drop for LayerSubscription {
+        fn drop(&mut self) {
+            *layer_slot().lock().unwrap() = None;
+            *status_slot().lock().unwrap() = None;
+            unsafe { m2r_ble_unsubscribe_layer() };
+        }
+    }
+
+    impl LayerSubscription {
+        pub fn has_status(&self) -> bool {
+            self.has_status_ch
+        }
+
+        pub fn has_encoder(&self) -> bool {
+            self.has_encoder_ch
+        }
+
+        pub fn read_transport_bt(&self) -> Option<TransportBtState> {
+            let bytes = read_char_raw(
+                &self.device_id,
+                M2R_LAYER_SERVICE_UUID_STR,
+                M2R_STATUS_CHAR_UUID_STR,
+            )
+            .ok()?;
+            parse_transport_bt_full(&bytes)
+        }
+
+        pub fn send_control(&self, opcode: u8, arg: u8) -> Result<(), String> {
+            send_m2r_control(&self.device_id, opcode, arg)
+        }
+
+        pub fn read_encoder_live(&self) -> Result<EncoderLiveState, String> {
+            read_m2r_encoder(&self.device_id)
+        }
+
+        pub fn write_encoder_cmd(&self, payload: &[u8]) -> Result<(), String> {
+            write_m2r_encoder(&self.device_id, payload)
+        }
+
+        pub fn subscribe<F, G>(
+            device_id: &str,
+            on_layer: F,
+            on_status: G,
+        ) -> Result<(Self, u8, Option<TransportBtState>), String>
+        where
+            F: Fn(u8) + Send + Sync + 'static,
+            G: Fn(Vec<u8>) + Send + Sync + 'static,
+        {
+            ensure_callbacks_registered();
+            *layer_slot().lock().unwrap() = Some(Box::new(on_layer));
+            *status_slot().lock().unwrap() = Some(Box::new(on_status));
+
+            let c_dev = CString::new(device_id).map_err(|e| e.to_string())?;
+            let mut initial_layer: u8 = 0;
+            let mut has_status: u8 = 0;
+            let mut has_encoder: u8 = 0;
+            let mut status_buf: *mut u8 = std::ptr::null_mut();
+            let mut status_len: usize = 0;
+            let mut err_ptr: *mut c_char = std::ptr::null_mut();
+
+            let rc = unsafe {
+                m2r_ble_subscribe_layer(
+                    c_dev.as_ptr(),
+                    &mut initial_layer,
+                    &mut has_status,
+                    &mut has_encoder,
+                    &mut status_buf,
+                    &mut status_len,
+                    &mut err_ptr,
+                )
+            };
+            let err = unsafe { take_c_string(err_ptr) };
+            let status_bytes = unsafe { take_c_bytes(status_buf, status_len) };
+
+            if rc != 0 {
+                *layer_slot().lock().unwrap() = None;
+                *status_slot().lock().unwrap() = None;
+                return Err(err.unwrap_or_else(|| "Layer Notify 購読に失敗しました。".into()));
+            }
+
+            let initial_transport_bt = status_bytes.and_then(|b| parse_transport_bt_full(&b));
+            Ok((
+                Self {
+                    device_id: device_id.to_string(),
+                    has_status_ch: has_status != 0,
+                    has_encoder_ch: has_encoder != 0,
+                },
+                initial_layer,
+                initial_transport_bt,
+            ))
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub use macos_ble::LayerSubscription;
+
 pub fn list_paired_ble_devices() -> Result<Vec<BleDeviceInfo>, String> {
     #[cfg(windows)]
     {
         win_ble::list_paired_ble_devices()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos_ble::list_paired_ble_devices()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         Ok(Vec::new())
     }
@@ -1010,8 +1472,13 @@ pub fn poll_keyboard_status(name_filter: &str) -> KeyboardStatus {
     {
         win_ble::poll_keyboard_status(name_filter)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
+        macos_ble::poll_keyboard_status(name_filter)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = name_filter;
         KeyboardStatus::default()
     }
 }
@@ -1021,7 +1488,11 @@ pub fn send_m2r_control(device_id: &str, opcode: u8, arg: u8) -> Result<(), Stri
     {
         win_ble::send_m2r_control(device_id, opcode, arg)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos_ble::send_m2r_control(device_id, opcode, arg)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (device_id, opcode, arg);
         Err("Unsupported platform".into())
@@ -1033,7 +1504,11 @@ pub fn read_m2r_encoder(device_id: &str) -> Result<EncoderLiveState, String> {
     {
         win_ble::read_m2r_encoder(device_id)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos_ble::read_m2r_encoder(device_id)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = device_id;
         Err("Unsupported platform".into())
@@ -1045,7 +1520,11 @@ pub fn write_m2r_encoder(device_id: &str, payload: &[u8]) -> Result<(), String> 
     {
         win_ble::write_m2r_encoder(device_id, payload)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos_ble::write_m2r_encoder(device_id, payload)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (device_id, payload);
         Err("Unsupported platform".into())

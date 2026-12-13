@@ -348,14 +348,12 @@ fn check_meta_error(sub_field: u32, sub_bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-// ---------- WinRT BLE GATT セッション ----------
+// ---------- プラットフォーム別 BLE GATT トランスポート ----------
 
 #[cfg(windows)]
-mod win_studio {
-    use super::*;
+mod platform_transport {
     use crate::ble::{ZMK_STUDIO_RPC_CHAR_GUID, ZMK_STUDIO_SERVICE_GUID};
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
     use tokio::sync::mpsc;
     use windows::core::HSTRING;
     use windows::Devices::Bluetooth::GenericAttributeProfile::{
@@ -366,21 +364,18 @@ mod win_studio {
     use windows::Foundation::TypedEventHandler;
     use windows::Storage::Streams::{DataReader, DataWriter};
 
-    pub struct StudioSession {
+    pub struct StudioTransport {
         // WinRT の BLE/GATT オブジェクトを Drop するまで保持し、Indicate 受信を維持する
         _dev: BluetoothLEDevice,
         _svc: GattDeviceService,
         char_rpc: GattCharacteristic,
         token: i64,
-        rx: mpsc::UnboundedReceiver<Vec<u8>>,
-        decoder: FrameDecoder,
-        next_req_id: u32,
     }
 
     // WinRT の BLE/GATT オブジェクトはアジャイルオブジェクトのためスレッド間移動可能
-    unsafe impl Send for StudioSession {}
+    unsafe impl Send for StudioTransport {}
 
-    impl Drop for StudioSession {
+    impl Drop for StudioTransport {
         fn drop(&mut self) {
             let _ = self.char_rpc.RemoveValueChanged(self.token);
             let _ = self.char_rpc.WriteClientCharacteristicConfigurationDescriptorAsync(
@@ -389,8 +384,8 @@ mod win_studio {
         }
     }
 
-    impl StudioSession {
-        pub fn connect(device_id: &str) -> Result<Self, String> {
+    impl StudioTransport {
+        pub fn connect(device_id: &str) -> Result<(Self, mpsc::UnboundedReceiver<Vec<u8>>), String> {
             let dev = BluetoothLEDevice::FromIdAsync(&HSTRING::from(device_id))
                 .map_err(|e| format!("BLE open failed: {e}"))?
                 .get()
@@ -496,11 +491,96 @@ mod win_studio {
                 return Err(format!("Studio Indicate 購読失敗: {:?}", cccd_status));
             }
 
+            Ok((
+                Self {
+                    _dev: dev,
+                    _svc: svc,
+                    char_rpc,
+                    token,
+                },
+                rx,
+            ))
+        }
+
+        pub fn write_chunk(&self, chunk: &[u8]) -> Result<(), String> {
+            let writer = DataWriter::new().map_err(|e| format!("DataWriter error: {e}"))?;
+            writer
+                .WriteBytes(chunk)
+                .map_err(|e| format!("WriteBytes error: {e}"))?;
+            let buf = writer
+                .DetachBuffer()
+                .map_err(|e| format!("DetachBuffer error: {e}"))?;
+            let status = self
+                .char_rpc
+                .WriteValueWithOptionAsync(&buf, GattWriteOption::WriteWithResponse)
+                .map_err(|e| format!("GATT write failed: {e}"))?
+                .get()
+                .map_err(|e| format!("GATT write wait failed: {e}"))?;
+            if status != GattCommunicationStatus::Success {
+                return Err(format!("GATT write error: {:?}", status));
+            }
+            Ok(())
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod platform_transport {
+    use crate::ble::{macos_ble, ZMK_STUDIO_RPC_CHAR_UUID_STR, ZMK_STUDIO_SERVICE_UUID_STR};
+    use tokio::sync::mpsc;
+
+    pub struct StudioTransport {
+        device_id: String,
+    }
+
+    impl Drop for StudioTransport {
+        fn drop(&mut self) {
+            macos_ble::unsubscribe_studio();
+        }
+    }
+
+    impl StudioTransport {
+        pub fn connect(device_id: &str) -> Result<(Self, mpsc::UnboundedReceiver<Vec<u8>>), String> {
+            let (tx, rx) = mpsc::unbounded_channel::<Vec<u8>>();
+            macos_ble::subscribe_studio(device_id, tx)?;
+            Ok((
+                Self {
+                    device_id: device_id.to_string(),
+                },
+                rx,
+            ))
+        }
+
+        pub fn write_chunk(&self, chunk: &[u8]) -> Result<(), String> {
+            macos_ble::write_char_raw(
+                &self.device_id,
+                ZMK_STUDIO_SERVICE_UUID_STR,
+                ZMK_STUDIO_RPC_CHAR_UUID_STR,
+                chunk,
+            )
+        }
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+mod ble_studio {
+    use super::platform_transport::StudioTransport;
+    use super::*;
+    use std::time::Duration;
+    use tokio::sync::mpsc;
+
+    pub struct StudioSession {
+        transport: StudioTransport,
+        rx: mpsc::UnboundedReceiver<Vec<u8>>,
+        decoder: FrameDecoder,
+        next_req_id: u32,
+    }
+
+    impl StudioSession {
+        pub fn connect(device_id: &str) -> Result<Self, String> {
+            let (transport, rx) = StudioTransport::connect(device_id)?;
             Ok(Self {
-                _dev: dev,
-                _svc: svc,
-                char_rpc,
-                token,
+                transport,
                 rx,
                 decoder: FrameDecoder::default(),
                 next_req_id: 1,
@@ -514,22 +594,7 @@ mod win_studio {
 
             // BLE MTU 安全のため 20 バイト単位で書き込み
             for chunk in framed.chunks(20) {
-                let writer = DataWriter::new().map_err(|e| format!("DataWriter error: {e}"))?;
-                writer
-                    .WriteBytes(chunk)
-                    .map_err(|e| format!("WriteBytes error: {e}"))?;
-                let buf = writer
-                    .DetachBuffer()
-                    .map_err(|e| format!("DetachBuffer error: {e}"))?;
-                let status = self
-                    .char_rpc
-                    .WriteValueWithOptionAsync(&buf, GattWriteOption::WriteWithResponse)
-                    .map_err(|e| format!("GATT write failed: {e}"))?
-                    .get()
-                    .map_err(|e| format!("GATT write wait failed: {e}"))?;
-                if status != GattCommunicationStatus::Success {
-                    return Err(format!("GATT write error: {:?}", status));
-                }
+                self.transport.write_chunk(chunk)?;
             }
 
             // 応答フレームをタイムアウト付きで待機 (get_keymap / save_changes での NVS 書き込みを考慮して 10 秒)
@@ -738,8 +803,8 @@ mod win_studio {
     }
 }
 
-#[cfg(windows)]
-pub use win_studio::StudioSession;
+#[cfg(any(windows, target_os = "macos"))]
+pub use ble_studio::StudioSession;
 
 #[cfg(test)]
 mod tests {

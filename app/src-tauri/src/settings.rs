@@ -146,7 +146,26 @@ fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Windows レジストリ (HKCU\...\Run) に自動起動が登録されているか確認する
+#[cfg(target_os = "macos")]
+fn macos_launch_agent_path() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|h| {
+        PathBuf::from(h)
+            .join("Library")
+            .join("LaunchAgents")
+            .join("dev.m2r.console.plist")
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+/// ログイン時自動起動が登録されているか確認する（Windows: HKCU\...\Run / macOS: LaunchAgents plist）
 pub fn is_autostart_enabled() -> bool {
     #[cfg(windows)]
     {
@@ -183,13 +202,17 @@ pub fn is_autostart_enabled() -> bool {
             res == ERROR_SUCCESS && size > 0
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos_launch_agent_path().map(|p| p.exists()).unwrap_or(false)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         false
     }
 }
 
-/// Windows レジストリ (HKCU\...\Run) の自動起動登録を更新する
+/// ログイン時自動起動登録を更新する（Windows: HKCU\...\Run / macOS: LaunchAgents plist）
 pub fn set_autostart(enabled: bool) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -248,7 +271,45 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
         }
         result
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let plist_path = macos_launch_agent_path()
+            .ok_or_else(|| "HOME ディレクトリを取得できませんでした。".to_string())?;
+        if enabled {
+            let exe = std::env::current_exe()
+                .map_err(|e| format!("Failed to locate current executable: {e}"))?;
+            let exe_escaped = xml_escape(&exe.to_string_lossy());
+            if let Some(parent) = plist_path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("LaunchAgents フォルダ作成に失敗しました: {e}"))?;
+            }
+            let plist = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.m2r.console</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{exe_escaped}</string>
+    <string>--autostart</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>
+"#
+            );
+            fs::write(&plist_path, plist)
+                .map_err(|e| format!("自動起動 plist の書き込みに失敗しました: {e}"))?;
+        } else if plist_path.exists() {
+            fs::remove_file(&plist_path)
+                .map_err(|e| format!("自動起動 plist の削除に失敗しました: {e}"))?;
+        }
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = enabled;
         Ok(())
@@ -256,10 +317,28 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
 }
 
 pub fn app_data_dir() -> PathBuf {
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("m2r-console")
+    #[cfg(windows)]
+    {
+        let base = std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        base.join("m2r-console")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .map(|h| h.join("Library").join("Application Support").join("m2r-console"))
+            .unwrap_or_else(|| PathBuf::from(".").join("m2r-console"))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("m2r-console")
+    }
 }
 
 pub fn settings_file_path() -> PathBuf {

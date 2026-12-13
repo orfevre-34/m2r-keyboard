@@ -4,10 +4,12 @@
 
 use crate::ble::KeyboardStatus;
 use crate::settings::AppSettings;
+#[cfg(windows)]
 use std::sync::{Arc, Mutex};
 
 /// ウィジェットに描画する最小状態スナップショット
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct WidgetRenderState {
     pub enabled: bool,
     pub style: String,       // "pill" | "compact" | "bars"
@@ -34,8 +36,50 @@ impl WidgetRenderState {
     }
 }
 
+/// macOS メニューバー (`NSStatusItem` タイトル) 用のバッテリー表示文字列を生成する
+#[cfg(any(target_os = "macos", test))]
+pub fn format_menubar_title(state: &WidgetRenderState) -> String {
+    if !state.enabled {
+        return String::new();
+    }
+    let l = state
+        .left
+        .map(|v| v.to_string())
+        .unwrap_or_else(|| "--".to_string());
+    let r = state
+        .right
+        .map(|v| v.to_string())
+        .unwrap_or_else(|| "--".to_string());
+    match state.style.as_str() {
+        "compact" => format!("L{l} R{r}"),
+        "bars" => {
+            let l_pct = state
+                .left
+                .map(|v| format!("{v}%"))
+                .unwrap_or_else(|| "--".to_string());
+            let r_pct = state
+                .right
+                .map(|v| format!("{v}%"))
+                .unwrap_or_else(|| "--".to_string());
+            format!("L {l_pct} · R {r_pct}")
+        }
+        _ => {
+            let l_pct = state
+                .left
+                .map(|v| format!("{v}%"))
+                .unwrap_or_else(|| "--".to_string());
+            let r_pct = state
+                .right
+                .map(|v| format!("{v}%"))
+                .unwrap_or_else(|| "--".to_string());
+            format!("L {l_pct} R {r_pct}")
+        }
+    }
+}
+
 /// ウィジェットからのユーザー操作イベント
 #[derive(Debug, Clone, Copy)]
+#[allow(dead_code)]
 pub enum WidgetAction {
     ToggleMainWindow,
     ToggleHudWindow,
@@ -945,9 +989,49 @@ pub fn start_taskbar_widget(
 ) {
     #[cfg(windows)]
     win_widget::start(initial, callback);
+    #[cfg(not(windows))]
+    {
+        let _ = (initial, callback);
+    }
 }
 
 pub fn update_taskbar_widget(state: WidgetRenderState) {
     #[cfg(windows)]
     win_widget::update(state);
+    #[cfg(not(windows))]
+    {
+        let _ = state;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menubar_title_formats_styles_and_disabled_state() {
+        let mut st = WidgetRenderState {
+            enabled: true,
+            style: "pill".into(),
+            theme: "auto".into(),
+            offset_x: 10,
+            scale: 1.0,
+            connected: true,
+            left: Some(84),
+            right: Some(52),
+        };
+        assert_eq!(format_menubar_title(&st), "L 84% R 52%");
+
+        st.style = "compact".into();
+        assert_eq!(format_menubar_title(&st), "L84 R52");
+
+        st.style = "bars".into();
+        assert_eq!(format_menubar_title(&st), "L 84% · R 52%");
+
+        st.left = None;
+        assert_eq!(format_menubar_title(&st), "L -- · R 52%");
+
+        st.enabled = false;
+        assert_eq!(format_menubar_title(&st), "");
+    }
 }
