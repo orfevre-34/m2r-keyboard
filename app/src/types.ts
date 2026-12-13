@@ -1,0 +1,202 @@
+export type ThemeMode = "light" | "system" | "dark";
+export type WidgetStyle = "pill" | "compact" | "bars";
+export type WidgetTheme = "auto" | "light" | "dark";
+
+export interface AppSettings {
+  theme: ThemeMode;
+  widgetEnabled: boolean;
+  widgetStyle: WidgetStyle;
+  widgetTheme: WidgetTheme;
+  widgetOffsetX: number;
+  widgetScale: number;
+  deviceNameFilter: string;
+  pollIntervalSec: number;
+  zmkConfigPath: string;
+  closeToTray: boolean;
+  autoStart: boolean;
+  btProfileLabels: Record<string, string>;
+}
+
+export interface BatteryChannel {
+  index: number;
+  label: string;
+  percent: number;
+  serviceHandle: number;
+}
+
+export interface BatteryHistoryPoint {
+  timestampSec: number;
+  left: number | null;
+  right: number | null;
+}
+
+export interface BtProfileSlot {
+  index: number;
+  paired: boolean;
+  connected: boolean;
+  active: boolean;
+  addrType: number;
+  address: string;
+}
+
+export interface TransportBtState {
+  available: boolean;
+  selectedTransport: "usb" | "ble" | "none" | "unknown" | string;
+  preferredTransport: "usb" | "ble" | "none" | "unknown" | string;
+  activeProfile: number;
+  profiles: BtProfileSlot[];
+}
+
+export interface KeyboardStatus {
+  found: boolean;
+  connected: boolean;
+  deviceName: string;
+  deviceId: string;
+  bluetoothAddress: string;
+  rightBattery: number | null;
+  leftBattery: number | null;
+  channels: BatteryChannel[];
+  studioAvailable: boolean;
+  layerNotifyAvailable: boolean;
+  transportBt: TransportBtState;
+  updatedAt: number;
+  lastError: string | null;
+}
+
+export interface BleDeviceInfo {
+  id: string;
+  name: string;
+  connected: boolean;
+}
+
+export interface StudioBehavior {
+  id: number;
+  displayName: string;
+}
+
+export interface StudioBinding {
+  behaviorId: number;
+  param1: number;
+  param2: number;
+}
+
+export interface StudioLayer {
+  id: number;
+  name: string;
+  bindings: StudioBinding[];
+}
+
+export interface StudioSnapshot {
+  connected: boolean;
+  unlocked: boolean;
+  deviceName: string;
+  availableLayers: number;
+  behaviors: StudioBehavior[];
+  layers: StudioLayer[];
+}
+
+export interface KeymapMacro {
+  id: string;
+  displayName: string;
+  waitMs: number;
+  tapMs: number;
+  bindings: string[];
+}
+
+export interface KeymapLayer {
+  id: string;
+  displayName: string;
+  bindings: string[];
+  sensorBindings: string;
+}
+
+export interface TrackballGestureConfig {
+  id: string;
+  processorId: string;
+  layers: number[];
+  strokeSize: number;
+  cooldownMs: number;
+  up: string;
+  down: string;
+  left: string;
+  right: string;
+}
+
+export interface EncoderConfig {
+  scrollNormal: number;
+  scrollFast: number;
+}
+
+export interface TrackballConfig {
+  cpi: number;
+  cpiX: number;
+  cpiY: number;
+  swapXy: boolean;
+  invertX: boolean;
+  invertY: boolean;
+  automouseEnabled: boolean;
+  automouseLayer: number;
+  automouseTimeoutMs: number;
+  scrollLayers: number[];
+  scrollScaleMul: number;
+  scrollScaleDiv: number;
+  scrollInvertX: boolean;
+  scrollInvertY: boolean;
+  gestures: TrackballGestureConfig[];
+}
+
+export interface LedConfig {
+  enabled: boolean;
+  levelHigh: number;
+  levelLow: number;
+  levelCritical: number;
+  colorHigh: number;
+  colorMedium: number;
+  colorLow: number;
+  blinkMs: number;
+  connBlinkMs: number;
+}
+
+export interface ZmkConfigBundle {
+  configRoot: string;
+  layers: KeymapLayer[];
+  macros: KeymapMacro[];
+  trackball: TrackballConfig;
+  encoder: EncoderConfig;
+  led: LedConfig;
+  sleepEnabled: boolean;
+  studioEnabled: boolean;
+}
+
+export interface Uf2DriveInfo {
+  driveRoot: string;
+  model: string;
+  boardId: string;
+}
+
+export interface Uf2Artifact {
+  name: string;
+  sizeBytes: number;
+  modifiedSec: number;
+}
+
+export interface BuildLogEvent {
+  line: string;
+  isError: boolean;
+  finished: boolean;
+  success: boolean | null;
+}
+
+export interface AppUpdateInfo {
+  currentVersion: string;
+  latestVersion: string | null;
+  tagName: string | null;
+  hasUpdate: boolean;
+  releaseUrl: string | null;
+  releaseNotes: string;
+  publishedAt: string | null;
+  installerName: string | null;
+  installerUrl: string | null;
+  installerSize: number | null;
+  statusMessage: string;
+}

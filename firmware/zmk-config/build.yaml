@@ -1,0 +1,6 @@
+# GitHub Actions(zmkfirmware/zmk の build-user-config.yml)用。手元では build.ps1 を使う。
+include:
+  - board: xiao_ble//zmk
+    shield: m2r_left
+  - board: xiao_ble//zmk
+    shield: m2r_right

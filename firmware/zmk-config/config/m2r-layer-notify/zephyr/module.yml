@@ -1,0 +1,3 @@
+name: m2r-layer-notify
+build:
+  cmake: .

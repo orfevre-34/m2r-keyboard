@@ -1,0 +1,72 @@
+name: Build ZMK Firmware
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "firmware/zmk-config/**"
+      - ".github/workflows/firmware.yml"
+  pull_request:
+    paths:
+      - "firmware/zmk-config/**"
+      - ".github/workflows/firmware.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build ${{ matrix.shield }}
+    runs-on: ubuntu-latest
+    container:
+      image: zmkfirmware/zmk-build-arm:stable
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - board: xiao_ble//zmk
+            shield: m2r_left
+          - board: xiao_ble//zmk
+            shield: m2r_right
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure git safe directory
+        run: git config --global --add safe.directory '*'
+
+      - name: Cache west workspace
+        id: west-cache
+        uses: actions/cache@v4
+        with:
+          path: /tmp/zmk-ws
+          key: zmk-west-${{ hashFiles('firmware/zmk-config/config/west.yml') }}
+
+      - name: Initialize and update west workspace
+        run: |
+          mkdir -p /tmp/zmk-ws
+          rm -rf /tmp/zmk-ws/config
+          cp -r "$GITHUB_WORKSPACE/firmware/zmk-config/config" /tmp/zmk-ws/config
+          cd /tmp/zmk-ws
+          if [ ! -d .west ]; then
+            west init -l config
+          fi
+          west update --narrow
+          west zephyr-export
+
+      - name: Build ${{ matrix.shield }}
+        run: |
+          cd /tmp/zmk-ws
+          west build -p always -s zmk/app -d "/tmp/zmk-build/${{ matrix.shield }}" -b "${{ matrix.board }}" -- \
+            -DSHIELD="${{ matrix.shield }}" \
+            -DZMK_CONFIG="$GITHUB_WORKSPACE/firmware/zmk-config/config" \
+            -DZMK_EXTRA_MODULES="$GITHUB_WORKSPACE/firmware/zmk-config/config/m2r-layer-notify"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp "/tmp/zmk-build/${{ matrix.shield }}/zephyr/zmk.uf2" "$GITHUB_WORKSPACE/out/${{ matrix.shield }}.uf2"
+          ls -lh "$GITHUB_WORKSPACE/out/${{ matrix.shield }}.uf2"
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.shield }}
+          path: out/${{ matrix.shield }}.uf2
+          if-no-files-found: error

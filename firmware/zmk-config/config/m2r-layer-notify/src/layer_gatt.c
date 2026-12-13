@@ -1,0 +1,323 @@
+/*
+ * M2R カスタム BLE GATT サービス (レイヤー通知 + 出力モード / BT プロファイル管理)。
+ *
+ * Service UUID:          7d2e0000-4d32-5200-8000-00805f9b34fb
+ * Layer Char UUID:       7d2e0001-4d32-5200-8000-00805f9b34fb (Read + Notify)
+ *   1 byte: 現在の最上位アクティブレイヤー番号 (uint8_t)
+ * Status Char UUID:      7d2e0002-4d32-5200-8000-00805f9b34fb (Read + Notify)
+ *   Read (5 + N*8 bytes):
+ *     [0] version (=1)
+ *     [1] selected_transport  (0=None, 1=USB, 2=BLE)
+ *     [2] preferred_transport (0=None, 1=USB, 2=BLE)
+ *     [3] active_profile      (0..N-1)
+ *     [4] profile_count       (N = ZMK_BLE_PROFILE_COUNT, 通常 5)
+ *     [5 + i*8 .. +7] 各スロット:
+ *       +0 flags (bit0=paired, bit1=connected, bit2=active)
+ *       +1 addr_type
+ *       +2..+7 BLE address (6 bytes, Zephyr bt_addr_t.val 順)
+ *   Notify (5 + N bytes, MTU 23 でも 1 パケットで届く要約):
+ *     [0..4] 上記と同じヘッダ
+ *     [5 + i] 各スロットの flags
+ * Control Char UUID:     7d2e0003-4d32-5200-8000-00805f9b34fb (Write)
+ *   2 bytes: [opcode, arg]
+ *     0x01: 出力モード設定 (arg: 0=USB, 1=BLE, 2=Toggle)
+ *     0x02: BT プロファイル切替 (arg: 0..N-1)
+ *     0x03: 指定 BT プロファイル削除 (arg: 0..N-1)
+ *     0x04: 全 BT プロファイル削除 (arg: 0)
+ */
+
+#include <string.h>
+
+#include <zephyr/bluetooth/addr.h>
+#include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/gatt.h>
+#include <zephyr/bluetooth/uuid.h>
+#include <zephyr/kernel.h>
+
+#include <zmk/ble.h>
+#include <zmk/endpoints.h>
+#include <zmk/event_manager.h>
+#include <zmk/events/ble_active_profile_changed.h>
+#include <zmk/events/endpoint_changed.h>
+#include <zmk/events/layer_state_changed.h>
+#include <zmk/keymap.h>
+
+#define M2R_LAYER_SVC_UUID \
+    BT_UUID_128_ENCODE(0x7d2e0000, 0x4d32, 0x5200, 0x8000, 0x00805f9b34fb)
+#define M2R_LAYER_CHRC_UUID \
+    BT_UUID_128_ENCODE(0x7d2e0001, 0x4d32, 0x5200, 0x8000, 0x00805f9b34fb)
+#define M2R_STATUS_CHRC_UUID \
+    BT_UUID_128_ENCODE(0x7d2e0002, 0x4d32, 0x5200, 0x8000, 0x00805f9b34fb)
+#define M2R_CONTROL_CHRC_UUID \
+    BT_UUID_128_ENCODE(0x7d2e0003, 0x4d32, 0x5200, 0x8000, 0x00805f9b34fb)
+
+#define M2R_STATUS_VERSION 1
+#define M2R_MAX_PROFILES 8
+#define M2R_STATUS_FULL_BUF_SIZE (5 + M2R_MAX_PROFILES * 8)
+#define M2R_STATUS_NOTIFY_BUF_SIZE (5 + M2R_MAX_PROFILES)
+
+#define M2R_CMD_SET_OUTPUT 0x01
+#define M2R_CMD_SELECT_PROFILE 0x02
+#define M2R_CMD_CLEAR_PROFILE 0x03
+#define M2R_CMD_CLEAR_ALL 0x04
+
+static uint8_t current_layer = 0;
+static bool layer_notify_enabled = false;
+static bool status_notify_enabled = false;
+
+static struct k_mutex cmd_mutex;
+static uint8_t pending_opcode = 0;
+static uint8_t pending_arg = 0;
+
+static uint8_t profile_count_clamped(void) {
+    return (uint8_t)MIN((int)ZMK_BLE_PROFILE_COUNT, M2R_MAX_PROFILES);
+}
+
+static uint8_t encode_profile_flags(uint8_t idx, int active_idx) {
+    uint8_t flags = 0;
+    if (!zmk_ble_profile_is_open(idx)) {
+        flags |= 0x01;
+    }
+    if (zmk_ble_profile_is_connected(idx)) {
+        flags |= 0x02;
+    }
+    if ((int)idx == active_idx) {
+        flags |= 0x04;
+    }
+    return flags;
+}
+
+static size_t build_status_full(uint8_t *buf) {
+    uint8_t count = profile_count_clamped();
+    int active_idx = zmk_ble_active_profile_index();
+
+    buf[0] = M2R_STATUS_VERSION;
+    buf[1] = (uint8_t)zmk_endpoint_get_selected().transport;
+    buf[2] = (uint8_t)zmk_endpoint_get_preferred_transport();
+    buf[3] = (uint8_t)(active_idx >= 0 ? active_idx : 0);
+    buf[4] = count;
+
+    for (uint8_t i = 0; i < count; i++) {
+        uint8_t *slot = &buf[5 + i * 8];
+        slot[0] = encode_profile_flags(i, active_idx);
+        bt_addr_le_t *addr = zmk_ble_profile_address(i);
+        if (addr && (slot[0] & 0x01)) {
+            slot[1] = addr->type;
+            memcpy(&slot[2], addr->a.val, 6);
+        } else {
+            slot[1] = 0;
+            memset(&slot[2], 0, 6);
+        }
+    }
+
+    return 5 + (size_t)count * 8;
+}
+
+static size_t build_status_notify(uint8_t *buf) {
+    uint8_t count = profile_count_clamped();
+    int active_idx = zmk_ble_active_profile_index();
+
+    buf[0] = M2R_STATUS_VERSION;
+    buf[1] = (uint8_t)zmk_endpoint_get_selected().transport;
+    buf[2] = (uint8_t)zmk_endpoint_get_preferred_transport();
+    buf[3] = (uint8_t)(active_idx >= 0 ? active_idx : 0);
+    buf[4] = count;
+
+    for (uint8_t i = 0; i < count; i++) {
+        buf[5 + i] = encode_profile_flags(i, active_idx);
+    }
+
+    return 5 + (size_t)count;
+}
+
+static void layer_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t value) {
+    ARG_UNUSED(attr);
+    layer_notify_enabled = (value == BT_GATT_CCC_NOTIFY);
+}
+
+static void status_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t value) {
+    ARG_UNUSED(attr);
+    status_notify_enabled = (value == BT_GATT_CCC_NOTIFY);
+}
+
+static ssize_t read_active_layer(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+                                 uint16_t len, uint16_t offset) {
+    current_layer = (uint8_t)zmk_keymap_highest_layer_active();
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, &current_layer, sizeof(current_layer));
+}
+
+static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+                           uint16_t len, uint16_t offset) {
+    uint8_t payload[M2R_STATUS_FULL_BUF_SIZE];
+    size_t payload_len = build_status_full(payload);
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, payload, payload_len);
+}
+
+static struct k_work_delayable control_work;
+
+static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *attr, const void *buf,
+                             uint16_t len, uint16_t offset, uint8_t flags) {
+    ARG_UNUSED(conn);
+    ARG_UNUSED(attr);
+    ARG_UNUSED(flags);
+
+    if (offset != 0 || len < 2) {
+        return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+    }
+
+    const uint8_t *data = (const uint8_t *)buf;
+    uint8_t opcode = data[0];
+    uint8_t arg = data[1];
+
+    switch (opcode) {
+    case M2R_CMD_SET_OUTPUT:
+        if (arg > 2) {
+            return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+        }
+        break;
+    case M2R_CMD_SELECT_PROFILE:
+    case M2R_CMD_CLEAR_PROFILE:
+        if (arg >= ZMK_BLE_PROFILE_COUNT) {
+            return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+        }
+        break;
+    case M2R_CMD_CLEAR_ALL:
+        break;
+    default:
+        return BT_GATT_ERR(BT_ATT_ERR_NOT_SUPPORTED);
+    }
+
+    k_mutex_lock(&cmd_mutex, K_FOREVER);
+    pending_opcode = opcode;
+    pending_arg = arg;
+    k_mutex_unlock(&cmd_mutex);
+
+    // GATT Write Response がホストへ返ってから切断・切替を実行する
+    k_work_reschedule(&control_work, K_MSEC(50));
+    return len;
+}
+
+/*
+ * attrs インデックス構成:
+ *   [0] Primary Service (7d2e0000)
+ *   [1] Layer Char Decl (7d2e0001)  / [2] Value / [3] CCC
+ *   [4] Status Char Decl (7d2e0002) / [5] Value / [6] CCC
+ *   [7] Control Char Decl (7d2e0003)/ [8] Value
+ */
+BT_GATT_SERVICE_DEFINE(
+    m2r_layer_svc, BT_GATT_PRIMARY_SERVICE(BT_UUID_DECLARE_128(M2R_LAYER_SVC_UUID)),
+    BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(M2R_LAYER_CHRC_UUID),
+                           BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_READ_ENCRYPT,
+                           read_active_layer, NULL, &current_layer),
+    BT_GATT_CCC(layer_ccc_cfg_changed, BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT),
+    BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(M2R_STATUS_CHRC_UUID),
+                           BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_READ_ENCRYPT,
+                           read_status, NULL, NULL),
+    BT_GATT_CCC(status_ccc_cfg_changed, BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT),
+    BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(M2R_CONTROL_CHRC_UUID), BT_GATT_CHRC_WRITE,
+                           BT_GATT_PERM_WRITE_ENCRYPT, NULL, write_control, NULL));
+
+static void notify_layer_work_cb(struct k_work *work) {
+    ARG_UNUSED(work);
+    if (!layer_notify_enabled) {
+        return;
+    }
+    uint8_t val = current_layer;
+    (void)bt_gatt_notify(NULL, &m2r_layer_svc.attrs[1], &val, sizeof(val));
+}
+
+static K_WORK_DEFINE(notify_layer_work, notify_layer_work_cb);
+
+static void notify_status_work_cb(struct k_work *work) {
+    ARG_UNUSED(work);
+    if (!status_notify_enabled) {
+        return;
+    }
+    uint8_t payload[M2R_STATUS_NOTIFY_BUF_SIZE];
+    size_t len = build_status_notify(payload);
+    (void)bt_gatt_notify(NULL, &m2r_layer_svc.attrs[4], payload, len);
+}
+
+static K_WORK_DEFINE(notify_status_work, notify_status_work_cb);
+
+static void control_work_cb(struct k_work *work) {
+    ARG_UNUSED(work);
+
+    k_mutex_lock(&cmd_mutex, K_FOREVER);
+    uint8_t opcode = pending_opcode;
+    uint8_t arg = pending_arg;
+    pending_opcode = 0;
+    k_mutex_unlock(&cmd_mutex);
+
+    switch (opcode) {
+    case M2R_CMD_SET_OUTPUT:
+        if (arg == 0) {
+            (void)zmk_endpoint_set_preferred_transport(ZMK_TRANSPORT_USB);
+        } else if (arg == 1) {
+            (void)zmk_endpoint_set_preferred_transport(ZMK_TRANSPORT_BLE);
+        } else {
+            (void)zmk_endpoint_toggle_preferred_transport();
+        }
+        break;
+    case M2R_CMD_SELECT_PROFILE:
+        (void)zmk_ble_prof_select(arg);
+        break;
+    case M2R_CMD_CLEAR_PROFILE: {
+        // ZMK の公開 API はアクティブプロファイル削除のみのため、別スロットは一時切替して戻す
+        int prev = zmk_ble_active_profile_index();
+        if (prev >= 0 && (uint8_t)prev != arg) {
+            (void)zmk_ble_prof_select(arg);
+            zmk_ble_clear_bonds();
+            (void)zmk_ble_prof_select((uint8_t)prev);
+        } else {
+            zmk_ble_clear_bonds();
+        }
+        break;
+    }
+    case M2R_CMD_CLEAR_ALL:
+        zmk_ble_clear_all_bonds();
+        break;
+    default:
+        return;
+    }
+
+    if (status_notify_enabled) {
+        k_work_submit(&notify_status_work);
+    }
+}
+
+static int m2r_gatt_init(void) {
+    k_mutex_init(&cmd_mutex);
+    k_work_init_delayable(&control_work, control_work_cb);
+    return 0;
+}
+
+SYS_INIT(m2r_gatt_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
+
+static int m2r_event_cb(const zmk_event_t *eh) {
+    if (as_zmk_layer_state_changed(eh)) {
+        uint8_t next = (uint8_t)zmk_keymap_highest_layer_active();
+        if (next != current_layer) {
+            current_layer = next;
+            if (layer_notify_enabled) {
+                k_work_submit(&notify_layer_work);
+            }
+        }
+        return 0;
+    }
+
+    if (as_zmk_endpoint_changed(eh) || as_zmk_ble_active_profile_changed(eh)) {
+        if (status_notify_enabled) {
+            k_work_submit(&notify_status_work);
+        }
+        return 0;
+    }
+
+    return 0;
+}
+
+ZMK_LISTENER(m2r_layer_gatt, m2r_event_cb);
+ZMK_SUBSCRIPTION(m2r_layer_gatt, zmk_layer_state_changed);
+ZMK_SUBSCRIPTION(m2r_layer_gatt, zmk_endpoint_changed);
+ZMK_SUBSCRIPTION(m2r_layer_gatt, zmk_ble_active_profile_changed);

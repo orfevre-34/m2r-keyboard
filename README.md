@@ -1,0 +1,71 @@
+# M2R Keyboard — ZMK Firmware & M2R Console
+
+ZMK firmware configuration and Windows desktop utility (**M2R Console**) for **M2R**, a custom 43-key wireless split keyboard inspired by moNa2 (Seeed XIAO nRF52840 Plus, right-hand PMW3610 25 mm trackball, left-hand rotary encoder).
+
+## Repository Structure
+
+```text
+m2r-keyboard/
+├── firmware/
+│   └── zmk-config/          # ZMK shield, keymap, custom BLE layer-notify module, Docker build script
+├── app/                     # M2R Console (Tauri v2 + React + TypeScript + Rust / WinRT BLE)
+└── .github/workflows/       # Automated ZMK firmware & Windows Tauri release builds
+```
+
+## Firmware (`firmware/zmk-config`)
+
+- **Board**: `xiao_ble//zmk` (Seeed XIAO nRF52840 / Plus)
+- **Shields**: `m2r_left` (peripheral, rotary encoder) / `m2r_right` (central, PMW3610 trackball)
+- **Features**:
+  - Split BLE with central battery fetching & proxy (`CONFIG_ZMK_SPLIT_BLE_CENTRAL_BATTERY_LEVEL_PROXY`)
+  - ZMK Studio over BLE GATT (`CONFIG_ZMK_STUDIO`)
+  - PMW3610 trackball with auto-mouse layer, scroll layer, and 4-way gesture support (`zmk-pmw3610-driver`, `zmk-mouse-gesture`)
+  - On-board RGB LED status widget (`zmk-rgbled-widget`)
+  - Custom `m2r-layer-notify` Zephyr module exposing active layer notifications over BLE GATT for the desktop HUD
+
+### Build Locally (Docker + PowerShell 7)
+
+```powershell
+pwsh -File firmware\zmk-config\build.ps1
+```
+
+Built `.uf2` images are written to `firmware/zmk-config/out/`:
+- `m2r_left.uf2`
+- `m2r_right.uf2`
+
+Use `-Clean` to recreate the west Docker volume from scratch:
+
+```powershell
+pwsh -File firmware\zmk-config\build.ps1 -Clean
+```
+
+## Desktop Utility (`app` — M2R Console)
+
+A Windows desktop companion app built with Tauri v2, React 19, and Rust (WinRT BLE + Win32):
+
+- **Keymap & Macro Editor**: Visual 43-key editor synced with both `firmware/zmk-config` and live **ZMK Studio** over BLE
+- **Trackball & LED Config**: Edit PMW3610 CPI, auto-mouse, scroll scaling, 4-way gestures, and RGB LED thresholds
+- **Battery Monitor & Taskbar Widget**: Live left/right BLE battery readout with an always-available Windows taskbar widget
+- **Keymap HUD**: Transparent always-on-top layer overlay driven by the custom `m2r-layer-notify` BLE service
+- **Firmware Build & Flash**: Trigger Docker builds and flash `.uf2` images directly to XIAO nRF52840 bootloaders
+
+### Prerequisites (Windows)
+
+- Node.js 22+ & `pnpm`
+- Rust toolchain (stable)
+- Microsoft Edge WebView2 Runtime (pre-installed on Windows 11)
+
+### Run & Build Locally
+
+```powershell
+cd app
+pnpm install
+pnpm tauri dev      # Development mode
+pnpm tauri build    # Build Windows NSIS installer (app/src-tauri/target/release/bundle/nsis/)
+```
+
+## GitHub Actions & Releases
+
+- **Firmware CI** (`.github/workflows/firmware.yml`): Automatically builds `m2r_left.uf2` and `m2r_right.uf2` when files under `firmware/zmk-config/` change (or via manual dispatch) and uploads them as workflow artifacts.
+- **App CI** (`.github/workflows/app.yml`): Runs TypeScript checks, Vite build, and `cargo test` on Windows.
+- **Release** (`.github/workflows/release.yml`): Pushing a version tag (e.g. `v0.1.0`) or running manually builds the Windows NSIS installer (`M2R Console_*_x64-setup.exe`) and both `.uf2` firmware files. Tag pushes automatically publish a GitHub Release with all assets attached.

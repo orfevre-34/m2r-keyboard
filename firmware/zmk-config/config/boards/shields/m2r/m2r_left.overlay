@@ -1,0 +1,10 @@
+/*
+ * M2R 左(peripheral)。行 4 + 列 6 + エンコーダ(A = D4、B = D5)。
+ * D11(P0.15)と D13(P1.01)は予備で未使用。
+ */
+
+#include "m2r.dtsi"
+
+&left_encoder {
+    status = "okay";
+};

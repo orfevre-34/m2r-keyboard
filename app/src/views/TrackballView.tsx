@@ -1,0 +1,750 @@
+import { useEffect, useState } from "react";
+import { Save } from "lucide-react";
+import { ENCODER_PRESETS, formatBindingSummary } from "../data/m2rLayout";
+import type {
+  EncoderConfig,
+  KeymapLayer,
+  TrackballConfig,
+  TrackballGestureConfig,
+} from "../types";
+
+interface TrackballViewProps {
+  config: TrackballConfig;
+  encoder: EncoderConfig;
+  layers: KeymapLayer[];
+  onChange: (next: TrackballConfig) => void;
+  onChangeEncoder: (next: EncoderConfig) => void;
+  onChangeLayers: (next: KeymapLayer[]) => void;
+  onSaveConfig: () => void;
+  dirty: boolean;
+}
+
+// 遅い -> 速い の順で並べたボールスクロールスケーラー段階 (mul / div)
+const SCROLL_SPEED_STEPS: readonly [number, number][] = [
+  [1, 24],
+  [1, 20],
+  [1, 16],
+  [1, 14],
+  [1, 12],
+  [1, 10],
+  [1, 8],
+  [1, 6],
+  [1, 5],
+  [1, 4],
+  [1, 3],
+  [1, 2],
+  [1, 1],
+];
+
+const GESTURE_TITLES: Record<string, string> = {
+  gesture_tab: "タブ操作ジェスチャ",
+  gesture_desk: "仮想デスクトップジェスチャ",
+};
+
+function gcd(a: number, b: number): number {
+  let x = Math.abs(Math.round(a));
+  let y = Math.abs(Math.round(b));
+  while (y !== 0) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return Math.max(1, x);
+}
+
+/** 目標の水平/垂直 CPI からセンサー実 CPI (200 刻み) と各軸スケーラー分数を計算 */
+function computeSensorAndScalers(cpiX: number, cpiY: number) {
+  const x = Math.min(3200, Math.max(200, Math.round(cpiX)));
+  const y = Math.min(3200, Math.max(200, Math.round(cpiY)));
+  const hwCpi = Math.min(3200, Math.max(200, Math.ceil(Math.max(x, y) / 200) * 200));
+  const scaleX = x !== hwCpi ? ([x / gcd(x, hwCpi), hwCpi / gcd(x, hwCpi)] as const) : null;
+  const scaleY = y !== hwCpi ? ([y / gcd(y, hwCpi), hwCpi / gcd(y, hwCpi)] as const) : null;
+  return { hwCpi, scaleX, scaleY };
+}
+
+/** 物理ボールを「上(-Y)」と「右(+X)」へ転がしたときのカーソル移動方向を計算 */
+function mapVector(dx: number, dy: number, cfg: TrackballConfig): [number, number] {
+  let x = cfg.swapXy ? dy : dx;
+  let y = cfg.swapXy ? dx : dy;
+  if (cfg.invertX) x = -x;
+  if (cfg.invertY) y = -y;
+  return [x, y];
+}
+
+function dirLabel(x: number, y: number): string {
+  if (x === 0 && y < 0) return "上 ↑";
+  if (x === 0 && y > 0) return "下 ↓";
+  if (x > 0 && y === 0) return "右 →";
+  if (x < 0 && y === 0) return "左 ←";
+  return `${x},${y}`;
+}
+
+function closestScrollStepIndex(mul: number, div: number): number {
+  const ratio = mul / Math.max(1, div);
+  let bestIdx = 4; // 既定 1/12
+  let bestDiff = Infinity;
+  SCROLL_SPEED_STEPS.forEach(([m, d], idx) => {
+    const diff = Math.abs(m / d - ratio);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestIdx = idx;
+    }
+  });
+  return bestIdx;
+}
+
+function toggleLayerInList(list: number[], layerIdx: number): number[] {
+  if (list.includes(layerIdx)) {
+    return list.filter((n) => n !== layerIdx);
+  }
+  return [...list, layerIdx].sort((a, b) => a - b);
+}
+
+export function TrackballView({
+  config,
+  encoder,
+  layers,
+  onChange,
+  onChangeEncoder,
+  onChangeLayers,
+  onSaveConfig,
+  dirty,
+}: TrackballViewProps) {
+  const [splitAxis, setSplitAxis] = useState(config.cpiX !== config.cpiY);
+
+  useEffect(() => {
+    if (config.cpiX !== config.cpiY) {
+      setSplitAxis(true);
+    }
+  }, [config.cpiX, config.cpiY]);
+
+  const { hwCpi, scaleX, scaleY } = computeSensorAndScalers(config.cpiX, config.cpiY);
+  const maxCpi = Math.max(config.cpiX, config.cpiY, 1);
+
+  const [upX, upY] = mapVector(0, -1, config);
+  const [rightX, rightY] = mapVector(1, 0, config);
+
+  // 出力軸 (X=水平, Y=垂直) の感度比を矢印の長さに反映（最小 20px、最大 54px）
+  const axisLen = (vx: number, vy: number): [number, number] => {
+    const ratioX = 20 + 34 * (config.cpiX / maxCpi);
+    const ratioY = 20 + 34 * (config.cpiY / maxCpi);
+    return [vx * ratioX, vy * ratioY];
+  };
+  const [upDx, upDy] = axisLen(upX, upY);
+  const [rightDx, rightDy] = axisLen(rightX, rightY);
+
+  const upEffCpi = upX !== 0 ? config.cpiX : config.cpiY;
+  const rightEffCpi = rightX !== 0 ? config.cpiX : config.cpiY;
+
+  const updateCpi = (nextX: number, nextY: number) => {
+    const { hwCpi: nextHw } = computeSensorAndScalers(nextX, nextY);
+    onChange({ ...config, cpi: nextHw, cpiX: nextX, cpiY: nextY });
+  };
+
+  const handleToggleSplit = () => {
+    if (splitAxis) {
+      // 連動モードへ戻すときは水平 CPI に統一する
+      setSplitAxis(false);
+      updateCpi(config.cpiX, config.cpiX);
+    } else {
+      setSplitAxis(true);
+    }
+  };
+
+  const scrollStepIdx = closestScrollStepIndex(config.scrollScaleMul, config.scrollScaleDiv);
+  const scrollRelSpeed = ((config.scrollScaleMul / Math.max(1, config.scrollScaleDiv)) * 12).toFixed(
+    1
+  );
+
+  const updateGesture = (idx: number, patch: Partial<TrackballGestureConfig>) => {
+    const next = config.gestures.map((g, i) => (i === idx ? { ...g, ...patch } : g));
+    onChange({ ...config, gestures: next });
+  };
+
+  const updateLayerSensor = (layerIdx: number, sensorBindings: string) => {
+    onChangeLayers(layers.map((l, i) => (i === layerIdx ? { ...l, sensorBindings } : l)));
+  };
+
+  const scalerSummary =
+    !scaleX && !scaleY
+      ? `センサー ${hwCpi} CPI（スケーラーなし）`
+      : `センサー ${hwCpi} CPI / 水平 ${scaleX ? `×${scaleX[0]}/${scaleX[1]}` : "等倍"}・垂直 ${
+          scaleY ? `×${scaleY[0]}/${scaleY[1]}` : "等倍"
+        }`;
+
+  return (
+    <div className="stage-col" style={{ gap: 16 }}>
+      {/* 上段: センサー感度・軸向き・オートマウス + 2D プレビュー */}
+      <div className="two-col">
+        <div className="stage stage-col">
+          <div>
+            <div className="section-row">
+              <div className="row-label">
+                <span className="row-title">水平・垂直の感度を個別に設定</span>
+                <span className="row-desc">
+                  ZMK 標準スケーラー（端数保持）で横・縦の実効 CPI を別々に調整します
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={splitAxis}
+                aria-label="水平と垂直の感度を個別に設定"
+                className="toggle"
+                onClick={handleToggleSplit}
+              />
+            </div>
+
+            {!splitAxis ? (
+              <div className="section-row wrap-row">
+                <div className="row-label">
+                  <label htmlFor="tb-cpi" className="row-title">
+                    センサー感度 (CPI)
+                  </label>
+                  <span className="row-desc">{scalerSummary}</span>
+                </div>
+                <div className="slider-control">
+                  <input
+                    id="tb-cpi"
+                    type="range"
+                    min={200}
+                    max={3200}
+                    step={100}
+                    value={config.cpiX}
+                    aria-valuetext={`${config.cpiX} CPI`}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      updateCpi(v, v);
+                    }}
+                  />
+                  <output htmlFor="tb-cpi" className="slider-val">
+                    {config.cpiX}
+                  </output>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="section-row wrap-row">
+                  <div className="row-label">
+                    <label htmlFor="tb-cpi-x" className="row-title">
+                      水平感度 (X / CPI)
+                    </label>
+                    <span className="row-desc">
+                      横方向の実効 CPI（{scaleX ? `zip_x_scaler ${scaleX[0]}/${scaleX[1]}` : "等倍"}）
+                    </span>
+                  </div>
+                  <div className="slider-control">
+                    <input
+                      id="tb-cpi-x"
+                      type="range"
+                      min={200}
+                      max={3200}
+                      step={100}
+                      value={config.cpiX}
+                      aria-valuetext={`水平 ${config.cpiX} CPI`}
+                      onChange={(e) => updateCpi(Number(e.target.value), config.cpiY)}
+                    />
+                    <output htmlFor="tb-cpi-x" className="slider-val">
+                      {config.cpiX}
+                    </output>
+                  </div>
+                </div>
+
+                <div className="section-row wrap-row">
+                  <div className="row-label">
+                    <label htmlFor="tb-cpi-y" className="row-title">
+                      垂直感度 (Y / CPI)
+                    </label>
+                    <span className="row-desc">
+                      縦方向の実効 CPI（{scaleY ? `zip_y_scaler ${scaleY[0]}/${scaleY[1]}` : "等倍"}）
+                    </span>
+                  </div>
+                  <div className="slider-control">
+                    <input
+                      id="tb-cpi-y"
+                      type="range"
+                      min={200}
+                      max={3200}
+                      step={100}
+                      value={config.cpiY}
+                      aria-valuetext={`垂直 ${config.cpiY} CPI`}
+                      onChange={(e) => updateCpi(config.cpiX, Number(e.target.value))}
+                    />
+                    <output htmlFor="tb-cpi-y" className="slider-val">
+                      {config.cpiY}
+                    </output>
+                  </div>
+                </div>
+              </>
+            )}
+
+            <div className="section-row">
+              <div className="row-label">
+                <span className="row-title">X / Y 軸を入れ替え (swap-xy)</span>
+                <span className="row-desc">ブレイクアウト基板を 90° 回転実装した場合に有効化</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={config.swapXy}
+                aria-label="XとY軸を入れ替え"
+                className="toggle"
+                onClick={() => onChange({ ...config, swapXy: !config.swapXy })}
+              />
+            </div>
+
+            <div className="section-row">
+              <div className="row-label">
+                <span className="row-title">左右を反転 (invert-x)</span>
+                <span className="row-desc">水平方向のカーソル移動を反転します</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={config.invertX}
+                aria-label="左右を反転"
+                className="toggle"
+                onClick={() => onChange({ ...config, invertX: !config.invertX })}
+              />
+            </div>
+
+            <div className="section-row">
+              <div className="row-label">
+                <span className="row-title">上下を反転 (invert-y)</span>
+                <span className="row-desc">垂直方向のカーソル移動を反転します</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={config.invertY}
+                aria-label="上下を反転"
+                className="toggle"
+                onClick={() => onChange({ ...config, invertY: !config.invertY })}
+              />
+            </div>
+
+            <div className="section-row">
+              <div className="row-label">
+                <span className="row-title">オートマウスレイヤー</span>
+                <span className="row-desc">ボール操作中だけ指定レイヤーを一時有効化（zip_temp_layer）</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={config.automouseEnabled}
+                aria-label="オートマウスレイヤー"
+                className="toggle"
+                onClick={() => onChange({ ...config, automouseEnabled: !config.automouseEnabled })}
+              />
+            </div>
+
+            {/* 無効時も高さを維持して縦方向のレイアウトシフトを防ぐ */}
+            <div className={`section-row wrap-row${config.automouseEnabled ? "" : " disabled-row"}`}>
+              <div className="row-label">
+                <span className="row-title">対象レイヤー / 自動解除時間</span>
+                <span className="row-desc">操作が止まってから元に戻るまでの時間 (ms)</span>
+              </div>
+              <div className="row-control">
+                <select
+                  className="select input-sm"
+                  aria-label="オートマウスレイヤー番号"
+                  disabled={!config.automouseEnabled}
+                  value={config.automouseLayer}
+                  onChange={(e) => onChange({ ...config, automouseLayer: Number(e.target.value) })}
+                >
+                  {layers.map((l, idx) => (
+                    <option key={l.id + idx} value={idx}>
+                      Layer {idx}: {l.displayName}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  className="input input-sm mono"
+                  style={{ width: 88 }}
+                  min={100}
+                  max={15000}
+                  step={100}
+                  disabled={!config.automouseEnabled}
+                  aria-label="自動解除時間 (ms)"
+                  value={config.automouseTimeoutMs}
+                  onChange={(e) =>
+                    onChange({ ...config, automouseTimeoutMs: Number(e.target.value) || 600 })
+                  }
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 2D 軸向き・感度比ライブプレビュー */}
+        <div className="stage stage-col">
+          <div className="row-label" style={{ flex: "none" }}>
+            <span className="row-title">軸マッピング ライブプレビュー</span>
+            <span className="row-desc">{scalerSummary}</span>
+          </div>
+
+          <svg viewBox="0 0 220 190" style={{ width: "100%", maxWidth: 220, margin: "auto" }}>
+            <circle
+              cx="110"
+              cy="95"
+              r="68"
+              fill="var(--surface-subtle)"
+              stroke="var(--border-strong)"
+              strokeWidth="1.5"
+            />
+            <circle cx="110" cy="95" r="24" fill="var(--surface)" stroke="var(--border)" />
+            <line
+              x1="110"
+              y1="95"
+              x2={110 + upDx}
+              y2={95 + upDy}
+              stroke="var(--accent)"
+              strokeWidth="3"
+              strokeLinecap="round"
+            />
+            <circle cx={110 + upDx} cy={95 + upDy} r="4.5" fill="var(--accent)" />
+            <line
+              x1="110"
+              y1="95"
+              x2={110 + rightDx}
+              y2={95 + rightDy}
+              stroke="var(--status-green)"
+              strokeWidth="3"
+              strokeLinecap="round"
+            />
+            <circle cx={110 + rightDx} cy={95 + rightDy} r="4.5" fill="var(--status-green)" />
+          </svg>
+
+          <div className="stat-pair" style={{ gap: 8 }}>
+            <div className="badge badge-accent" style={{ justifyContent: "center" }}>
+              上転がし → {dirLabel(upX, upY)} ({upEffCpi})
+            </div>
+            <div className="badge badge-ok" style={{ justifyContent: "center" }}>
+              右転がし → {dirLabel(rightX, rightY)} ({rightEffCpi})
+            </div>
+          </div>
+          <p className="row-desc" style={{ margin: 0 }}>
+            ※ トラックボール・スクロール・エンコーダー速度の変更は、保存後に「ビルド & 書込」から再ビルドして反映されます。
+          </p>
+        </div>
+      </div>
+
+      {/* 下段: ボールスクロール & 左エンコーダー速度 + トラックボールジェスチャ */}
+      <div className="two-col">
+        {/* スクロール & 左エンコーダー */}
+        <div className="stage stage-col">
+          <div>
+            <div className="section-row wrap-row">
+              <div className="row-label">
+                <span className="row-title">ボール・スクロール発動レイヤー</span>
+                <span className="row-desc">
+                  選択したレイヤーが有効な間、トラックボール操作が上下左右スクロールになります（複数選択可）
+                </span>
+              </div>
+            </div>
+            <div className="layer-chip-grid" role="group" aria-label="スクロール発動レイヤー">
+              {layers.map((l, idx) => {
+                const active = config.scrollLayers.includes(idx);
+                return (
+                  <button
+                    key={l.id + idx}
+                    type="button"
+                    className={`layer-chip${active ? " active" : ""}`}
+                    aria-pressed={active}
+                    onClick={() =>
+                      onChange({
+                        ...config,
+                        scrollLayers: toggleLayerInList(config.scrollLayers, idx),
+                      })
+                    }
+                  >
+                    {idx}: {l.displayName}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="section-row wrap-row">
+              <div className="row-label">
+                <label htmlFor="tb-scroll-speed" className="row-title">
+                  ボール・スクロール感度
+                </label>
+                <span className="row-desc">
+                  zip_scroll_scaler {config.scrollScaleMul}/{config.scrollScaleDiv}（標準比 ×
+                  {scrollRelSpeed}）
+                </span>
+              </div>
+              <div className="slider-control">
+                <input
+                  id="tb-scroll-speed"
+                  type="range"
+                  min={0}
+                  max={SCROLL_SPEED_STEPS.length - 1}
+                  step={1}
+                  value={scrollStepIdx}
+                  aria-valuetext={`スクロール倍率 ${config.scrollScaleMul}/${config.scrollScaleDiv}`}
+                  onChange={(e) => {
+                    const [mul, div] = SCROLL_SPEED_STEPS[Number(e.target.value)] ?? [1, 12];
+                    onChange({ ...config, scrollScaleMul: mul, scrollScaleDiv: div });
+                  }}
+                />
+                <output htmlFor="tb-scroll-speed" className="slider-val">
+                  {config.scrollScaleMul}/{config.scrollScaleDiv}
+                </output>
+              </div>
+            </div>
+
+            <div className="section-row">
+              <div className="row-label">
+                <span className="row-title">ボール・スクロール上下を反転</span>
+                <span className="row-desc">
+                  縦スクロール方向を逆にします（INPUT_TRANSFORM_Y_INVERT）
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={config.scrollInvertY}
+                aria-label="ボール・スクロール上下を反転"
+                className="toggle"
+                onClick={() => onChange({ ...config, scrollInvertY: !config.scrollInvertY })}
+              />
+            </div>
+
+            <div className="section-row">
+              <div className="row-label">
+                <span className="row-title">ボール・スクロール左右を反転</span>
+                <span className="row-desc">
+                  横スクロール方向を逆にします（INPUT_TRANSFORM_X_INVERT）
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={config.scrollInvertX}
+                aria-label="ボール・スクロール左右を反転"
+                className="toggle"
+                onClick={() => onChange({ ...config, scrollInvertX: !config.scrollInvertX })}
+              />
+            </div>
+
+            <div className="section-row wrap-row">
+              <div className="row-label">
+                <label htmlFor="enc-scroll-normal" className="row-title">
+                  左エンコーダー・通常スクロール速度
+                </label>
+                <span className="row-desc">
+                  &amp;scroll_up_down の 1 ノッチあたり移動量（ZMK_POINTING_DEFAULT_SCRL_VAL）
+                </span>
+              </div>
+              <div className="slider-control">
+                <input
+                  id="enc-scroll-normal"
+                  type="range"
+                  min={20}
+                  max={400}
+                  step={10}
+                  value={encoder.scrollNormal}
+                  aria-valuetext={`通常スクロール ${encoder.scrollNormal}`}
+                  onChange={(e) =>
+                    onChangeEncoder({ ...encoder, scrollNormal: Number(e.target.value) })
+                  }
+                />
+                <output htmlFor="enc-scroll-normal" className="slider-val">
+                  {encoder.scrollNormal}
+                </output>
+              </div>
+            </div>
+
+            <div className="section-row wrap-row">
+              <div className="row-label">
+                <label htmlFor="enc-scroll-fast" className="row-title">
+                  左エンコーダー・高速スクロール速度
+                </label>
+                <span className="row-desc">
+                  &amp;scroll_up_down_fast の移動量（通常比 ×
+                  {(encoder.scrollFast / Math.max(1, encoder.scrollNormal)).toFixed(1)}）
+                </span>
+              </div>
+              <div className="slider-control">
+                <input
+                  id="enc-scroll-fast"
+                  type="range"
+                  min={50}
+                  max={600}
+                  step={10}
+                  value={encoder.scrollFast}
+                  aria-valuetext={`高速スクロール ${encoder.scrollFast}`}
+                  onChange={(e) =>
+                    onChangeEncoder({ ...encoder, scrollFast: Number(e.target.value) })
+                  }
+                />
+                <output htmlFor="enc-scroll-fast" className="slider-val">
+                  {encoder.scrollFast}
+                </output>
+              </div>
+            </div>
+
+            <div className="section-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+              <div className="row-label">
+                <span className="row-title">レイヤー別・左エンコーダー動作</span>
+                <span className="row-desc">
+                  親指ホールド中のレイヤー（例: Layer 3 Nav）だけ「高速スクロール」に切り替えられます
+                </span>
+              </div>
+              <div className="encoder-layer-list">
+                {layers.map((l, idx) => {
+                  const trimmed = l.sensorBindings.trim();
+                  const isPreset = ENCODER_PRESETS.some((p) => p.code === trimmed);
+                  return (
+                    <div key={l.id + idx} className="encoder-layer-row">
+                      <span className="encoder-layer-name">
+                        <span className="mono">{idx}</span> {l.displayName}
+                      </span>
+                      <select
+                        className="select input-sm"
+                        aria-label={`Layer ${idx} (${l.displayName}) の左エンコーダー動作`}
+                        value={isPreset ? trimmed : "__custom__"}
+                        onChange={(e) => {
+                          if (e.target.value !== "__custom__") {
+                            updateLayerSensor(idx, e.target.value);
+                          }
+                        }}
+                      >
+                        {ENCODER_PRESETS.map((p) => (
+                          <option key={p.code} value={p.code}>
+                            {p.label}
+                          </option>
+                        ))}
+                        {!isPreset && <option value="__custom__">カスタム ({trimmed})</option>}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* トラックボール・ジェスチャ */}
+        <div className="stage stage-col">
+          <div className="row-label" style={{ flex: "none" }}>
+            <span className="row-title">トラックボール・4方向ジェスチャ</span>
+            <span className="row-desc">
+              指定レイヤーでボールを上下左右に素早く弾いたときのショートカットを設定します
+            </span>
+          </div>
+
+          {config.gestures.length === 0 ? (
+            <p className="row-desc" style={{ margin: 0 }}>
+              m2r_right.overlay にジェスチャ定義（zip_gesture_*）が見つかりませんでした。
+            </p>
+          ) : (
+            <div className="stage-col" style={{ gap: 12 }}>
+              {config.gestures.map((g, gIdx) => (
+                <div key={g.id} className="gesture-card">
+                  <div className="gesture-card-head">
+                    <span className="row-title">
+                      {GESTURE_TITLES[g.id] ?? g.id}
+                    </span>
+                    <span className="badge mono">{g.processorId}</span>
+                  </div>
+
+                  <div className="layer-chip-grid" role="group" aria-label={`${g.id} の発動レイヤー`}>
+                    {layers.map((l, idx) => {
+                      const active = g.layers.includes(idx);
+                      return (
+                        <button
+                          key={l.id + idx}
+                          type="button"
+                          className={`layer-chip${active ? " active" : ""}`}
+                          aria-pressed={active}
+                          onClick={() => {
+                            const nextLayers = toggleLayerInList(g.layers, idx);
+                            if (nextLayers.length > 0) {
+                              updateGesture(gIdx, { layers: nextLayers });
+                            }
+                          }}
+                        >
+                          {idx}: {l.displayName}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="gesture-params-row">
+                    <label className="inline-field">
+                      <span className="row-desc">ストローク</span>
+                      <input
+                        type="number"
+                        className="input input-sm mono"
+                        min={60}
+                        max={800}
+                        step={20}
+                        value={g.strokeSize}
+                        onChange={(e) =>
+                          updateGesture(gIdx, { strokeSize: Number(e.target.value) || 220 })
+                        }
+                      />
+                    </label>
+                    <label className="inline-field">
+                      <span className="row-desc">クールダウン (ms)</span>
+                      <input
+                        type="number"
+                        className="input input-sm mono"
+                        min={50}
+                        max={2000}
+                        step={50}
+                        value={g.cooldownMs}
+                        onChange={(e) =>
+                          updateGesture(gIdx, { cooldownMs: Number(e.target.value) || 400 })
+                        }
+                      />
+                    </label>
+                  </div>
+
+                  <div className="gesture-dir-grid">
+                    {(
+                      [
+                        ["up", "↑ 上"],
+                        ["down", "↓ 下"],
+                        ["left", "← 左"],
+                        ["right", "→ 右"],
+                      ] as const
+                    ).map(([dir, lbl]) => (
+                      <label key={dir} className="gesture-dir-cell">
+                        <div className="gesture-dir-top">
+                          <span className="row-desc">{lbl}</span>
+                          <span className="gesture-dir-preview">
+                            {formatBindingSummary(g[dir])}
+                          </span>
+                        </div>
+                        <input
+                          className="input input-sm mono"
+                          value={g[dir]}
+                          onChange={(e) => updateGesture(gIdx, { [dir]: e.target.value })}
+                          placeholder="&kp LC(T)"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="stage-footer-actions">
+            <button
+              type="button"
+              className={`btn btn-sm${dirty ? " btn-primary" : ""}`}
+              onClick={onSaveConfig}
+            >
+              <Save size={14} strokeWidth={1.75} /> overlay / keymap へ保存
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

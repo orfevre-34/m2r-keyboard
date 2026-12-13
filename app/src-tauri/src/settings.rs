@@ -1,0 +1,349 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// アプリ本体に同梱する firmware/zmk-config の初期テンプレート一式。
+/// リポジトリを clone していない別 PC でも %APPDATA%\m2r-console\zmk-config に自動展開して編集・ビルドできる。
+const ZMK_TEMPLATE_FILES: &[(&str, &str)] = &[
+    ("build.ps1", include_str!("../../../firmware/zmk-config/build.ps1")),
+    ("build.yaml", include_str!("../../../firmware/zmk-config/build.yaml")),
+    ("config/west.yml", include_str!("../../../firmware/zmk-config/config/west.yml")),
+    (
+        "config/boards/shields/m2r/Kconfig.defconfig",
+        include_str!("../../../firmware/zmk-config/config/boards/shields/m2r/Kconfig.defconfig"),
+    ),
+    (
+        "config/boards/shields/m2r/Kconfig.shield",
+        include_str!("../../../firmware/zmk-config/config/boards/shields/m2r/Kconfig.shield"),
+    ),
+    (
+        "config/boards/shields/m2r/m2r.dtsi",
+        include_str!("../../../firmware/zmk-config/config/boards/shields/m2r/m2r.dtsi"),
+    ),
+    (
+        "config/boards/shields/m2r/m2r.keymap",
+        include_str!("../../../firmware/zmk-config/config/boards/shields/m2r/m2r.keymap"),
+    ),
+    (
+        "config/boards/shields/m2r/m2r_left.conf",
+        include_str!("../../../firmware/zmk-config/config/boards/shields/m2r/m2r_left.conf"),
+    ),
+    (
+        "config/boards/shields/m2r/m2r_left.overlay",
+        include_str!("../../../firmware/zmk-config/config/boards/shields/m2r/m2r_left.overlay"),
+    ),
+    (
+        "config/boards/shields/m2r/m2r_right.conf",
+        include_str!("../../../firmware/zmk-config/config/boards/shields/m2r/m2r_right.conf"),
+    ),
+    (
+        "config/boards/shields/m2r/m2r_right.overlay",
+        include_str!("../../../firmware/zmk-config/config/boards/shields/m2r/m2r_right.overlay"),
+    ),
+    (
+        "config/m2r-layer-notify/CMakeLists.txt",
+        include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/CMakeLists.txt"),
+    ),
+    (
+        "config/m2r-layer-notify/zephyr/module.yml",
+        include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/zephyr/module.yml"),
+    ),
+    (
+        "config/m2r-layer-notify/src/layer_gatt.c",
+        include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/layer_gatt.c"),
+    ),
+];
+
+/// アプリ全体の設定（%APPDATA%\m2r-console\settings.json に永続化）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    /// UI テーマ: "light" | "system" | "dark"（既定はライトモード）
+    pub theme: String,
+    /// タスクバーウィジェットの有効/無効
+    pub widget_enabled: bool,
+    /// ウィジェット表示スタイル: "pill" | "compact" | "bars"
+    pub widget_style: String,
+    /// ウィジェット配色: "auto" | "light" | "dark"
+    pub widget_theme: String,
+    /// TrayNotifyWnd 左端からの横オフセット (px)
+    pub widget_offset_x: i32,
+    /// ウィジェット高さ倍率 (0.85〜1.15)
+    pub widget_scale: f32,
+    /// バッテリー監視対象の BLE デバイス名フィルタ
+    pub device_name_filter: String,
+    /// バッテリー定期ポーリング間隔 (秒)
+    pub poll_interval_sec: u64,
+    /// firmware/zmk-config のパス（空なら自動検出）
+    pub zmk_config_path: String,
+    /// ウィンドウを閉じたときにトレイ・ウィジェット常駐を続けるか
+    pub close_to_tray: bool,
+    /// Windows サインイン時に自動起動するか（HKCU\...\Run）
+    #[serde(default)]
+    pub auto_start: bool,
+    /// BT プロファイルスロット ("0".."4") に対するローカル表示メモ名
+    #[serde(default)]
+    pub bt_profile_labels: HashMap<String, String>,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            theme: "light".to_string(),
+            widget_enabled: true,
+            widget_style: "pill".to_string(),
+            widget_theme: "auto".to_string(),
+            widget_offset_x: 10,
+            widget_scale: 1.0,
+            device_name_filter: "M2R".to_string(),
+            poll_interval_sec: 30,
+            zmk_config_path: ensure_default_zmk_config()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default(),
+            close_to_tray: true,
+            auto_start: false,
+            bt_profile_labels: HashMap::new(),
+        }
+    }
+}
+
+#[cfg(windows)]
+const AUTOSTART_RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
+const AUTOSTART_VALUE_NAME: &str = "M2R Console";
+
+/// 現在の実行ファイルに対するログイン時自動起動コマンドラインを作る
+#[cfg(windows)]
+fn autostart_command_line() -> Result<String, String> {
+    let exe = std::env::current_exe()
+        .map_err(|e| format!("Failed to locate current executable: {e}"))?;
+    Ok(format!("\"{}\" --autostart", exe.to_string_lossy()))
+}
+
+#[cfg(windows)]
+fn to_wide_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Windows レジストリ (HKCU\...\Run) に自動起動が登録されているか確認する
+pub fn is_autostart_enabled() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::ERROR_SUCCESS;
+        use windows::Win32::System::Registry::{
+            RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        };
+
+        let subkey = to_wide_null(AUTOSTART_RUN_SUBKEY);
+        let val_name = to_wide_null(AUTOSTART_VALUE_NAME);
+        let mut hkey = HKEY::default();
+        unsafe {
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(subkey.as_ptr()),
+                Some(0),
+                KEY_READ,
+                &mut hkey,
+            ) != ERROR_SUCCESS
+            {
+                return false;
+            }
+            let mut size = 0u32;
+            let res = RegQueryValueExW(
+                hkey,
+                PCWSTR(val_name.as_ptr()),
+                None,
+                None,
+                None,
+                Some(&mut size),
+            );
+            let _ = RegCloseKey(hkey);
+            res == ERROR_SUCCESS && size > 0
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Windows レジストリ (HKCU\...\Run) の自動起動登録を更新する
+pub fn set_autostart(enabled: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+        use windows::Win32::System::Registry::{
+            RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegSetValueExW, HKEY,
+            HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
+        };
+
+        let subkey = to_wide_null(AUTOSTART_RUN_SUBKEY);
+        let val_name = to_wide_null(AUTOSTART_VALUE_NAME);
+        let mut hkey = HKEY::default();
+        let open_res = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(subkey.as_ptr()),
+                Some(0),
+                None,
+                REG_OPTION_NON_VOLATILE,
+                KEY_SET_VALUE,
+                None,
+                &mut hkey,
+                None,
+            )
+        };
+        if open_res != ERROR_SUCCESS {
+            return Err(format!("レジストリのオープンに失敗しました: {:?}", open_res));
+        }
+
+        let result = if enabled {
+            let cmd = autostart_command_line()?;
+            let wide = to_wide_null(&cmd);
+            let bytes: &[u8] = unsafe {
+                std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2)
+            };
+            let set_res = unsafe {
+                RegSetValueExW(hkey, PCWSTR(val_name.as_ptr()), Some(0), REG_SZ, Some(bytes))
+            };
+            if set_res == ERROR_SUCCESS {
+                Ok(())
+            } else {
+                Err(format!("自動起動の登録に失敗しました: {:?}", set_res))
+            }
+        } else {
+            let del_res = unsafe { RegDeleteValueW(hkey, PCWSTR(val_name.as_ptr())) };
+            if del_res == ERROR_SUCCESS || del_res == ERROR_FILE_NOT_FOUND {
+                Ok(())
+            } else {
+                Err(format!("自動起動の解除に失敗しました: {:?}", del_res))
+            }
+        };
+
+        unsafe {
+            let _ = RegCloseKey(hkey);
+        }
+        result
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = enabled;
+        Ok(())
+    }
+}
+
+pub fn app_data_dir() -> PathBuf {
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("m2r-console")
+}
+
+pub fn settings_file_path() -> PathBuf {
+    app_data_dir().join("settings.json")
+}
+
+/// 個人用 zmk-config の既定保存先 (%APPDATA%\m2r-console\zmk-config)
+pub fn default_zmk_config_dir() -> PathBuf {
+    app_data_dir().join("zmk-config")
+}
+
+/// 指定フォルダへ不足しているテンプレートファイルを展開する（既存ファイルは上書きしない）
+pub fn ensure_zmk_config_template(dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir)
+        .map_err(|e| format!("zmk-config フォルダの作成に失敗しました: {e}"))?;
+    for (rel, content) in ZMK_TEMPLATE_FILES {
+        let dst = dir.join(rel);
+        if dst.exists() {
+            continue;
+        }
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("サブフォルダ作成に失敗しました ({rel}): {e}"))?;
+        }
+        fs::write(&dst, content)
+            .map_err(|e| format!("テンプレートの展開に失敗しました ({rel}): {e}"))?;
+    }
+    Ok(())
+}
+
+/// 既定の %APPDATA%\m2r-console\zmk-config を用意してパスを返す
+pub fn ensure_default_zmk_config() -> Option<PathBuf> {
+    let dir = default_zmk_config_dir();
+    if ensure_zmk_config_template(&dir).is_ok() {
+        Some(dir)
+    } else {
+        None
+    }
+}
+
+pub fn load_settings() -> AppSettings {
+    let path = settings_file_path();
+    let mut cfg = fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<AppSettings>(&s).ok())
+        .unwrap_or_default();
+
+    // zmk_config_path が未設定または build.ps1 が存在しない場合は %APPDATA%\m2r-console\zmk-config を使う
+    let saved_path = PathBuf::from(&cfg.zmk_config_path);
+    if cfg.zmk_config_path.is_empty() || !saved_path.join("build.ps1").exists() {
+        if let Some(default_dir) = ensure_default_zmk_config() {
+            cfg.zmk_config_path = default_dir.to_string_lossy().to_string();
+        }
+    } else if saved_path == default_zmk_config_dir() {
+        // 既定フォルダの場合は不足している新規ファイルだけ補完する
+        let _ = ensure_zmk_config_template(&saved_path);
+    }
+
+    // 実際のレジストリ状態と同期する（インストール後に exe パスが変わった場合も追従）
+    let reg_enabled = is_autostart_enabled();
+    cfg.auto_start = reg_enabled;
+    if reg_enabled {
+        let _ = set_autostart(true);
+    }
+    cfg
+}
+
+pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
+    let path = settings_file_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create settings dir: {e}"))?;
+    }
+    let json = serde_json::to_string_pretty(settings)
+        .map_err(|e| format!("Failed to serialize settings: {e}"))?;
+    fs::write(&path, json).map_err(|e| format!("Failed to write settings: {e}"))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn template_extraction_creates_files_and_preserves_existing() {
+        let tmp = std::env::temp_dir().join(format!(
+            "m2r-template-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+
+        ensure_zmk_config_template(&tmp).expect("first extract ok");
+        assert!(tmp.join("build.ps1").exists());
+        assert!(tmp.join("config/boards/shields/m2r/m2r.keymap").exists());
+        assert!(tmp.join("config/m2r-layer-notify/src/layer_gatt.c").exists());
+
+        // ユーザーの既存編集は上書きされないこと
+        let km_path = tmp.join("config/boards/shields/m2r/m2r.keymap");
+        fs::write(&km_path, "/* custom user keymap */").unwrap();
+        ensure_zmk_config_template(&tmp).expect("second extract ok");
+        assert_eq!(
+            fs::read_to_string(&km_path).unwrap(),
+            "/* custom user keymap */"
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

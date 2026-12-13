@@ -1,0 +1,25 @@
+# 右が central(トラックボール)、左が peripheral(エンコーダ)。
+
+if SHIELD_M2R_RIGHT
+
+config ZMK_KEYBOARD_NAME
+    default "M2R"
+
+config ZMK_SPLIT_ROLE_CENTRAL
+    default y
+
+endif
+
+if SHIELD_M2R_LEFT
+
+config ZMK_KEYBOARD_NAME
+    default "M2R Left"
+
+endif
+
+if SHIELD_M2R_LEFT || SHIELD_M2R_RIGHT
+
+config ZMK_SPLIT
+    default y
+
+endif

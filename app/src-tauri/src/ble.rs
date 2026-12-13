@@ -1,0 +1,909 @@
+use serde::{Deserialize, Serialize};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// BLE バッテリーの 1 チャンネル情報（ZMK の各 Battery Service に対応）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatteryChannel {
+    pub index: usize,
+    pub label: String,
+    pub percent: u8,
+    pub service_handle: u16,
+}
+
+/// 履歴ポイント（スパークライン表示用）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatteryHistoryPoint {
+    pub timestamp_sec: u64,
+    pub left: Option<u8>,
+    pub right: Option<u8>,
+}
+
+/// キーボード本体側の Bluetooth 登録スロット (BT 0..4)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BtProfileSlot {
+    pub index: u8,
+    pub paired: bool,
+    pub connected: bool,
+    pub active: bool,
+    pub addr_type: u8,
+    pub address: String,
+}
+
+/// キーボードの出力モード (USB/BLE) と Bluetooth 登録スロット一覧
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TransportBtState {
+    pub available: bool,
+    /// 現在の出力先: "usb" | "ble" | "none" | "unknown"
+    pub selected_transport: String,
+    /// 優先出力先: "usb" | "ble" | "none" | "unknown"
+    pub preferred_transport: String,
+    pub active_profile: u8,
+    pub profiles: Vec<BtProfileSlot>,
+}
+
+/// キーボードの現在状態スナップショット
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyboardStatus {
+    pub found: bool,
+    pub connected: bool,
+    pub device_name: String,
+    pub device_id: String,
+    pub bluetooth_address: String,
+    /// 右（Central）のバッテリー残量 (%)
+    pub right_battery: Option<u8>,
+    /// 左（Peripheral）のバッテリー残量 (%)
+    pub left_battery: Option<u8>,
+    /// 取得できたすべての BAS チャンネル一覧
+    pub channels: Vec<BatteryChannel>,
+    /// ZMK Studio BLE GATT サービスが利用可能か
+    pub studio_available: bool,
+    /// M2R アクティブレイヤー BLE GATT 通知サービスが購読中か
+    pub layer_notify_available: bool,
+    /// M2R 出力モード・BT プロファイル状態
+    #[serde(default)]
+    pub transport_bt: TransportBtState,
+    /// 最終更新 UNIX 秒
+    pub updated_at: u64,
+    /// 直近の取得エラー（なければ None）
+    pub last_error: Option<String>,
+}
+
+/// ペアリング済み BLE デバイスの要約（デバイス一覧選択用）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BleDeviceInfo {
+    pub id: String,
+    pub name: String,
+    pub connected: bool,
+}
+
+pub fn now_unix_sec() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// ZMK Studio BLE Service UUID: 00000000-0196-6107-c967-c5cfb1c2482a
+pub const ZMK_STUDIO_SERVICE_GUID: windows::core::GUID =
+    windows::core::GUID::from_u128(0x00000000_0196_6107_c967_c5cfb1c2482a);
+
+/// ZMK Studio BLE RPC Characteristic UUID: 00000001-0196-6107-c967-c5cfb1c2482a
+pub const ZMK_STUDIO_RPC_CHAR_GUID: windows::core::GUID =
+    windows::core::GUID::from_u128(0x00000001_0196_6107_c967_c5cfb1c2482a);
+
+/// M2R アクティブレイヤー通知 BLE Service UUID: 7d2e0000-4d32-5200-8000-00805f9b34fb
+pub const M2R_LAYER_SERVICE_GUID: windows::core::GUID =
+    windows::core::GUID::from_u128(0x7d2e0000_4d32_5200_8000_00805f9b34fb);
+
+/// M2R アクティブレイヤー通知 BLE Characteristic UUID: 7d2e0001-4d32-5200-8000-00805f9b34fb
+pub const M2R_LAYER_CHAR_GUID: windows::core::GUID =
+    windows::core::GUID::from_u128(0x7d2e0001_4d32_5200_8000_00805f9b34fb);
+
+/// M2R 出力モード・BT プロファイル状態 BLE Characteristic UUID: 7d2e0002-4d32-5200-8000-00805f9b34fb
+pub const M2R_STATUS_CHAR_GUID: windows::core::GUID =
+    windows::core::GUID::from_u128(0x7d2e0002_4d32_5200_8000_00805f9b34fb);
+
+/// M2R 出力モード・BT プロファイル制御 BLE Characteristic UUID: 7d2e0003-4d32-5200-8000-00805f9b34fb
+pub const M2R_CONTROL_CHAR_GUID: windows::core::GUID =
+    windows::core::GUID::from_u128(0x7d2e0003_4d32_5200_8000_00805f9b34fb);
+
+pub const M2R_CMD_SET_OUTPUT: u8 = 0x01;
+pub const M2R_CMD_SELECT_PROFILE: u8 = 0x02;
+pub const M2R_CMD_CLEAR_PROFILE: u8 = 0x03;
+pub const M2R_CMD_CLEAR_ALL: u8 = 0x04;
+
+fn transport_code_to_str(code: u8) -> String {
+    match code {
+        0 => "none",
+        1 => "usb",
+        2 => "ble",
+        _ => "unknown",
+    }
+    .to_string()
+}
+
+/// 7d2e0002 のフル Read ペイロード (5 + N*8 bytes) をパースする
+pub fn parse_transport_bt_full(bytes: &[u8]) -> Option<TransportBtState> {
+    if bytes.len() < 5 || bytes[0] != 1 {
+        return None;
+    }
+    let count = bytes[4] as usize;
+    if bytes.len() < 5 + count * 8 {
+        return None;
+    }
+    let mut profiles = Vec::with_capacity(count);
+    for i in 0..count {
+        let slot = &bytes[5 + i * 8..5 + (i + 1) * 8];
+        let flags = slot[0];
+        let paired = (flags & 0x01) != 0;
+        let connected = (flags & 0x02) != 0;
+        let active = (flags & 0x04) != 0;
+        let addr_type = slot[1];
+        // Zephyr の bt_addr_t.val はリトルエンディアンなので逆順に表示する
+        let address = if paired {
+            format!(
+                "{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}",
+                slot[7], slot[6], slot[5], slot[4], slot[3], slot[2]
+            )
+        } else {
+            String::new()
+        };
+        profiles.push(BtProfileSlot {
+            index: i as u8,
+            paired,
+            connected,
+            active,
+            addr_type,
+            address,
+        });
+    }
+    Some(TransportBtState {
+        available: true,
+        selected_transport: transport_code_to_str(bytes[1]),
+        preferred_transport: transport_code_to_str(bytes[2]),
+        active_profile: bytes[3],
+        profiles,
+    })
+}
+
+/// 7d2e0002 の要約 Notify ペイロード (5 + N bytes) を既存状態へ反映する。
+/// 戻り値: (反映成功か, アドレス補完のためフル Read が必要か)
+pub fn apply_transport_bt_notify(state: &mut TransportBtState, bytes: &[u8]) -> (bool, bool) {
+    if bytes.len() < 5 || bytes[0] != 1 {
+        return (false, false);
+    }
+    let count = bytes[4] as usize;
+    if bytes.len() < 5 + count {
+        return (false, false);
+    }
+
+    state.available = true;
+    state.selected_transport = transport_code_to_str(bytes[1]);
+    state.preferred_transport = transport_code_to_str(bytes[2]);
+    state.active_profile = bytes[3];
+
+    let mut need_full_read = state.profiles.len() != count;
+    if state.profiles.len() != count {
+        state.profiles = (0..count)
+            .map(|i| BtProfileSlot {
+                index: i as u8,
+                paired: false,
+                connected: false,
+                active: false,
+                addr_type: 0,
+                address: String::new(),
+            })
+            .collect();
+    }
+
+    for i in 0..count {
+        let flags = bytes[5 + i];
+        let paired = (flags & 0x01) != 0;
+        let connected = (flags & 0x02) != 0;
+        let active = (flags & 0x04) != 0;
+        let slot = &mut state.profiles[i];
+        slot.paired = paired;
+        slot.connected = connected;
+        slot.active = active;
+        if !paired {
+            slot.addr_type = 0;
+            slot.address.clear();
+        } else if slot.address.is_empty() {
+            need_full_read = true;
+        }
+    }
+
+    (true, need_full_read)
+}
+
+#[cfg(windows)]
+mod win_ble {
+    use super::*;
+    use std::sync::Arc;
+    use windows::core::HSTRING;
+    use windows::Devices::Bluetooth::GenericAttributeProfile::{
+        GattCharacteristic, GattCharacteristicUuids,
+        GattClientCharacteristicConfigurationDescriptorValue, GattCommunicationStatus,
+        GattDescriptorUuids, GattDeviceService, GattServiceUuids, GattValueChangedEventArgs,
+        GattWriteOption,
+    };
+    use windows::Devices::Bluetooth::{
+        BluetoothCacheMode, BluetoothConnectionStatus, BluetoothLEDevice,
+    };
+    use windows::Devices::Enumeration::DeviceInformation;
+    use windows::Foundation::TypedEventHandler;
+    use windows::Storage::Streams::{DataReader, DataWriter};
+
+    /// M2R カスタム GATT 通知の購読ハンドル (レイヤー通知 + 出力/BT 状態通知 + 制御)。
+    /// Drop するまでデバイス・サービス・キャラクタリスティックを保持して通知を維持する。
+    pub struct LayerSubscription {
+        pub device_id: String,
+        _dev: BluetoothLEDevice,
+        _svc: GattDeviceService,
+        ch: GattCharacteristic,
+        token: i64,
+        status_ch: Option<(GattCharacteristic, i64)>,
+        control_ch: Option<GattCharacteristic>,
+    }
+
+    // WinRT の BLE/GATT オブジェクトはアジャイルオブジェクトのためスレッド間移動可能
+    unsafe impl Send for LayerSubscription {}
+
+    impl Drop for LayerSubscription {
+        fn drop(&mut self) {
+            let _ = self.ch.RemoveValueChanged(self.token);
+            let _ = self.ch.WriteClientCharacteristicConfigurationDescriptorAsync(
+                GattClientCharacteristicConfigurationDescriptorValue::None,
+            );
+            if let Some((sch, stok)) = &self.status_ch {
+                let _ = sch.RemoveValueChanged(*stok);
+                let _ = sch.WriteClientCharacteristicConfigurationDescriptorAsync(
+                    GattClientCharacteristicConfigurationDescriptorValue::None,
+                );
+            }
+        }
+    }
+
+    /// WinRT で不要な全サービス再発見を避けるため Cached を優先し、未検出時のみ Uncached を試す
+    fn find_service_prefer_cached(
+        dev: &BluetoothLEDevice,
+        uuid: windows::core::GUID,
+    ) -> Result<GattDeviceService, String> {
+        for mode in [BluetoothCacheMode::Cached, BluetoothCacheMode::Uncached] {
+            if let Ok(res) = dev
+                .GetGattServicesForUuidWithCacheModeAsync(uuid, mode)
+                .and_then(|op| op.get())
+            {
+                if let Ok(list) = res.Services() {
+                    if let Ok(svc) = list.GetAt(0) {
+                        return Ok(svc);
+                    }
+                }
+            }
+        }
+        Err("GATT service not found".to_string())
+    }
+
+    fn find_char_prefer_cached(
+        svc: &GattDeviceService,
+        uuid: windows::core::GUID,
+    ) -> Result<GattCharacteristic, String> {
+        for mode in [BluetoothCacheMode::Cached, BluetoothCacheMode::Uncached] {
+            if let Ok(res) = svc
+                .GetCharacteristicsForUuidWithCacheModeAsync(uuid, mode)
+                .and_then(|op| op.get())
+            {
+                if let Ok(list) = res.Characteristics() {
+                    if let Ok(ch) = list.GetAt(0) {
+                        return Ok(ch);
+                    }
+                }
+            }
+        }
+        Err("GATT characteristic not found".to_string())
+    }
+
+    fn write_control_char(ch: &GattCharacteristic, opcode: u8, arg: u8) -> Result<(), String> {
+        let writer = DataWriter::new().map_err(|e| format!("DataWriter error: {e}"))?;
+        writer
+            .WriteBytes(&[opcode, arg])
+            .map_err(|e| format!("WriteBytes error: {e}"))?;
+        let buf = writer
+            .DetachBuffer()
+            .map_err(|e| format!("DetachBuffer error: {e}"))?;
+
+        let status = ch
+            .WriteValueWithOptionAsync(&buf, GattWriteOption::WriteWithResponse)
+            .map_err(|e| format!("Control write failed: {e}"))?
+            .get()
+            .map_err(|e| format!("Control write wait failed: {e}"))?;
+
+        if status != GattCommunicationStatus::Success {
+            return Err(format!("コマンド送信に失敗しました: {:?}", status));
+        }
+        Ok(())
+    }
+
+    fn read_char_bytes(ch: &GattCharacteristic) -> Option<Vec<u8>> {
+        let read_res = ch
+            .ReadValueWithCacheModeAsync(BluetoothCacheMode::Uncached)
+            .and_then(|op| op.get())
+            .or_else(|_| {
+                ch.ReadValueWithCacheModeAsync(BluetoothCacheMode::Cached)
+                    .and_then(|op| op.get())
+            })
+            .ok()?;
+        if read_res.Status().ok() != Some(GattCommunicationStatus::Success) {
+            return None;
+        }
+        let buf = read_res.Value().ok()?;
+        let reader = DataReader::FromBuffer(&buf).ok()?;
+        let len = reader.UnconsumedBufferLength().unwrap_or(0) as usize;
+        if len == 0 {
+            return None;
+        }
+        let mut bytes = vec![0u8; len];
+        reader.ReadBytes(&mut bytes).ok()?;
+        Some(bytes)
+    }
+
+    impl LayerSubscription {
+        pub fn has_status(&self) -> bool {
+            self.status_ch.is_some()
+        }
+
+        /// 保持済みの status キャラクタリスティックから最新の出力モード・BT 状態を読む
+        pub fn read_transport_bt(&self) -> Option<TransportBtState> {
+            let (sch, _) = self.status_ch.as_ref()?;
+            let bytes = read_char_bytes(sch)?;
+            parse_transport_bt_full(&bytes)
+        }
+
+        /// 保持済みの control キャラクタリスティックへ制御コマンドを書き込む
+        pub fn send_control(&self, opcode: u8, arg: u8) -> Result<(), String> {
+            let ch = self.control_ch.as_ref().ok_or_else(|| {
+                "M2R 制御キャラクタリスティックが見つかりません。最新ファームウェア（右）を書き込んでください。".to_string()
+            })?;
+            write_control_char(ch, opcode, arg)
+        }
+
+        pub fn subscribe<F, G>(
+            device_id: &str,
+            on_layer: F,
+            on_status: G,
+        ) -> Result<(Self, u8, Option<TransportBtState>), String>
+        where
+            F: Fn(u8) + Send + Sync + 'static,
+            G: Fn(Vec<u8>) + Send + Sync + 'static,
+        {
+            let dev = BluetoothLEDevice::FromIdAsync(&HSTRING::from(device_id))
+                .map_err(|e| format!("BLE open failed: {e}"))?
+                .get()
+                .map_err(|e| format!("BLE open wait failed: {e}"))?;
+
+            let svc = find_service_prefer_cached(&dev, M2R_LAYER_SERVICE_GUID)
+                .map_err(|_| "M2R layer notify service not found".to_string())?;
+
+            let ch = find_char_prefer_cached(&svc, M2R_LAYER_CHAR_GUID)
+                .map_err(|_| "M2R layer notify characteristic not found".to_string())?;
+
+            // 初回値を読み取る（失敗しても 0 として継続）
+            let initial_layer = read_char_bytes(&ch)
+                .and_then(|b| b.first().copied())
+                .unwrap_or(0);
+
+            let cb = Arc::new(on_layer);
+            let handler = TypedEventHandler::<GattCharacteristic, GattValueChangedEventArgs>::new(
+                move |_sender, args| {
+                    if let Some(args) = args.as_ref() {
+                        if let Ok(buf) = args.CharacteristicValue() {
+                            if let Ok(reader) = DataReader::FromBuffer(&buf) {
+                                if reader.UnconsumedBufferLength().unwrap_or(0) >= 1 {
+                                    if let Ok(layer_idx) = reader.ReadByte() {
+                                        cb(layer_idx);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Ok(())
+                },
+            );
+
+            let token = ch
+                .ValueChanged(&handler)
+                .map_err(|e| format!("Layer ValueChanged subscribe failed: {e}"))?;
+
+            let cccd = ch
+                .WriteClientCharacteristicConfigurationDescriptorAsync(
+                    GattClientCharacteristicConfigurationDescriptorValue::Notify,
+                )
+                .map_err(|e| format!("Layer Notify enable failed: {e}"))?
+                .get()
+                .map_err(|e| format!("Layer Notify wait failed: {e}"))?;
+
+            if cccd != GattCommunicationStatus::Success {
+                let _ = ch.RemoveValueChanged(token);
+                return Err(format!("Layer Notify CCCD failed: {:?}", cccd));
+            }
+
+            // 出力モード・BT 状態キャラクタリスティック (7d2e0002) があれば同時に購読する
+            let mut initial_transport_bt = None;
+            let mut status_ch = None;
+            if let Ok(sch) = find_char_prefer_cached(&svc, M2R_STATUS_CHAR_GUID) {
+                if let Some(bytes) = read_char_bytes(&sch) {
+                    initial_transport_bt = parse_transport_bt_full(&bytes);
+                }
+                let scb = Arc::new(on_status);
+                let shandler =
+                    TypedEventHandler::<GattCharacteristic, GattValueChangedEventArgs>::new(
+                        move |_sender, args| {
+                            if let Some(args) = args.as_ref() {
+                                if let Ok(buf) = args.CharacteristicValue() {
+                                    if let Ok(reader) = DataReader::FromBuffer(&buf) {
+                                        let len =
+                                            reader.UnconsumedBufferLength().unwrap_or(0) as usize;
+                                        if len > 0 {
+                                            let mut bytes = vec![0u8; len];
+                                            if reader.ReadBytes(&mut bytes).is_ok() {
+                                                scb(bytes);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Ok(())
+                        },
+                    );
+                if let Ok(stok) = sch.ValueChanged(&shandler) {
+                    let scccd = sch
+                        .WriteClientCharacteristicConfigurationDescriptorAsync(
+                            GattClientCharacteristicConfigurationDescriptorValue::Notify,
+                        )
+                        .and_then(|op| op.get());
+                    if matches!(scccd, Ok(GattCommunicationStatus::Success)) {
+                        status_ch = Some((sch, stok));
+                    } else {
+                        let _ = sch.RemoveValueChanged(stok);
+                    }
+                }
+            }
+
+            let control_ch = find_char_prefer_cached(&svc, M2R_CONTROL_CHAR_GUID).ok();
+
+            Ok((
+                Self {
+                    device_id: device_id.to_string(),
+                    _dev: dev,
+                    _svc: svc,
+                    ch,
+                    token,
+                    status_ch,
+                    control_ch,
+                },
+                initial_layer,
+                initial_transport_bt,
+            ))
+        }
+    }
+
+    /// M2R 制御キャラクタリスティック (7d2e0003) へ 2 バイトコマンド [opcode, arg] を書き込む
+    pub fn send_m2r_control(device_id: &str, opcode: u8, arg: u8) -> Result<(), String> {
+        let dev = BluetoothLEDevice::FromIdAsync(&HSTRING::from(device_id))
+            .map_err(|e| format!("BLE open failed: {e}"))?
+            .get()
+            .map_err(|e| format!("BLE open wait failed: {e}"))?;
+
+        let svc = find_service_prefer_cached(&dev, M2R_LAYER_SERVICE_GUID).map_err(|_| {
+            "M2R カスタムサービスが見つかりません。最新ファームウェアを書き込んで再ペアリングしてください。".to_string()
+        })?;
+
+        let ch = find_char_prefer_cached(&svc, M2R_CONTROL_CHAR_GUID).map_err(|_| {
+            "M2R 制御キャラクタリスティックが見つかりません。最新ファームウェア（右）を書き込んでください。".to_string()
+        })?;
+
+        write_control_char(&ch, opcode, arg)
+    }
+
+    /// ペアリング済みの BLE デバイス一覧を取得する
+    pub fn list_paired_ble_devices() -> Result<Vec<BleDeviceInfo>, String> {
+        let selector = BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)
+            .map_err(|e| format!("BLE selector error: {e}"))?;
+        let devices = DeviceInformation::FindAllAsyncAqsFilter(&selector)
+            .map_err(|e| format!("FindAllAsync error: {e}"))?
+            .get()
+            .map_err(|e| format!("FindAllAsync wait error: {e}"))?;
+
+        let mut list = Vec::new();
+        for i in 0..devices.Size().unwrap_or(0) {
+            if let Ok(info) = devices.GetAt(i) {
+                let id = info.Id().map(|s| s.to_string()).unwrap_or_default();
+                let name = info.Name().map(|s| s.to_string()).unwrap_or_default();
+                let connected = BluetoothLEDevice::FromIdAsync(&HSTRING::from(&id))
+                    .ok()
+                    .and_then(|op| op.get().ok())
+                    .and_then(|dev| dev.ConnectionStatus().ok())
+                    .map(|st| st == BluetoothConnectionStatus::Connected)
+                    .unwrap_or(false);
+                list.push(BleDeviceInfo {
+                    id,
+                    name,
+                    connected,
+                });
+            }
+        }
+        Ok(list)
+    }
+
+    /// 名前フィルタに一致する BLE デバイスから左右すべての Battery Service を読み取る
+    pub fn poll_keyboard_status(name_filter: &str) -> KeyboardStatus {
+        let now = now_unix_sec();
+        let filter_lower = name_filter.trim().to_lowercase();
+
+        let selector = match BluetoothLEDevice::GetDeviceSelectorFromPairingState(true) {
+            Ok(s) => s,
+            Err(e) => {
+                return KeyboardStatus {
+                    updated_at: now,
+                    last_error: Some(format!("BLE selector error: {e}")),
+                    ..Default::default()
+                };
+            }
+        };
+
+        let devices = match DeviceInformation::FindAllAsyncAqsFilter(&selector)
+            .and_then(|op| op.get())
+        {
+            Ok(d) => d,
+            Err(e) => {
+                return KeyboardStatus {
+                    updated_at: now,
+                    last_error: Some(format!("BLE enumeration error: {e}")),
+                    ..Default::default()
+                };
+            }
+        };
+
+        // フィルタに一致するデバイスを探索（接続済み優先）
+        let mut matched: Option<(String, String, bool)> = None;
+        for i in 0..devices.Size().unwrap_or(0) {
+            if let Ok(info) = devices.GetAt(i) {
+                let name = info.Name().map(|s| s.to_string()).unwrap_or_default();
+                let id = info.Id().map(|s| s.to_string()).unwrap_or_default();
+                if filter_lower.is_empty() || name.to_lowercase().contains(&filter_lower) {
+                    let is_conn = BluetoothLEDevice::FromIdAsync(&HSTRING::from(&id))
+                        .ok()
+                        .and_then(|op| op.get().ok())
+                        .and_then(|dev| dev.ConnectionStatus().ok())
+                        .map(|st| st == BluetoothConnectionStatus::Connected)
+                        .unwrap_or(false);
+                    if matched.is_none() || is_conn {
+                        matched = Some((id, name, is_conn));
+                        if is_conn {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        let Some((dev_id, dev_name, _)) = matched else {
+            return KeyboardStatus {
+                found: false,
+                connected: false,
+                device_name: name_filter.to_string(),
+                updated_at: now,
+                last_error: Some(format!(
+                    "Paired BLE device matching '{}' not found",
+                    name_filter
+                )),
+                ..Default::default()
+            };
+        };
+
+        let dev = match BluetoothLEDevice::FromIdAsync(&HSTRING::from(&dev_id))
+            .and_then(|op| op.get())
+        {
+            Ok(d) => d,
+            Err(e) => {
+                return KeyboardStatus {
+                    found: true,
+                    device_name: dev_name,
+                    device_id: dev_id,
+                    updated_at: now,
+                    last_error: Some(format!("Failed to open BLE device: {e}")),
+                    ..Default::default()
+                };
+            }
+        };
+
+        let connected = dev
+            .ConnectionStatus()
+            .map(|st| st == BluetoothConnectionStatus::Connected)
+            .unwrap_or(false);
+
+        let addr_raw = dev.BluetoothAddress().unwrap_or(0);
+        let bluetooth_address = format!(
+            "{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}",
+            (addr_raw >> 40) & 0xFF,
+            (addr_raw >> 32) & 0xFF,
+            (addr_raw >> 24) & 0xFF,
+            (addr_raw >> 16) & 0xFF,
+            (addr_raw >> 8) & 0xFF,
+            addr_raw & 0xFF
+        );
+
+        let mut status = KeyboardStatus {
+            found: true,
+            connected,
+            device_name: dev_name,
+            device_id: dev_id,
+            bluetooth_address,
+            updated_at: now,
+            ..Default::default()
+        };
+
+        // ZMK Studio サービスの有無を確認
+        if let Ok(op) = dev.GetGattServicesForUuidWithCacheModeAsync(
+            ZMK_STUDIO_SERVICE_GUID,
+            BluetoothCacheMode::Cached,
+        ) {
+            if let Ok(res) = op.get() {
+                if let Ok(svcs) = res.Services() {
+                    status.studio_available = svcs.Size().unwrap_or(0) > 0;
+                }
+            }
+        }
+
+        // M2R 出力モード・BT プロファイル状態 (7d2e0002) を取得（Cached 優先で他セッションと競合させない）
+        if connected {
+            if let Ok(svc) = find_service_prefer_cached(&dev, M2R_LAYER_SERVICE_GUID) {
+                if let Ok(ch) = find_char_prefer_cached(&svc, M2R_STATUS_CHAR_GUID) {
+                    if let Some(bytes) = read_char_bytes(&ch) {
+                        if let Some(tb) = parse_transport_bt_full(&bytes) {
+                            status.transport_bt = tb;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 全 Battery Service (0x180F) を取得（Cached 優先で不要な再発見を回避、空なら Uncached）
+        let bas_uuid = match GattServiceUuids::Battery() {
+            Ok(u) => u,
+            Err(e) => {
+                status.last_error = Some(format!("BAS UUID error: {e}"));
+                return status;
+            }
+        };
+
+        let blvl_uuid = match GattCharacteristicUuids::BatteryLevel() {
+            Ok(u) => u,
+            Err(e) => {
+                status.last_error = Some(format!("BatteryLevel UUID error: {e}"));
+                return status;
+            }
+        };
+
+        let svc_res = dev
+            .GetGattServicesForUuidWithCacheModeAsync(bas_uuid, BluetoothCacheMode::Cached)
+            .and_then(|op| op.get())
+            .ok()
+            .filter(|r| r.Services().map(|s| s.Size().unwrap_or(0) > 0).unwrap_or(false))
+            .ok_or(())
+            .or_else(|_| {
+                dev.GetGattServicesForUuidWithCacheModeAsync(bas_uuid, BluetoothCacheMode::Uncached)
+                    .and_then(|op| op.get())
+                    .map_err(|_| ())
+            });
+
+        let Ok(svc_res) = svc_res else {
+            if connected {
+                status.last_error = Some("Failed to query GATT Battery Services".to_string());
+            }
+            return status;
+        };
+
+        if let Ok(services) = svc_res.Services() {
+            let mut ch_idx = 0usize;
+            for si in 0..services.Size().unwrap_or(0) {
+                let Ok(svc) = services.GetAt(si) else {
+                    continue;
+                };
+                let handle = svc.AttributeHandle().unwrap_or(0);
+                let char_res = svc
+                    .GetCharacteristicsForUuidWithCacheModeAsync(
+                        blvl_uuid,
+                        BluetoothCacheMode::Cached,
+                    )
+                    .and_then(|op| op.get());
+                let Ok(char_res) = char_res else {
+                    continue;
+                };
+                let Ok(chars) = char_res.Characteristics() else {
+                    continue;
+                };
+
+                for ci in 0..chars.Size().unwrap_or(0) {
+                    let Ok(ch) = chars.GetAt(ci) else {
+                        continue;
+                    };
+
+                    // User Description (0x2901) があれば読む（ZMK の peripheral proxy 等）
+                    let mut label = if ch_idx == 0 {
+                        "Right (Central)".to_string()
+                    } else {
+                        format!("Left (Peripheral {})", ch_idx)
+                    };
+                    if let Ok(ud_uuid) = GattDescriptorUuids::CharacteristicUserDescription() {
+                        if let Ok(dres) = ch
+                            .GetDescriptorsForUuidWithCacheModeAsync(
+                                ud_uuid,
+                                BluetoothCacheMode::Cached,
+                            )
+                            .and_then(|op| op.get())
+                        {
+                            if let Ok(descs) = dres.Descriptors() {
+                                if let Ok(desc) = descs.GetAt(0) {
+                                    if let Ok(val) = desc
+                                        .ReadValueWithCacheModeAsync(BluetoothCacheMode::Cached)
+                                        .and_then(|op| op.get())
+                                    {
+                                        if let Ok(buf) = val.Value() {
+                                            if let Ok(reader) = DataReader::FromBuffer(&buf) {
+                                                let len =
+                                                    reader.UnconsumedBufferLength().unwrap_or(0);
+                                                if len > 0 {
+                                                    let mut bytes = vec![0u8; len as usize];
+                                                    if reader.ReadBytes(&mut bytes).is_ok() {
+                                                        if let Ok(s) = String::from_utf8(bytes) {
+                                                            let trimmed = s.trim();
+                                                            if !trimmed.is_empty() {
+                                                                label = trimmed.to_string();
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // バッテリー残量を読む（Uncached 優先）
+                    let read_res = ch
+                        .ReadValueWithCacheModeAsync(BluetoothCacheMode::Uncached)
+                        .and_then(|op| op.get())
+                        .or_else(|_| {
+                            ch.ReadValueWithCacheModeAsync(BluetoothCacheMode::Cached)
+                                .and_then(|op| op.get())
+                        });
+
+                    if let Ok(val) = read_res {
+                        if val.Status().ok() == Some(GattCommunicationStatus::Success) {
+                            if let Ok(buf) = val.Value() {
+                                if let Ok(reader) = DataReader::FromBuffer(&buf) {
+                                    if reader.UnconsumedBufferLength().unwrap_or(0) >= 1 {
+                                        if let Ok(pct) = reader.ReadByte() {
+                                            // ZMK の peripheral 未接続時は 0 が返ることがある
+                                            status.channels.push(BatteryChannel {
+                                                index: ch_idx,
+                                                label,
+                                                percent: pct.min(100),
+                                                service_handle: handle,
+                                            });
+                                            ch_idx += 1;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // M2R は右が Central (index 0)、左が Peripheral (index 1)
+        if let Some(c0) = status.channels.first() {
+            status.right_battery = Some(c0.percent);
+        }
+        if let Some(c1) = status.channels.get(1) {
+            if c1.percent > 0 {
+                status.left_battery = Some(c1.percent);
+            }
+        }
+
+        status
+    }
+}
+
+#[cfg(windows)]
+pub use win_ble::LayerSubscription;
+
+pub fn list_paired_ble_devices() -> Result<Vec<BleDeviceInfo>, String> {
+    #[cfg(windows)]
+    {
+        win_ble::list_paired_ble_devices()
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(Vec::new())
+    }
+}
+
+pub fn poll_keyboard_status(name_filter: &str) -> KeyboardStatus {
+    #[cfg(windows)]
+    {
+        win_ble::poll_keyboard_status(name_filter)
+    }
+    #[cfg(not(windows))]
+    {
+        KeyboardStatus::default()
+    }
+}
+
+pub fn send_m2r_control(device_id: &str, opcode: u8, arg: u8) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        win_ble::send_m2r_control(device_id, opcode, arg)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device_id, opcode, arg);
+        Err("Unsupported platform".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_full_status_decodes_transport_and_profiles() {
+        let mut raw = vec![1, 1, 1, 0, 2];
+        // slot 0: paired+connected+active, addr_type=1, LE bytes [0xA2,0x5F,0x61,0xBB,0x93,0xD2]
+        raw.extend_from_slice(&[0x07, 1, 0xA2, 0x5F, 0x61, 0xBB, 0x93, 0xD2]);
+        // slot 1: empty
+        raw.extend_from_slice(&[0x00, 0, 0, 0, 0, 0, 0, 0]);
+
+        let st = parse_transport_bt_full(&raw).expect("valid payload");
+        assert!(st.available);
+        assert_eq!(st.selected_transport, "usb");
+        assert_eq!(st.preferred_transport, "usb");
+        assert_eq!(st.active_profile, 0);
+        assert_eq!(st.profiles.len(), 2);
+        assert!(st.profiles[0].paired && st.profiles[0].connected && st.profiles[0].active);
+        assert_eq!(st.profiles[0].address, "D2:93:BB:61:5F:A2");
+        assert!(!st.profiles[1].paired && st.profiles[1].address.is_empty());
+    }
+
+    #[test]
+    fn notify_updates_transport_and_flags_preserving_addresses() {
+        let mut raw = vec![1, 1, 1, 0, 2];
+        raw.extend_from_slice(&[0x07, 1, 1, 2, 3, 4, 5, 6]);
+        raw.extend_from_slice(&[0x01, 0, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF]);
+        let mut st = parse_transport_bt_full(&raw).unwrap();
+
+        // BLE に切替・slot 1 を削除した Notify
+        let (ok, need_read) = apply_transport_bt_notify(&mut st, &[1, 2, 2, 0, 2, 0x07, 0x00]);
+        assert!(ok);
+        assert!(!need_read);
+        assert_eq!(st.selected_transport, "ble");
+        assert_eq!(st.profiles[0].address, "06:05:04:03:02:01");
+        assert!(!st.profiles[1].paired);
+        assert!(st.profiles[1].address.is_empty());
+
+        // slot 1 に新規ペアリングされた Notify はアドレス補完のためフル Read を要求
+        let (ok2, need_read2) = apply_transport_bt_notify(&mut st, &[1, 2, 2, 1, 2, 0x03, 0x07]);
+        assert!(ok2);
+        assert!(need_read2);
+    }
+}

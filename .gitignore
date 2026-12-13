@@ -1,0 +1,20 @@
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Frontend (app)
+app/node_modules/
+app/dist/
+app/.vite/
+app/*.local
+
+# Rust / Tauri (app/src-tauri)
+app/src-tauri/target/
+app/src-tauri/gen/
+
+# ZMK firmware build outputs
+firmware/zmk-config/out/

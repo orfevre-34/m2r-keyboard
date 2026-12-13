@@ -1,0 +1,155 @@
+/*
+ * M2R 右(central)。行 4 + 列 6 + PMW3610(3 線 SPI)。
+ * ハーネスをストレート接続(J2 1..6 -> ブレイクアウト J1 1..6)にしたため、
+ * 基板ネット名と異なり D4=SCLK / D5=SDIO として割り当てる(D4/D5 は電気的に対等)。
+ *   PMW_SCLK   = D4  = P0.04(J2 pin4 -> J1 pin4 SCLK)
+ *   PMW_SDIO   = D5  = P0.05(J2 pin3 -> J1 pin3 SDIO、MOSI と MISO の両方)
+ *   PMW_NCS    = D11 = P0.15(アクティブ LOW)
+ *   PMW_MOTION = D13 = P1.01(アクティブ LOW、プルアップ)
+ */
+
+#include "m2r.dtsi"
+#include <behaviors.dtsi>
+#include <dt-bindings/zmk/keys.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <input/processors.dtsi>
+#include <dt-bindings/zmk/input_transform.h>
+#include <mouse-gesture.dtsi>
+
+&default_transform {
+    col-offset = <6>;
+};
+
+&pinctrl {
+    spi1_default: spi1_default {
+        group1 {
+            psels = <NRF_PSEL(SPIM_SCK, 0, 4)>,
+                    <NRF_PSEL(SPIM_MOSI, 0, 5)>,
+                    <NRF_PSEL(SPIM_MISO, 0, 5)>;
+        };
+    };
+
+    spi1_sleep: spi1_sleep {
+        group1 {
+            psels = <NRF_PSEL(SPIM_SCK, 0, 4)>,
+                    <NRF_PSEL(SPIM_MOSI, 0, 5)>,
+                    <NRF_PSEL(SPIM_MISO, 0, 5)>;
+            low-power-enable;
+        };
+    };
+};
+
+&spi1 {
+    status = "okay";
+    compatible = "nordic,nrf-spim";
+    pinctrl-0 = <&spi1_default>;
+    pinctrl-1 = <&spi1_sleep>;
+    pinctrl-names = "default", "sleep";
+    cs-gpios = <&gpio0 15 GPIO_ACTIVE_LOW>;  /* D11 */
+
+    trackball: trackball@0 {
+        status = "okay";
+        compatible = "pixart,pmw3610-alt";
+        reg = <0>;
+        spi-max-frequency = <2000000>;
+        irq-gpios = <&gpio1 1 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;  /* D13 */
+        cpi = <1200>;
+        invert-y;
+        evt-type = <INPUT_EV_REL>;
+        x-input-code = <INPUT_REL_X>;
+        y-input-code = <INPUT_REL_Y>;
+    };
+};
+
+/*
+ * オートマウスレイヤー (Layer 5) の除外キー:
+ *   J(18)=左クリック, K(19)=中クリック, L(20)=右クリック, M(30)=戻る, .(32)=進む,
+ *   P(9)=スクロール, -(16)=タブジェスチャ, 左下Ctrl(34), Alt(36), 左親指右端(39)=Nav/スクロール
+ * これら以外のキー(文字・IME オン/オフ等)を押した瞬間に即 Base へ復帰する。
+ */
+&zip_temp_layer {
+    require-prior-idle-ms = <200>;
+    excluded-positions = <18 19 20 30 32 9 16 34 36 39>;
+};
+
+/ {
+    /* Layer 7 (- ホールド): タブ操作ジェスチャ (カーソル停止) */
+    zip_gesture_tab: zip_gesture_tab {
+        compatible = "zmk,input-processor-mouse-gesture";
+        #input-processor-cells = <0>;
+        stroke-size = <220>;
+        gesture-cooldown-ms = <400>;
+        enable-eager-mode;
+        always-active;
+        suppress-movement;
+
+        tab_prev {
+            pattern = <GESTURE_LEFT>;
+            bindings = <&kp LC(LS(TAB))>;
+        };
+        tab_next {
+            pattern = <GESTURE_RIGHT>;
+            bindings = <&kp LC(TAB)>;
+        };
+        tab_new {
+            pattern = <GESTURE_UP>;
+            bindings = <&kp LC(T)>;
+        };
+        tab_close {
+            pattern = <GESTURE_DOWN>;
+            bindings = <&kp LC(W)>;
+        };
+    };
+
+    /* Layer 8 (O+P コンボホールド): 仮想デスクトップ＆タスクビュージェスチャ */
+    zip_gesture_desk: zip_gesture_desk {
+        compatible = "zmk,input-processor-mouse-gesture";
+        #input-processor-cells = <0>;
+        stroke-size = <220>;
+        gesture-cooldown-ms = <400>;
+        enable-eager-mode;
+        always-active;
+        suppress-movement;
+
+        desk_left {
+            pattern = <GESTURE_LEFT>;
+            bindings = <&kp LG(LC(LEFT))>;
+        };
+        desk_right {
+            pattern = <GESTURE_RIGHT>;
+            bindings = <&kp LG(LC(RIGHT))>;
+        };
+        task_view {
+            pattern = <GESTURE_UP>;
+            bindings = <&kp LG(TAB)>;
+        };
+        win_minimize {
+            pattern = <GESTURE_DOWN>;
+            bindings = <&kp LG(DOWN)>;
+        };
+    };
+
+    trackball_listener: trackball_listener {
+        compatible = "zmk,input-listener";
+        device = <&trackball>;
+        input-processors = <&zip_temp_layer 5 10000>, <&zip_x_scaler 2 3>, <&zip_y_scaler 11 12>;
+
+        /* Layer 3 (左親指右端ホールド) / Layer 6 (P ホールド): 上下左右スクロール */
+        scroller {
+            layers = <3 6>;
+            input-processors = <&zip_xy_to_scroll_mapper>, <&zip_scroll_transform INPUT_TRANSFORM_Y_INVERT>, <&zip_scroll_scaler 1 12>;
+        };
+
+        /* Layer 7 (- ホールド): タブジェスチャ */
+        gesture_tab {
+            layers = <7>;
+            input-processors = <&zip_gesture_tab>;
+        };
+
+        /* Layer 8 (O+P コンボホールド): 仮想デスクトップジェスチャ */
+        gesture_desk {
+            layers = <8>;
+            input-processors = <&zip_gesture_desk>;
+        };
+    };
+};

@@ -1,0 +1,1011 @@
+import { useCallback, useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import {
+  BatteryCharging,
+  Bluetooth,
+  Cpu,
+  Disc,
+  Download,
+  Keyboard,
+  LayoutPanelTop,
+  Layers,
+  Monitor,
+  Moon,
+  RotateCcw,
+  Sparkles,
+  Sun,
+  Terminal,
+  Usb,
+} from "lucide-react";
+import type {
+  AppSettings,
+  AppUpdateInfo,
+  BatteryHistoryPoint,
+  BleDeviceInfo,
+  BuildLogEvent,
+  KeyboardStatus,
+  StudioSnapshot,
+  ThemeMode,
+  Uf2Artifact,
+  Uf2DriveInfo,
+  ZmkConfigBundle,
+} from "./types";
+import { KeymapView } from "./views/KeymapView";
+import { MacroView } from "./views/MacroView";
+import { resolveStudioBinding, studioSnapshotToKeymapLayers } from "./data/m2rLayout";
+import m2rIconUrl from "./assets/m2r-icon.svg";
+import { BatteryView } from "./views/BatteryView";
+import { TrackballView } from "./views/TrackballView";
+import { LedView } from "./views/LedView";
+import { WidgetView } from "./views/WidgetView";
+import { FirmwareView } from "./views/FirmwareView";
+
+type NavTab = "keymap" | "macro" | "battery" | "trackball" | "led" | "widget" | "firmware";
+
+const DEFAULT_SETTINGS: AppSettings = {
+  theme: "light",
+  widgetEnabled: true,
+  widgetStyle: "pill",
+  widgetTheme: "auto",
+  widgetOffsetX: 10,
+  widgetScale: 1.0,
+  deviceNameFilter: "M2R",
+  pollIntervalSec: 30,
+  zmkConfigPath: "",
+  closeToTray: true,
+  autoStart: false,
+  btProfileLabels: {},
+};
+
+const EMPTY_STATUS: KeyboardStatus = {
+  found: false,
+  connected: false,
+  deviceName: "M2R",
+  deviceId: "",
+  bluetoothAddress: "",
+  rightBattery: null,
+  leftBattery: null,
+  channels: [],
+  studioAvailable: false,
+  layerNotifyAvailable: false,
+  transportBt: {
+    available: false,
+    selectedTransport: "unknown",
+    preferredTransport: "unknown",
+    activeProfile: 0,
+    profiles: [],
+  },
+  updatedAt: 0,
+  lastError: null,
+};
+
+function applyDocumentTheme(theme: ThemeMode) {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  const content = theme === "system" ? "light dark" : theme;
+  if (meta) meta.content = content;
+  try {
+    localStorage.setItem("m2r-color-scheme", content);
+  } catch {
+    // storage 利用不可時も表示切替は継続
+  }
+}
+
+function batFillColor(pct: number | null): string {
+  if (pct === null) return "var(--ink-muted)";
+  if (pct >= 80) return "var(--status-green)";
+  if (pct >= 20) return "var(--status-amber)";
+  return "var(--status-red)";
+}
+
+const TAB_META: Record<NavTab, { title: string; sub: string }> = {
+  keymap: {
+    title: "キーマップ",
+    sub: "M2R 43 キー物理レイアウト・ZMK Studio リアルタイム反映 & zmk-config 同期",
+  },
+  macro: {
+    title: "マクロ",
+    sub: "文字列の自動入力・ショートカット連続実行マクロの作成と管理",
+  },
+  battery: {
+    title: "バッテリー & 接続",
+    sub: "左右バッテリー残量・USB / Bluetooth 出力切替・BT 登録スロット (0〜4) 管理",
+  },
+  trackball: {
+    title: "トラックボール",
+    sub: "PMW3610 感度・軸向き・スクロール・ジェスチャ・左エンコーダー速度設定",
+  },
+  led: {
+    title: "LED インジケータ",
+    sub: "XIAO nRF52840 オンボード RGB LED の起動時残量カラー設定",
+  },
+  widget: {
+    title: "タスクバーウィジェット",
+    sub: "Windows タスクバー直接描画ウィジェットのスタイル・位置・配色",
+  },
+  firmware: {
+    title: "ビルド & 書込",
+    sub: "Docker ビルド・ZMK Studio 有効化・UF2 ワンクリック書き込み",
+  },
+};
+
+export function App() {
+  const [tab, setTab] = useState<NavTab>("keymap");
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [status, setStatus] = useState<KeyboardStatus>(EMPTY_STATUS);
+  const [history, setHistory] = useState<BatteryHistoryPoint[]>([]);
+  const [devices, setDevices] = useState<BleDeviceInfo[]>([]);
+  const [bundle, setBundle] = useState<ZmkConfigBundle | null>(null);
+  const [bundleError, setBundleError] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+
+  const [studio, setStudio] = useState<StudioSnapshot | null>(null);
+  const [studioBusy, setStudioBusy] = useState(false);
+  const [btBusy, setBtBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const [drives, setDrives] = useState<Uf2DriveInfo[]>([]);
+  const [artifacts, setArtifacts] = useState<Uf2Artifact[]>([]);
+  const [buildLogs, setBuildLogs] = useState<{ line: string; isError: boolean }[]>([]);
+  const [building, setBuilding] = useState(false);
+  const [flashing, setFlashing] = useState(false);
+  const [appVersion, setAppVersion] = useState("0.1.0");
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  }, []);
+
+  const refreshDrivesAndArtifacts = useCallback(async () => {
+    try {
+      const [d, a] = await Promise.all([
+        invoke<Uf2DriveInfo[]>("detect_uf2_drives"),
+        invoke<Uf2Artifact[]>("list_uf2_artifacts"),
+      ]);
+      setDrives(d);
+      setArtifacts(a);
+    } catch {
+      // 初期化失敗時は静かに無視
+    }
+  }, []);
+
+  const reloadBundle = useCallback(async () => {
+    try {
+      const b = await invoke<ZmkConfigBundle>("load_zmk_config");
+      setBundle(b);
+      setBundleError(null);
+      invoke("broadcast_keymap_preview", { layers: b.layers }).catch(() => {});
+      return true;
+    } catch (e) {
+      const msg = String(e);
+      setBundleError(msg);
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const [cfg, st, hist] = await Promise.all([
+          invoke<AppSettings>("get_settings"),
+          invoke<KeyboardStatus>("get_keyboard_status"),
+          invoke<BatteryHistoryPoint[]>("get_battery_history"),
+        ]);
+        setSettings(cfg);
+        applyDocumentTheme(cfg.theme);
+        setStatus(st);
+        setHistory(hist);
+      } catch (e) {
+        notify(`初期状態の読み込みに失敗: ${String(e)}`);
+      }
+
+      const ok = await reloadBundle();
+      if (!ok) {
+        notify("zmk-config の読み込みに失敗しました");
+      }
+
+      await refreshDrivesAndArtifacts();
+
+      invoke<string>("get_app_version")
+        .then(setAppVersion)
+        .catch(() => {});
+      // 起動時は静かに GitHub Releases の最新バージョンを確認する
+      invoke<AppUpdateInfo>("check_app_update")
+        .then((info) => setUpdateInfo(info))
+        .catch(() => {});
+    })();
+
+    const unlistenStatus = listen<KeyboardStatus>("keyboard-status", (ev) => {
+      setStatus(ev.payload);
+      invoke<BatteryHistoryPoint[]>("get_battery_history")
+        .then(setHistory)
+        .catch(() => {});
+    });
+
+    const unlistenBuild = listen<BuildLogEvent>("build-log", (ev) => {
+      setBuildLogs((prev) => [...prev.slice(-250), { line: ev.payload.line, isError: ev.payload.isError }]);
+      if (ev.payload.finished) {
+        setBuilding(false);
+        refreshDrivesAndArtifacts();
+        notify(ev.payload.success ? "ファームウェアのビルドが完了しました" : "ビルドに失敗しました");
+      }
+    });
+
+    return () => {
+      unlistenStatus.then((f) => f());
+      unlistenBuild.then((f) => f());
+    };
+  }, [notify, refreshDrivesAndArtifacts, reloadBundle]);
+
+  const handleUpdateSettings = async (patch: Partial<AppSettings>) => {
+    const next = { ...settings, ...patch };
+    setSettings(next);
+    if (patch.theme) applyDocumentTheme(patch.theme);
+    try {
+      const saved = await invoke<AppSettings>("update_settings", { newSettings: next });
+      setSettings(saved);
+    } catch (e) {
+      notify(`設定の保存に失敗: ${String(e)}`);
+    }
+  };
+
+  const handleRefreshBattery = async () => {
+    setRefreshing(true);
+    try {
+      const st = await invoke<KeyboardStatus>("refresh_keyboard_status");
+      setStatus(st);
+      const hist = await invoke<BatteryHistoryPoint[]>("get_battery_history");
+      setHistory(hist);
+      notify(st.connected ? "バッテリー残量を更新しました" : "デバイスが未接続です");
+    } catch (e) {
+      notify(`更新エラー: ${String(e)}`);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleScanDevices = async () => {
+    try {
+      const list = await invoke<BleDeviceInfo[]>("list_ble_devices");
+      setDevices(list);
+    } catch (e) {
+      notify(`デバイス一覧取得失敗: ${String(e)}`);
+    }
+  };
+
+  const handleSetOutputTransport = async (mode: "usb" | "ble" | "toggle") => {
+    setBtBusy(true);
+    try {
+      const st = await invoke<KeyboardStatus>("set_output_transport", { mode });
+      setStatus(st);
+      const label =
+        st.transportBt.selectedTransport === "usb"
+          ? "USB モード"
+          : st.transportBt.selectedTransport === "ble"
+          ? `BLE モード (BT #${st.transportBt.activeProfile})`
+          : "切替済み";
+      notify(`出力モードを ${label} に切り替えました`);
+    } catch (e) {
+      notify(`出力モード切替エラー: ${String(e)}`);
+    } finally {
+      setBtBusy(false);
+    }
+  };
+
+  const handleSelectBtProfile = async (index: number) => {
+    setBtBusy(true);
+    try {
+      const st = await invoke<KeyboardStatus>("select_bt_profile", { index });
+      setStatus(st);
+      notify(`Bluetooth プロファイルを BT #${index} に切り替えました`);
+    } catch (e) {
+      notify(`BT プロファイル切替エラー: ${String(e)}`);
+    } finally {
+      setBtBusy(false);
+    }
+  };
+
+  const handleClearBtProfile = async (index: number) => {
+    setBtBusy(true);
+    try {
+      const st = await invoke<KeyboardStatus>("clear_bt_profile", { index });
+      setStatus(st);
+      notify(`BT #${index} のペアリング登録を削除しました`);
+    } catch (e) {
+      notify(`BT プロファイル削除エラー: ${String(e)}`);
+    } finally {
+      setBtBusy(false);
+    }
+  };
+
+  const handleClearAllBtProfiles = async () => {
+    setBtBusy(true);
+    try {
+      const st = await invoke<KeyboardStatus>("clear_all_bt_profiles");
+      setStatus(st);
+      notify("全 Bluetooth プロファイルの登録を削除しました");
+    } catch (e) {
+      notify(`全削除エラー: ${String(e)}`);
+    } finally {
+      setBtBusy(false);
+    }
+  };
+
+  const handleSaveConfig = async () => {
+    if (!bundle) return;
+    try {
+      await invoke("save_zmk_config", { bundle });
+      setDirty(false);
+      notify("zmk-config を保存しました");
+    } catch (e) {
+      notify(`保存エラー: ${String(e)}`);
+    }
+  };
+
+  const handleResetConfig = async () => {
+    try {
+      const b = await invoke<ZmkConfigBundle>("load_zmk_config");
+      setBundle(b);
+      setBundleError(null);
+      setDirty(false);
+      invoke("broadcast_keymap_preview", { layers: b.layers }).catch(() => {});
+      notify("未保存の編集をリセットしました");
+    } catch (e) {
+      notify(`リセット失敗: ${String(e)}`);
+    }
+  };
+
+  const applyStudioSnapshotToBundle = useCallback(
+    (snap: StudioSnapshot) => {
+      if (!snap.unlocked || snap.layers.length === 0) return;
+      setBundle((prev) => {
+        if (!prev) return prev;
+        const nextLayers = studioSnapshotToKeymapLayers(snap, prev.layers, prev.macros);
+        invoke("broadcast_keymap_preview", { layers: nextLayers }).catch(() => {});
+        return { ...prev, layers: nextLayers };
+      });
+    },
+    []
+  );
+
+  const handleStudioConnect = async () => {
+    setStudioBusy(true);
+    try {
+      const snap = await invoke<StudioSnapshot>("studio_connect", {
+        deviceId: status.deviceId || null,
+      });
+      setStudio(snap);
+      if (snap.unlocked) {
+        if (!dirty) {
+          applyStudioSnapshotToBundle(snap);
+          notify("ZMK Studio に接続し、キーボード本体からキーマップを読み込みました");
+        } else {
+          notify("ZMK Studio に接続しました（未保存の編集を維持中。『本体へ保存』で反映できます）");
+        }
+      } else {
+        notify("接続しました。キーボードで Q+P を同時押ししてロック解除してください（自動検知中）");
+      }
+    } catch (e) {
+      notify(String(e));
+    } finally {
+      setStudioBusy(false);
+    }
+  };
+
+  const handleStudioRefresh = useCallback(async () => {
+    try {
+      const snap = await invoke<StudioSnapshot>("studio_refresh");
+      let justUnlocked = false;
+      setStudio((prev) => {
+        if (prev && !prev.unlocked && snap.unlocked) {
+          justUnlocked = true;
+        }
+        return snap;
+      });
+      if (justUnlocked) {
+        if (!dirty) {
+          applyStudioSnapshotToBundle(snap);
+          notify("ロックが解除され、キーボード本体からキーマップを読み込みました");
+        } else {
+          notify("ZMK Studio のロックが解除されました（リアルタイム反映有効）");
+        }
+      }
+    } catch {
+      // ポーリング中の一時エラーは無視
+    }
+  }, [applyStudioSnapshotToBundle, dirty, notify]);
+
+  const handleStudioPull = async () => {
+    setStudioBusy(true);
+    try {
+      const snap = await invoke<StudioSnapshot>("studio_refresh");
+      setStudio(snap);
+      if (snap.unlocked) {
+        applyStudioSnapshotToBundle(snap);
+        setDirty(false);
+        notify("キーボード本体のキーマップを画面へ読み込みました");
+      } else {
+        notify("ZMK Studio がロック中です");
+      }
+    } catch (e) {
+      notify(`本体からの読み込みに失敗: ${String(e)}`);
+    } finally {
+      setStudioBusy(false);
+    }
+  };
+
+  // Studio ロック中は 1.5 秒おきに解除状態を自動ポーリング
+  useEffect(() => {
+    if (!studio?.connected || studio.unlocked) return;
+    const id = window.setInterval(() => {
+      handleStudioRefresh();
+    }, 1500);
+    return () => window.clearInterval(id);
+  }, [studio?.connected, studio?.unlocked, handleStudioRefresh]);
+
+  const handleStudioSetKey = async (
+    layerIdx: number,
+    keyPos: number,
+    bindingCode: string,
+    _hidUsage?: number
+  ) => {
+    if (!studio?.connected || !studio.unlocked) return;
+    const targetLayer = studio.layers[layerIdx];
+    if (!targetLayer) return;
+
+    const resolved = resolveStudioBinding(
+      bindingCode,
+      studio.behaviors,
+      studio.layers,
+      bundle?.macros ?? []
+    );
+    if (!resolved.ok) {
+      notify(`Studio 未対応: ${resolved.reason}`);
+      return;
+    }
+
+    try {
+      await invoke("studio_set_binding", {
+        layerId: targetLayer.id,
+        keyPosition: keyPos,
+        binding: resolved.binding,
+      });
+      setStudio((prev) => {
+        if (!prev) return prev;
+        const nextLayers = prev.layers.map((l, idx) => {
+          if (idx !== layerIdx) return l;
+          const nextBindings = [...l.bindings];
+          nextBindings[keyPos] = resolved.binding;
+          return { ...l, bindings: nextBindings };
+        });
+        return { ...prev, layers: nextLayers };
+      });
+      notify(`キー #${keyPos} (${bindingCode}) をリアルタイム反映しました`);
+    } catch (e) {
+      notify(`Studio 反映エラー: ${String(e)}`);
+    }
+  };
+
+  const handleStudioSave = async () => {
+    if (!studio?.connected || !studio.unlocked) return;
+    setStudioBusy(true);
+    try {
+      // Studio 接続前に編集したキーや未同期の差分をすべて本体 RAM へ送信してからフラッシュ保存する
+      let syncedCount = 0;
+      const skippedCodes: string[] = [];
+      if (bundle) {
+        const layerCount = Math.min(bundle.layers.length, studio.layers.length);
+        for (let li = 0; li < layerCount; li++) {
+          const uiLayer = bundle.layers[li];
+          const stLayer = studio.layers[li];
+          const keyCount = Math.min(uiLayer.bindings.length, stLayer.bindings.length);
+          for (let ki = 0; ki < keyCount; ki++) {
+            const code = uiLayer.bindings[ki];
+            const resolved = resolveStudioBinding(
+              code,
+              studio.behaviors,
+              studio.layers,
+              bundle.macros
+            );
+            if (!resolved.ok) {
+              skippedCodes.push(code);
+              continue;
+            }
+            const cur = stLayer.bindings[ki];
+            if (
+              cur.behaviorId !== resolved.binding.behaviorId ||
+              cur.param1 !== resolved.binding.param1 ||
+              cur.param2 !== resolved.binding.param2
+            ) {
+              await invoke("studio_set_binding", {
+                layerId: stLayer.id,
+                keyPosition: ki,
+                binding: resolved.binding,
+              });
+              syncedCount++;
+            }
+          }
+        }
+      }
+
+      await invoke("studio_save");
+
+      // 本体側の最新スナップショットを再取得し、ローカルの zmk-config も未保存なら同期保存する
+      const snap = await invoke<StudioSnapshot>("studio_refresh").catch(() => null);
+      if (snap) {
+        setStudio(snap);
+      }
+
+      let configSaved = false;
+      if (bundle && dirty) {
+        try {
+          await invoke("save_zmk_config", { bundle });
+          setDirty(false);
+          configSaved = true;
+        } catch {
+          // 本体保存自体は成功しているため、zmk-config 側失敗はメッセージで補足するのみ
+        }
+      }
+
+      const detailParts: string[] = [];
+      if (syncedCount > 0) detailParts.push(`${syncedCount} キー反映`);
+      if (configSaved) detailParts.push("zmk-config 同期済み");
+      if (skippedCodes.length > 0) {
+        detailParts.push(`Studio 未対応 ${skippedCodes.length} 件スキップ`);
+      }
+      const suffix = detailParts.length > 0 ? `（${detailParts.join("・")}）` : "";
+      notify(`キーマップ変更をキーボード本体へ保存しました${suffix}`);
+    } catch (e) {
+      notify(`本体保存エラー: ${String(e)}`);
+    } finally {
+      setStudioBusy(false);
+    }
+  };
+
+  const handleStudioDiscard = async () => {
+    setStudioBusy(true);
+    try {
+      await invoke("studio_discard");
+      const snap = await invoke<StudioSnapshot>("studio_refresh");
+      setStudio(snap);
+      if (snap.unlocked) {
+        applyStudioSnapshotToBundle(snap);
+        setDirty(false);
+      }
+      notify("未保存の Studio 変更を破棄し、本体の状態に戻しました");
+    } catch (e) {
+      notify(String(e));
+    } finally {
+      setStudioBusy(false);
+    }
+  };
+
+  const handleBuild = async (shields: string[]) => {
+    if (bundle && dirty) {
+      await handleSaveConfig();
+    }
+    setBuildLogs([]);
+    setBuilding(true);
+    try {
+      await invoke("build_firmware", { shields });
+    } catch (e) {
+      setBuilding(false);
+      notify(String(e));
+    }
+  };
+
+  const handleFlash = async (uf2Name: string, driveRoot: string) => {
+    setFlashing(true);
+    try {
+      const msg = await invoke<string>("flash_uf2_file", { uf2Name, driveRoot });
+      notify(msg);
+      await refreshDrivesAndArtifacts();
+    } catch (e) {
+      notify(String(e));
+    } finally {
+      setFlashing(false);
+    }
+  };
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      const info = await invoke<AppUpdateInfo>("check_app_update");
+      setUpdateInfo(info);
+      notify(info.statusMessage);
+    } catch (e) {
+      notify(`更新確認エラー: ${String(e)}`);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!updateInfo?.installerUrl || !updateInfo.installerName) return;
+    setInstallingUpdate(true);
+    notify(`v${updateInfo.latestVersion ?? ""} をダウンロードしています...`);
+    try {
+      const msg = await invoke<string>("install_app_update", {
+        installerUrl: updateInfo.installerUrl,
+        installerName: updateInfo.installerName,
+      });
+      notify(msg);
+    } catch (e) {
+      notify(`アップデートエラー: ${String(e)}`);
+      setInstallingUpdate(false);
+    }
+  };
+
+  const handleOpenReleasePage = async (url: string) => {
+    try {
+      await invoke("open_release_page", { url });
+    } catch (e) {
+      notify(String(e));
+    }
+  };
+
+  const navItems: { id: NavTab; label: string; icon: typeof Keyboard }[] = [
+    { id: "keymap", label: "キーマップ", icon: Keyboard },
+    { id: "macro", label: "マクロ", icon: Terminal },
+    { id: "battery", label: "バッテリー & 接続", icon: BatteryCharging },
+    { id: "trackball", label: "トラックボール", icon: Disc },
+    { id: "led", label: "LED インジケータ", icon: Sparkles },
+    { id: "widget", label: "タスクバー", icon: LayoutPanelTop },
+    { id: "firmware", label: "ビルド & 書込", icon: Cpu },
+  ];
+
+  const meta = TAB_META[tab];
+
+  return (
+    <div className="shell">
+      <aside className="sidebar" aria-label="ナビゲーション">
+        <div className="brand-header">
+          <h1 className="brand-title">
+            <img src={m2rIconUrl} alt="" className="brand-mark-img" width={26} height={26} />
+            M2R Console
+          </h1>
+          <span
+            className={`status-dot${status.connected ? " online" : ""}`}
+            aria-label={status.connected ? "接続中" : "未接続"}
+          />
+        </div>
+
+        {/* 左右分割デュアルバッテリーストリップ */}
+        <div className="dual-bat" aria-label="左右バッテリー残量">
+          <div className="dual-bat-cell">
+            <div className="dual-bat-top">
+              <span>L 左</span>
+              <span className="dual-bat-val">
+                {status.leftBattery !== null ? `${status.leftBattery}%` : "--"}
+              </span>
+            </div>
+            <div className="bat-bar-track">
+              <div
+                className="bat-bar-fill"
+                style={{
+                  transform: `scaleX(${(status.leftBattery ?? 0) / 100})`,
+                  background: batFillColor(status.leftBattery),
+                }}
+              />
+            </div>
+          </div>
+          <div className="dual-bat-cell">
+            <div className="dual-bat-top">
+              <span>R 右</span>
+              <span className="dual-bat-val">
+                {status.rightBattery !== null ? `${status.rightBattery}%` : "--"}
+              </span>
+            </div>
+            <div className="bat-bar-track">
+              <div
+                className="bat-bar-fill"
+                style={{
+                  transform: `scaleX(${(status.rightBattery ?? 0) / 100})`,
+                  background: batFillColor(status.rightBattery),
+                }}
+              />
+            </div>
+          </div>
+        </div>
+
+        <nav className="nav-list" aria-label="メインメニュー">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`nav-item${tab === item.id ? " active" : ""}`}
+                aria-current={tab === item.id ? "page" : undefined}
+                onClick={() => setTab(item.id)}
+              >
+                <Icon size={16} strokeWidth={1.75} />
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* 3 状態テーマ切替（ライト既定 / システム / ダーク）+ 更新通知 */}
+        <div className="sidebar-footer" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {updateInfo?.hasUpdate && (
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              style={{ width: "100%", justifyContent: "center" }}
+              onClick={() => setTab("firmware")}
+            >
+              <Download size={13} strokeWidth={1.75} />
+              v{updateInfo.latestVersion} 更新あり
+            </button>
+          )}
+          <div className="segment" role="group" aria-label="テーマ切替">
+            {(
+              [
+                ["light", "ライト", Sun],
+                ["system", "自動", Monitor],
+                ["dark", "ダーク", Moon],
+              ] as [ThemeMode, string, typeof Sun][]
+            ).map(([mode, label, Icon]) => (
+              <button
+                key={mode}
+                type="button"
+                className={`segment-btn${settings.theme === mode ? " active" : ""}`}
+                aria-pressed={settings.theme === mode}
+                onClick={() => handleUpdateSettings({ theme: mode })}
+              >
+                <Icon size={13} strokeWidth={1.75} />
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </aside>
+
+      <main className="main">
+        <header className="topbar">
+          <div className="topbar-left">
+            <h2 className="page-title">{meta.title}</h2>
+            <p className="page-sub">{meta.sub}</p>
+          </div>
+          <div className="topbar-actions">
+            {dirty && (
+              <>
+                <span className="badge badge-warn">未保存の変更あり</span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={handleResetConfig}
+                >
+                  <RotateCcw size={14} strokeWidth={1.75} /> 変更をリセット
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => invoke("toggle_hud").catch(() => {})}
+            >
+              <Layers size={14} strokeWidth={1.75} /> 透過 HUD
+            </button>
+            {status.transportBt.available && (
+              <button
+                type="button"
+                className={`badge ${
+                  status.transportBt.selectedTransport === "usb"
+                    ? "badge-accent"
+                    : status.transportBt.selectedTransport === "ble"
+                    ? "badge-ok"
+                    : ""
+                }`}
+                style={{ cursor: "pointer" }}
+                title="クリックして出力モード・Bluetooth 登録一覧を開く"
+                onClick={() => setTab("battery")}
+              >
+                {status.transportBt.selectedTransport === "usb" ? (
+                  <>
+                    <Usb size={13} strokeWidth={1.75} /> USB
+                  </>
+                ) : status.transportBt.selectedTransport === "ble" ? (
+                  <>
+                    <Bluetooth size={13} strokeWidth={1.75} /> BLE #{status.transportBt.activeProfile}
+                  </>
+                ) : (
+                  "未出力"
+                )}
+              </button>
+            )}
+            <span className={`badge ${status.connected ? "badge-ok" : ""}`}>
+              {status.found ? status.deviceName : "未接続"}
+            </span>
+          </div>
+        </header>
+
+        <div className={`content${tab === "keymap" && bundle ? " fit-viewport" : ""}`}>
+          {(tab === "keymap" || tab === "macro" || tab === "trackball" || tab === "led") && !bundle && (
+            <div className="stage empty-state">
+              <div className="row-label">
+                <span className="row-title">zmk-config が読み込まれていません</span>
+                <span className="row-desc">
+                  {bundleError ??
+                    "firmware/zmk-config フォルダのパスを設定して再読み込みしてください。"}
+                </span>
+              </div>
+              <div className="row-control" style={{ width: "100%" }}>
+                <input
+                  className="input mono"
+                  style={{ flex: 1 }}
+                  aria-label="zmk-config パス"
+                  placeholder="C:\...\firmware\zmk-config"
+                  value={settings.zmkConfigPath}
+                  onChange={(e) => handleUpdateSettings({ zmkConfigPath: e.target.value })}
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={async () => {
+                    const ok = await reloadBundle();
+                    notify(ok ? "zmk-config を読み込みました" : "読み込みに失敗しました");
+                  }}
+                >
+                  再読み込み
+                </button>
+              </div>
+            </div>
+          )}
+
+          {tab === "keymap" && bundle && (
+            <KeymapView
+              layers={bundle.layers}
+              macros={bundle.macros}
+              studio={studio}
+              studioAvailable={status.studioAvailable}
+              studioBusy={studioBusy}
+              outputTransport={
+                status.transportBt.available ? status.transportBt.selectedTransport : null
+              }
+              btBusy={btBusy}
+              dirty={dirty}
+              onChangeLayers={(layers) => {
+                setBundle({ ...bundle, layers });
+                setDirty(true);
+                invoke("broadcast_keymap_preview", { layers }).catch(() => {});
+              }}
+              onOpenMacros={() => setTab("macro")}
+              onSaveConfig={handleSaveConfig}
+              onSwitchToBle={() => handleSetOutputTransport("ble")}
+              onStudioConnect={handleStudioConnect}
+              onStudioRefresh={handleStudioRefresh}
+              onStudioPull={handleStudioPull}
+              onStudioSetKey={handleStudioSetKey}
+              onStudioSave={handleStudioSave}
+              onStudioDiscard={handleStudioDiscard}
+            />
+          )}
+
+          {tab === "macro" && bundle && (
+            <MacroView
+              macros={bundle.macros}
+              dirty={dirty}
+              onChange={(macros) => {
+                setBundle({ ...bundle, macros });
+                setDirty(true);
+              }}
+              onSaveConfig={handleSaveConfig}
+              onJumpToKeymap={() => setTab("keymap")}
+            />
+          )}
+
+          {tab === "battery" && (
+            <BatteryView
+              status={status}
+              history={history}
+              devices={devices}
+              settings={settings}
+              refreshing={refreshing}
+              btBusy={btBusy}
+              onRefresh={handleRefreshBattery}
+              onScanDevices={handleScanDevices}
+              onUpdateSettings={handleUpdateSettings}
+              onSetOutputTransport={handleSetOutputTransport}
+              onSelectBtProfile={handleSelectBtProfile}
+              onClearBtProfile={handleClearBtProfile}
+              onClearAllBtProfiles={handleClearAllBtProfiles}
+            />
+          )}
+
+          {tab === "trackball" && bundle && (
+            <TrackballView
+              config={bundle.trackball}
+              encoder={bundle.encoder}
+              layers={bundle.layers}
+              dirty={dirty}
+              onChange={(trackball) => {
+                setBundle({ ...bundle, trackball });
+                setDirty(true);
+              }}
+              onChangeEncoder={(encoder) => {
+                setBundle({ ...bundle, encoder });
+                setDirty(true);
+              }}
+              onChangeLayers={(layers) => {
+                setBundle({ ...bundle, layers });
+                setDirty(true);
+                invoke("broadcast_keymap_preview", { layers }).catch(() => {});
+              }}
+              onSaveConfig={handleSaveConfig}
+            />
+          )}
+
+          {tab === "led" && bundle && (
+            <LedView
+              config={bundle.led}
+              dirty={dirty}
+              onChange={(led) => {
+                setBundle({ ...bundle, led });
+                setDirty(true);
+              }}
+              onSaveConfig={handleSaveConfig}
+            />
+          )}
+
+          {tab === "widget" && (
+            <WidgetView
+              settings={settings}
+              status={status}
+              onUpdateSettings={handleUpdateSettings}
+            />
+          )}
+
+          {tab === "firmware" && (
+            <FirmwareView
+              settings={settings}
+              studioEnabled={bundle?.studioEnabled ?? false}
+              sleepEnabled={bundle?.sleepEnabled ?? true}
+              dirty={dirty}
+              drives={drives}
+              artifacts={artifacts}
+              buildLogs={buildLogs}
+              building={building}
+              flashing={flashing}
+              appVersion={appVersion}
+              updateInfo={updateInfo}
+              checkingUpdate={checkingUpdate}
+              installingUpdate={installingUpdate}
+              onToggleStudio={(studioEnabled) => {
+                if (!bundle) return;
+                setBundle({ ...bundle, studioEnabled });
+                setDirty(true);
+              }}
+              onToggleSleep={(sleepEnabled) => {
+                if (!bundle) return;
+                setBundle({ ...bundle, sleepEnabled });
+                setDirty(true);
+              }}
+              onSaveConfig={handleSaveConfig}
+              onUpdateSettings={handleUpdateSettings}
+              onBuild={handleBuild}
+              onRefreshDrives={refreshDrivesAndArtifacts}
+              onFlash={handleFlash}
+              onCheckUpdate={handleCheckUpdate}
+              onInstallUpdate={handleInstallUpdate}
+              onOpenReleasePage={handleOpenReleasePage}
+            />
+          )}
+        </div>
+      </main>
+
+      {toast && (
+        <div className="toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

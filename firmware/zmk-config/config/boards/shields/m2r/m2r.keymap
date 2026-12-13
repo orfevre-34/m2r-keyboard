@@ -1,0 +1,176 @@
+/*
+ * M2R キーマップ (アライ氏 moNa2 動画準拠 + ホームポジション Ctrl/Shift 強化、9 レイヤー構成)。
+ * bindings の順は m2r.dtsi の default_transform の map の順 (43 キー)。
+ *   Layer 0: Base     (A/'=ホールドCtrl, Z//=ホールドShift, P=ホールドScroll, -=ホールドTabGest, Enc押下=F24 HUD切替)
+ *   Layer 1: Sym      (右親指 Enter ホールド: 記号・各種括弧)
+ *   Layer 2: NumFn    (左親指 Space ホールド: 左テンキー + 右 F1-F12)
+ *   Layer 3: Nav      (左親指右端 LANG1 ホールド: 矢印 + Home/End/PgUp/PgDn + タブ移動 + ボールスクロール + 高速エンコーダ)
+ *   Layer 4: BT       (左親指 LANG2 ホールド: Bluetooth 0-4 + BT_CLR + Bootloader)
+ *   Layer 5: Mouse    (オートマウス 10秒 / 文字打鍵で即解除: J=左 K=中 L=右 M=戻 .=進)
+ *   Layer 6: Scroll   (P ホールド: ボール操作で上下左右スクロール)
+ *   Layer 7: TabGest  (- ホールド: ボール操作でタブ移動/新規/閉じる)
+ *   Layer 8: DeskGest (O+P コンボ: タップ=Alt+Tab / ホールド+ボールで仮想デスクトップ・タスクビュー)
+ */
+
+#define ZMK_POINTING_DEFAULT_SCRL_VAL 100
+#define M2R_ENCODER_SCROLL_FAST_VAL 300
+
+#include <behaviors.dtsi>
+#include <dt-bindings/zmk/keys.h>
+#include <dt-bindings/zmk/pointing.h>
+#include <dt-bindings/zmk/bt.h>
+#include <dt-bindings/zmk/outputs.h>
+
+&mt {
+    flavor = "balanced";
+    tapping-term-ms = <200>;
+    quick-tap-ms = <150>;
+    require-prior-idle-ms = <120>;
+};
+
+&lt {
+    flavor = "balanced";
+    tapping-term-ms = <200>;
+    quick-tap-ms = <150>;
+};
+
+/ {
+    combos {
+        compatible = "zmk,combos";
+
+        /* O(8) + P(9) 同時押し: タップ = Alt+Tab、ホールド + ボール = 仮想デスクトップジェスチャ */
+        combo_desk_gesture {
+            timeout-ms = <60>;
+            key-positions = <8 9>;
+            bindings = <&lt 8 LA(TAB)>;
+        };
+    };
+
+    behaviors {
+        scroll_up_down: behavior_sensor_rotate_mouse_wheel_up_down {
+            compatible = "zmk,behavior-sensor-rotate";
+            #sensor-binding-cells = <0>;
+            bindings = <&msc SCRL_UP>, <&msc SCRL_DOWN>;
+            tap-ms = <20>;
+        };
+
+        scroll_up_down_fast: behavior_scroll_up_down_fast {
+            compatible = "zmk,behavior-sensor-rotate";
+            #sensor-binding-cells = <0>;
+            bindings = <&msc MOVE_Y(M2R_ENCODER_SCROLL_FAST_VAL)>, <&msc MOVE_Y(-M2R_ENCODER_SCROLL_FAST_VAL)>;
+            tap-ms = <20>;
+        };
+    };
+
+    keymap {
+        compatible = "zmk,keymap";
+
+        default_layer {
+            display-name = "Base";
+            bindings = <
+&kp Q       &kp W       &kp E       &kp R       &kp T                               &kp Y       &kp U       &lt 5 I     &kp O       &lt 6 P
+&mt LCTRL A &kp S       &kp D       &kp F       &kp G       &kp F24         &lt 7 MINUS &kp H       &kp J       &kp K       &kp L       &mt RCTRL SQT
+&mt LSHFT Z &kp X       &kp C       &kp V       &kp B       &kp COLON       &kp SEMI    &kp N       &kp M       &kp COMMA   &kp DOT     &mt RSHFT FSLH
+&kp LCTRL   &kp LGUI    &kp LALT    &lt 4 LANG2 &lt 2 SPACE &lt 3 LANG1     &kp BSPC    &lt 1 RET                                       &kp PG_DN
+            >;
+
+            sensor-bindings = <&scroll_up_down>;
+        };
+
+        sym_layer {
+            display-name = "Sym";
+            bindings = <
+&kp MINUS   &kp AMPS    &kp ASTRK   &kp LPAR    &kp PLUS                            &kp GRAVE   &kp LT      &kp GT      &kp LPAR    &kp RPAR
+&kp FSLH    &kp DLLR    &kp PRCNT   &kp CARET   &kp UNDER   &trans          &kp TILDE   &kp EXCL    &kp LBKT    &kp RBKT    &kp LBRC    &kp RBRC
+&kp EQUAL   &kp EXCL    &kp AT      &kp HASH    &kp PIPE    &kp BSLH        &kp DQT     &kp QMARK   &kp UNDER   &kp MINUS   &kp EQUAL   &kp BSLH
+&trans      &trans      &trans      &trans      &trans      &trans          &trans      &trans                                          &kp PIPE
+            >;
+
+            sensor-bindings = <&scroll_up_down>;
+        };
+
+        num_fn_layer {
+            display-name = "NumFn";
+            bindings = <
+&kp MINUS   &kp N7      &kp N8      &kp N9      &kp PLUS                            &kp F10     &kp F7      &kp F8      &kp F9      &trans
+&kp FSLH    &kp N4      &kp N5      &kp N6      &kp ASTRK   &trans          &kp UNDER   &kp F11     &kp F4      &kp F5      &kp F6      &trans
+&mt LSHFT N0 &kp N1      &kp N2      &kp N3      &kp DOT     &kp EQUAL       &trans      &kp F12     &kp F1      &kp F2      &kp F3      &trans
+&trans      &trans      &trans      &trans      &trans      &trans          &mkp MB4    &mkp MB5                                        &trans
+            >;
+
+            sensor-bindings = <&scroll_up_down>;
+        };
+
+        nav_layer {
+            display-name = "Nav";
+            bindings = <
+&kp ESC     &kp LC(LS(TAB)) &kp UP      &kp LC(TAB) &kp TAB                             &kp HOME    &kp PG_DN   &kp PG_UP   &kp END     &kp PSCRN
+&kp HOME    &kp LEFT    &kp DOWN    &kp RIGHT   &kp END     &trans          &trans      &kp LEFT    &kp DOWN    &kp UP      &kp RIGHT   &trans
+&kp LSHFT   &kp LG(LS(LEFT)) &trans      &kp LG(LS(RIGHT)) &trans      &trans          &trans      &trans      &trans      &trans      &trans      &trans
+&trans      &trans      &trans      &trans      &trans      &trans          &kp DEL     &trans                                          &trans
+            >;
+
+            sensor-bindings = <&scroll_up_down_fast>;
+        };
+
+        bt_layer {
+            display-name = "BT";
+            bindings = <
+&trans      &trans      &trans      &trans      &trans                              &bt BT_SEL 0 &bt BT_SEL 1 &bt BT_SEL 2 &bt BT_SEL 3 &bt BT_SEL 4
+&trans      &trans      &trans      &trans      &trans      &trans          &trans      &out OUT_TOG &trans      &trans      &trans      &trans
+&trans      &trans      &trans      &trans      &trans      &trans          &bootloader &trans      &trans      &trans      &trans      &bt BT_CLR
+&trans      &trans      &trans      &trans      &trans      &trans          &trans      &trans                                          &bt BT_CLR_ALL
+            >;
+
+            sensor-bindings = <&scroll_up_down>;
+        };
+
+        mouse_layer {
+            display-name = "Mouse";
+            bindings = <
+&trans      &trans      &trans      &trans      &trans                              &trans      &trans      &trans      &trans      &trans
+&trans      &trans      &trans      &trans      &trans      &trans          &trans      &trans      &mkp MB1    &mkp MB3    &mkp MB2    &trans
+&trans      &trans      &trans      &trans      &trans      &trans          &trans      &trans      &mkp MB4    &trans      &mkp MB5    &trans
+&trans      &trans      &trans      &trans      &trans      &trans          &trans      &trans                                          &trans
+            >;
+
+            sensor-bindings = <&scroll_up_down>;
+        };
+
+        scroll_layer {
+            display-name = "Scroll";
+            bindings = <
+&trans      &trans      &trans      &trans      &trans                              &trans      &trans      &trans      &trans      &trans
+&trans      &trans      &trans      &trans      &trans      &trans          &trans      &trans      &mkp MB1    &mkp MB3    &mkp MB2    &trans
+&trans      &trans      &trans      &trans      &trans      &trans          &trans      &trans      &trans      &trans      &trans      &trans
+&trans      &trans      &trans      &trans      &trans      &trans          &trans      &trans                                          &trans
+            >;
+
+            sensor-bindings = <&scroll_up_down>;
+        };
+
+        tab_gesture_layer {
+            display-name = "TabGest";
+            bindings = <
+&trans      &trans      &trans      &trans      &trans                              &trans      &trans      &trans      &trans      &trans
+&trans      &trans      &trans      &trans      &trans      &trans          &trans      &trans      &trans      &trans      &trans      &trans
+&trans      &trans      &trans      &trans      &trans      &trans          &trans      &trans      &trans      &trans      &trans      &trans
+&trans      &trans      &trans      &trans      &trans      &trans          &trans      &trans                                          &trans
+            >;
+
+            sensor-bindings = <&scroll_up_down>;
+        };
+
+        desk_gesture_layer {
+            display-name = "DeskGest";
+            bindings = <
+&trans      &trans      &trans      &trans      &trans                              &trans      &trans      &trans      &trans      &trans
+&trans      &trans      &trans      &trans      &trans      &trans          &trans      &trans      &trans      &trans      &trans      &trans
+&trans      &trans      &trans      &trans      &trans      &trans          &trans      &trans      &trans      &trans      &trans      &trans
+&trans      &trans      &trans      &trans      &trans      &trans          &trans      &trans                                          &trans
+            >;
+
+            sensor-bindings = <&scroll_up_down>;
+        };
+    };
+};

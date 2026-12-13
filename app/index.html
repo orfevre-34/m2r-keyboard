@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- ライトモード既定。システム連動(light dark)・ダーク(dark)へ切替可能 -->
+    <meta name="color-scheme" content="light" />
+    <script>
+      try {
+        var saved = localStorage.getItem("m2r-color-scheme");
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta && (saved === "light" || saved === "dark" || saved === "light dark")) {
+          meta.content = saved;
+        }
+      } catch (e) {}
+    </script>
+    <title>M2R Console</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

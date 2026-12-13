@@ -1,0 +1,59 @@
+name: Check M2R Console
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "firmware/zmk-config/config/boards/shields/m2r/**"
+      - ".github/workflows/app.yml"
+  pull_request:
+    paths:
+      - "app/**"
+      - "firmware/zmk-config/config/boards/shields/m2r/**"
+      - ".github/workflows/app.yml"
+  workflow_dispatch:
+
+jobs:
+  check:
+    name: Build & Test (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - name: Install frontend dependencies
+        working-directory: app
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check and build frontend
+        working-directory: app
+        run: pnpm build
+
+      - name: Run Rust unit tests
+        working-directory: app/src-tauri
+        run: cargo test --locked
