@@ -458,6 +458,87 @@ fn render_macros_body(macros: &[KeymapMacro]) -> String {
     s
 }
 
+/// M2R 動的エンコーダービヘイビア一覧（m2r,behavior-encoder / m2r,behavior-encoder-var）。
+/// 既存 m2r.keymap の保存時に不足していれば自動補完し、旧 zmk,behavior-sensor-rotate 定義も更新する。
+const M2R_ENCODER_BEHAVIORS: &[(&str, &str)] = &[
+    (
+        "scroll_up_down",
+        "\n        scroll_up_down: behavior_sensor_rotate_mouse_wheel_up_down {\n            compatible = \"m2r,behavior-encoder\";\n            #sensor-binding-cells = <0>;\n            default-mode = <1>;\n            scroll-val = <ZMK_POINTING_DEFAULT_SCRL_VAL>;\n            tap-ms = <20>;\n            kp-behavior = <&kp>;\n            scroll-behavior = <&msc>;\n        };\n",
+    ),
+    (
+        "scroll_up_down_rev",
+        "\n        scroll_up_down_rev: behavior_scroll_up_down_rev {\n            compatible = \"m2r,behavior-encoder\";\n            #sensor-binding-cells = <0>;\n            default-mode = <1>;\n            invert;\n            tap-ms = <20>;\n            kp-behavior = <&kp>;\n            scroll-behavior = <&msc>;\n        };\n",
+    ),
+    (
+        "scroll_up_down_fast",
+        "\n        scroll_up_down_fast: behavior_scroll_up_down_fast {\n            compatible = \"m2r,behavior-encoder\";\n            #sensor-binding-cells = <0>;\n            default-mode = <2>;\n            scroll-val = <M2R_ENCODER_SCROLL_FAST_VAL>;\n            tap-ms = <20>;\n            kp-behavior = <&kp>;\n            scroll-behavior = <&msc>;\n        };\n",
+    ),
+    (
+        "scroll_up_down_fast_rev",
+        "\n        scroll_up_down_fast_rev: behavior_scroll_up_down_fast_rev {\n            compatible = \"m2r,behavior-encoder\";\n            #sensor-binding-cells = <0>;\n            default-mode = <2>;\n            invert;\n            tap-ms = <20>;\n            kp-behavior = <&kp>;\n            scroll-behavior = <&msc>;\n        };\n",
+    ),
+    (
+        "win_switcher",
+        "\n        win_switcher: behavior_win_switcher {\n            compatible = \"m2r,behavior-encoder\";\n            #sensor-binding-cells = <0>;\n            default-mode = <3>;\n            tap-ms = <20>;\n            kp-behavior = <&kp>;\n            scroll-behavior = <&msc>;\n        };\n",
+    ),
+    (
+        "win_switcher_rev",
+        "\n        win_switcher_rev: behavior_win_switcher_rev {\n            compatible = \"m2r,behavior-encoder\";\n            #sensor-binding-cells = <0>;\n            default-mode = <3>;\n            invert;\n            tap-ms = <20>;\n            kp-behavior = <&kp>;\n            scroll-behavior = <&msc>;\n        };\n",
+    ),
+    (
+        "enc_none",
+        "\n        enc_none: behavior_enc_none {\n            compatible = \"m2r,behavior-encoder\";\n            #sensor-binding-cells = <0>;\n            default-mode = <12>;\n            tap-ms = <20>;\n            kp-behavior = <&kp>;\n            scroll-behavior = <&msc>;\n        };\n",
+    ),
+    (
+        "m2r_enc_kp",
+        "\n        m2r_enc_kp: behavior_m2r_enc_kp {\n            compatible = \"m2r,behavior-encoder-var\";\n            #sensor-binding-cells = <2>;\n            tap-ms = <20>;\n            kp-behavior = <&kp>;\n            scroll-behavior = <&msc>;\n        };\n",
+    ),
+];
+
+/// behaviors ブロック内の旧 scroll_up_down / scroll_up_down_fast (zmk,behavior-sensor-rotate) を
+/// 動的制御対応の m2r,behavior-encoder へアップグレードし、不足ビヘイビアを補完する。
+fn ensure_m2r_encoder_behaviors(text: &mut String) {
+    // 1. behaviors ブロックが無ければ keymap ブロック直前に作成
+    if find_named_block_span(text, "behaviors").is_none() {
+        let re_keymap = Regex::new(r"(?m)^([ \t]*)keymap\s*\{").unwrap();
+        if let Some(m) = re_keymap.find(text) {
+            text.insert_str(m.start(), "    behaviors {\n    };\n\n");
+        } else {
+            return;
+        }
+    }
+
+    // 2. 旧 scroll_up_down / scroll_up_down_fast の zmk,behavior-sensor-rotate 定義を置換
+    if let Some((b_start, b_end)) = find_named_block_span(text, "behaviors") {
+        let mut body = text[b_start..b_end].to_string();
+        for (label, def) in [M2R_ENCODER_BEHAVIORS[0], M2R_ENCODER_BEHAVIORS[2]] {
+            let re_old = Regex::new(&format!(
+                r"(?s)[ \t]*{label}\s*:\s*[a-zA-Z0-9_]+\s*\{{[^{{}}]*zmk,behavior-sensor-rotate[^{{}}]*\}}\s*;"
+            ))
+            .unwrap();
+            if re_old.is_match(&body) {
+                let replacement = def.trim_start_matches('\n').trim_end_matches('\n');
+                body = re_old.replace(&body, replacement).into_owned();
+            }
+        }
+
+        // 3. 未定義の M2R エンコーダービヘイビアを末尾へ追加
+        let mut additions = String::new();
+        for (label, def) in M2R_ENCODER_BEHAVIORS {
+            let needle = format!("{label}:");
+            if !body.contains(&needle) {
+                additions.push_str(def);
+            }
+        }
+        if !additions.is_empty() {
+            let trim_end = body.trim_end_matches(' ').len();
+            body.replace_range(trim_end.., &format!("{additions}    "));
+        }
+
+        text.replace_range(b_start..b_end, &body);
+    }
+}
+
 /// 既存 m2r.keymap のカスタム behaviors / combos / &mt / &lt 等を保持したまま
 /// エンコーダー速度定数、`macros { ... }`、`keymap { ... }` を更新する
 pub fn update_keymap_preserving_preamble(
@@ -488,16 +569,13 @@ pub fn update_keymap_preserving_preamble(
         );
     }
 
-    // 2. 高速スクロール量マクロを更新 (既にあるか、高速ビヘイビア使用時のみ付与)
-    let uses_fast = layers
-        .iter()
-        .any(|l| l.sensor_bindings.contains("scroll_up_down_fast"));
+    // 2. 高速スクロール量マクロを更新 (無ければ通常スクロール量の直後に挿入)
     let re_fast = Regex::new(r"(?m)^(#define\s+M2R_ENCODER_SCROLL_FAST_VAL\s+)\d+").unwrap();
     if re_fast.is_match(&text) {
         text = re_fast
             .replace(&text, format!("${{1}}{fast_val}"))
             .into_owned();
-    } else if uses_fast {
+    } else {
         let re_normal_line =
             Regex::new(r"(?m)^(#define\s+ZMK_POINTING_DEFAULT_SCRL_VAL\s+\d+)").unwrap();
         if re_normal_line.is_match(&text) {
@@ -510,17 +588,8 @@ pub fn update_keymap_preserving_preamble(
         }
     }
 
-    // 3. scroll_up_down_fast を使うのに定義が無い場合は behaviors ブロック末尾へ追加
-    if uses_fast && !text.contains("scroll_up_down_fast:") {
-        let fast_def = "\n        scroll_up_down_fast: behavior_scroll_up_down_fast {\n            compatible = \"zmk,behavior-sensor-rotate\";\n            #sensor-binding-cells = <0>;\n            bindings = <&msc MOVE_Y(M2R_ENCODER_SCROLL_FAST_VAL)>, <&msc MOVE_Y(-M2R_ENCODER_SCROLL_FAST_VAL)>;\n            tap-ms = <20>;\n        };\n    ";
-        if let Some((_, b_end)) = find_named_block_span(&text, "behaviors") {
-            let mut next = String::with_capacity(text.len() + fast_def.len());
-            next.push_str(&text[..b_end]);
-            next.push_str(fast_def);
-            next.push_str(&text[b_end..]);
-            text = next;
-        }
-    }
+    // 3. M2R 動的エンコーダービヘイビア一式 (scroll_up_down / win_switcher / m2r_enc_kp 等) を確保
+    ensure_m2r_encoder_behaviors(&mut text);
 
     // 4. macros { ... }; ブロックの更新・挿入・削除
     if let Some((m_start, m_end)) = find_named_block_span(&text, "macros") {
@@ -567,6 +636,8 @@ pub fn render_keymap(layers: &[KeymapLayer], studio_enabled: bool) -> String {
     s.push_str(" * M2R のキーマップ (M2R Console により管理)。\n");
     s.push_str(" * bindings の順は m2r.dtsi の default_transform の map の順 (43 キー)。\n");
     s.push_str(" */\n\n");
+    s.push_str("#define ZMK_POINTING_DEFAULT_SCRL_VAL 100\n");
+    s.push_str("#define M2R_ENCODER_SCROLL_FAST_VAL 300\n\n");
     s.push_str("#include <behaviors.dtsi>\n");
     s.push_str("#include <dt-bindings/zmk/keys.h>\n");
     s.push_str("#include <dt-bindings/zmk/pointing.h>\n");
@@ -585,6 +656,12 @@ pub fn render_keymap(layers: &[KeymapLayer], studio_enabled: bool) -> String {
         s.push_str("        };\n");
         s.push_str("    };\n\n");
     }
+
+    s.push_str("    behaviors {");
+    for (_, def) in M2R_ENCODER_BEHAVIORS {
+        s.push_str(def);
+    }
+    s.push_str("    };\n\n");
 
     s.push_str("    keymap {");
     s.push_str(&render_keymap_body(layers));
@@ -1476,6 +1553,10 @@ mod tests {
         let updated = update_keymap_preserving_preamble(orig, &layers, &enc, &macros, true);
         assert!(updated.contains("scroll_up_down:"));
         assert!(updated.contains("scroll_up_down_fast:"));
+        assert!(updated.contains("win_switcher:"));
+        assert!(updated.contains("m2r_enc_kp:"));
+        assert!(updated.contains("compatible = \"m2r,behavior-encoder\";"));
+        assert!(!updated.contains("zmk,behavior-sensor-rotate"));
         assert!(updated.contains("combo_desk_gesture"));
         assert!(updated.contains("#define ZMK_POINTING_DEFAULT_SCRL_VAL 120"));
         assert!(updated.contains("#define M2R_ENCODER_SCROLL_FAST_VAL 360"));

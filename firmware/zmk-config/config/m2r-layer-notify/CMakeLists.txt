@@ -1,3 +1,6 @@
-if(CONFIG_ZMK_SPLIT_ROLE_CENTRAL AND CONFIG_ZMK_BLE)
-  target_sources(app PRIVATE src/layer_gatt.c)
+if(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+  target_sources(app PRIVATE src/m2r_encoder.c)
+  if(CONFIG_ZMK_BLE)
+    target_sources(app PRIVATE src/layer_gatt.c)
+  endif()
 endif()

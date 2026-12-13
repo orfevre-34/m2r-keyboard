@@ -47,6 +47,22 @@ export interface TransportBtState {
   profiles: BtProfileSlot[];
 }
 
+export interface EncoderLiveLayerState {
+  layer: number;
+  mode: number;
+  invert: boolean;
+  cwKeycode: number;
+  ccwKeycode: number;
+}
+
+export interface EncoderLiveState {
+  available: boolean;
+  dirty: boolean;
+  scrollNormal: number;
+  scrollFast: number;
+  layers: EncoderLiveLayerState[];
+}
+
 export interface KeyboardStatus {
   found: boolean;
   connected: boolean;
@@ -58,6 +74,7 @@ export interface KeyboardStatus {
   channels: BatteryChannel[];
   studioAvailable: boolean;
   layerNotifyAvailable: boolean;
+  encoderLiveAvailable: boolean;
   transportBt: TransportBtState;
   updatedAt: number;
   lastError: string | null;

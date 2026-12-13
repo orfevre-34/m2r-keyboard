@@ -24,8 +24,18 @@
  *     0x02: BT プロファイル切替 (arg: 0..N-1)
  *     0x03: 指定 BT プロファイル削除 (arg: 0..N-1)
  *     0x04: 全 BT プロファイル削除 (arg: 0)
+ * Encoder Char UUID:     7d2e0004-4d32-5200-8000-00805f9b34fb (Read + Write)
+ *   Read (8 + L*10 bytes):
+ *     [0] version (=1), [1] layer_count, [2..3] scroll_normal (LE), [4..5] scroll_fast (LE),
+ *     [6] flags (bit0=dirty), [7] reserved, [8 + i*10..] 各レイヤー (mode, flags, cw_u32, ccw_u32)
+ *   Write:
+ *     0x01: レイヤー設定 (12 bytes)
+ *     0x02: スクロール速度設定 (5 bytes)
+ *     0x03: NVS 永続保存 (1 byte)
+ *     0x04: keymap 既定へリセット (1 byte)
  */
 
+#include <errno.h>
 #include <string.h>
 
 #include <zephyr/bluetooth/addr.h>
@@ -43,6 +53,8 @@
 #include <zmk/events/layer_state_changed.h>
 #include <zmk/keymap.h>
 
+#include "m2r_encoder.h"
+
 #define M2R_LAYER_SVC_UUID \
     BT_UUID_128_ENCODE(0x7d2e0000, 0x4d32, 0x5200, 0x8000, 0x00805f9b34fb)
 #define M2R_LAYER_CHRC_UUID \
@@ -51,6 +63,8 @@
     BT_UUID_128_ENCODE(0x7d2e0002, 0x4d32, 0x5200, 0x8000, 0x00805f9b34fb)
 #define M2R_CONTROL_CHRC_UUID \
     BT_UUID_128_ENCODE(0x7d2e0003, 0x4d32, 0x5200, 0x8000, 0x00805f9b34fb)
+#define M2R_ENCODER_CHRC_UUID \
+    BT_UUID_128_ENCODE(0x7d2e0004, 0x4d32, 0x5200, 0x8000, 0x00805f9b34fb)
 
 #define M2R_STATUS_VERSION 1
 #define M2R_MAX_PROFILES 8
@@ -198,12 +212,43 @@ static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *at
     return len;
 }
 
+static ssize_t read_encoder_cfg(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+                                uint16_t len, uint16_t offset) {
+    uint8_t payload[M2R_ENC_READ_BUF_MAX];
+    size_t payload_len = m2r_encoder_serialize_state(payload, sizeof(payload));
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, payload, payload_len);
+}
+
+static ssize_t write_encoder_cfg(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+                                 const void *buf, uint16_t len, uint16_t offset, uint8_t flags) {
+    ARG_UNUSED(conn);
+    ARG_UNUSED(attr);
+    ARG_UNUSED(flags);
+
+    if (offset != 0 || len < 1) {
+        return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+    }
+
+    int rc = m2r_encoder_handle_write((const uint8_t *)buf, len);
+    if (rc == -EINVAL) {
+        return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+    }
+    if (rc == -EDOM) {
+        return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+    }
+    if (rc < 0) {
+        return BT_GATT_ERR(BT_ATT_ERR_NOT_SUPPORTED);
+    }
+    return len;
+}
+
 /*
  * attrs インデックス構成:
  *   [0] Primary Service (7d2e0000)
- *   [1] Layer Char Decl (7d2e0001)  / [2] Value / [3] CCC
- *   [4] Status Char Decl (7d2e0002) / [5] Value / [6] CCC
- *   [7] Control Char Decl (7d2e0003)/ [8] Value
+ *   [1] Layer Char Decl (7d2e0001)   / [2] Value / [3] CCC
+ *   [4] Status Char Decl (7d2e0002)  / [5] Value / [6] CCC
+ *   [7] Control Char Decl (7d2e0003) / [8] Value
+ *   [9] Encoder Char Decl (7d2e0004) / [10] Value
  */
 BT_GATT_SERVICE_DEFINE(
     m2r_layer_svc, BT_GATT_PRIMARY_SERVICE(BT_UUID_DECLARE_128(M2R_LAYER_SVC_UUID)),
@@ -216,7 +261,11 @@ BT_GATT_SERVICE_DEFINE(
                            read_status, NULL, NULL),
     BT_GATT_CCC(status_ccc_cfg_changed, BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT),
     BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(M2R_CONTROL_CHRC_UUID), BT_GATT_CHRC_WRITE,
-                           BT_GATT_PERM_WRITE_ENCRYPT, NULL, write_control, NULL));
+                           BT_GATT_PERM_WRITE_ENCRYPT, NULL, write_control, NULL),
+    BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(M2R_ENCODER_CHRC_UUID),
+                           BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
+                           BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT,
+                           read_encoder_cfg, write_encoder_cfg, NULL));
 
 static void notify_layer_work_cb(struct k_work *work) {
     ARG_UNUSED(work);

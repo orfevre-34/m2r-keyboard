@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
+  ArrowUpDown,
   BatteryCharging,
   Bluetooth,
   Cpu,
@@ -24,6 +25,7 @@ import type {
   BatteryHistoryPoint,
   BleDeviceInfo,
   BuildLogEvent,
+  EncoderLiveState,
   KeyboardStatus,
   StudioSnapshot,
   ThemeMode,
@@ -33,15 +35,29 @@ import type {
 } from "./types";
 import { KeymapView } from "./views/KeymapView";
 import { MacroView } from "./views/MacroView";
-import { resolveStudioBinding, studioSnapshotToKeymapLayers } from "./data/m2rLayout";
+import {
+  liveLayerToSensorBinding,
+  resolveStudioBinding,
+  sensorBindingToLivePayload,
+  studioSnapshotToKeymapLayers,
+} from "./data/m2rLayout";
 import m2rIconUrl from "./assets/m2r-icon.svg";
 import { BatteryView } from "./views/BatteryView";
 import { TrackballView } from "./views/TrackballView";
+import { EncoderView } from "./views/EncoderView";
 import { LedView } from "./views/LedView";
 import { WidgetView } from "./views/WidgetView";
 import { FirmwareView } from "./views/FirmwareView";
 
-type NavTab = "keymap" | "macro" | "battery" | "trackball" | "led" | "widget" | "firmware";
+type NavTab =
+  | "keymap"
+  | "macro"
+  | "battery"
+  | "trackball"
+  | "encoder"
+  | "led"
+  | "widget"
+  | "firmware";
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: "light",
@@ -69,6 +85,7 @@ const EMPTY_STATUS: KeyboardStatus = {
   channels: [],
   studioAvailable: false,
   layerNotifyAvailable: false,
+  encoderLiveAvailable: false,
   transportBt: {
     available: false,
     selectedTransport: "unknown",
@@ -113,7 +130,11 @@ const TAB_META: Record<NavTab, { title: string; sub: string }> = {
   },
   trackball: {
     title: "トラックボール",
-    sub: "PMW3610 感度・軸向き・スクロール・ジェスチャ・左エンコーダー速度設定",
+    sub: "PMW3610 感度・軸向き・オートマウス・ボールスクロール・4方向ジェスチャ設定",
+  },
+  encoder: {
+    title: "ロータリーエンコーダー",
+    sub: "CKW12 水平ホイールのレイヤー別動作・Alt+Tab ウィンドウスイッチャー・スクロール速度・BLE ライブ制御",
   },
   led: {
     title: "LED インジケータ",
@@ -141,6 +162,13 @@ export function App() {
 
   const [studio, setStudio] = useState<StudioSnapshot | null>(null);
   const [studioBusy, setStudioBusy] = useState(false);
+  const [encoderLive, setEncoderLive] = useState<EncoderLiveState | null>(null);
+  const [encoderLiveBusy, setEncoderLiveBusy] = useState(false);
+  const [keymapFocusReq, setKeymapFocusReq] = useState<{
+    layer: number;
+    key: number;
+    seq: number;
+  } | null>(null);
   const [btBusy, setBtBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -586,6 +614,166 @@ export function App() {
     }
   };
 
+  // ---------- Rotary Encoder BLE Live Control ----------
+
+  const applyEncoderLiveToBundle = useCallback((live: EncoderLiveState) => {
+    setBundle((prev) => {
+      if (!prev) return prev;
+      const nextLayers = prev.layers.map((l, idx) => {
+        const slot = live.layers[idx];
+        if (!slot || slot.mode === 0) return l;
+        return {
+          ...l,
+          sensorBindings: liveLayerToSensorBinding(slot, l.sensorBindings),
+        };
+      });
+      invoke("broadcast_keymap_preview", { layers: nextLayers }).catch(() => {});
+      return {
+        ...prev,
+        layers: nextLayers,
+        encoder: {
+          scrollNormal: live.scrollNormal || prev.encoder.scrollNormal,
+          scrollFast: live.scrollFast || prev.encoder.scrollFast,
+        },
+      };
+    });
+  }, []);
+
+  // BLE エンコーダー制御が利用可能になったら初回スナップショットを静かに取得する
+  useEffect(() => {
+    if (!status.connected || !status.encoderLiveAvailable) {
+      setEncoderLive(null);
+      return;
+    }
+    let cancelled = false;
+    invoke<EncoderLiveState>("encoder_live_read")
+      .then((live) => {
+        if (!cancelled) {
+          setEncoderLive(live);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [status.connected, status.encoderLiveAvailable, status.deviceId]);
+
+  const handleEncoderLivePull = async () => {
+    setEncoderLiveBusy(true);
+    try {
+      const live = await invoke<EncoderLiveState>("encoder_live_read");
+      setEncoderLive(live);
+      applyEncoderLiveToBundle(live);
+      notify("キーボード本体からエンコーダー設定を読み込みました");
+    } catch (e) {
+      notify(`本体読込エラー: ${String(e)}`);
+    } finally {
+      setEncoderLiveBusy(false);
+    }
+  };
+
+  const handleEncoderLivePushLayer = async (layerIdx: number, sensorBindings: string) => {
+    if (!status.encoderLiveAvailable) return;
+    const payload = sensorBindingToLivePayload(sensorBindings);
+    if (!payload) {
+      notify("この ZMK 式は BLE ライブ未対応です（keymap 保存 → ビルドで反映できます）");
+      return;
+    }
+    try {
+      const live = await invoke<EncoderLiveState>("encoder_live_set_layer", {
+        layer: layerIdx,
+        mode: payload.mode,
+        invert: payload.invert,
+        cwKeycode: payload.cwKeycode,
+        ccwKeycode: payload.ccwKeycode,
+      });
+      setEncoderLive(live);
+    } catch (e) {
+      notify(`エンコーダー即時反映エラー: ${String(e)}`);
+    }
+  };
+
+  const handleEncoderLivePushSpeeds = async (scrollNormal: number, scrollFast: number) => {
+    if (!status.encoderLiveAvailable) return;
+    try {
+      const live = await invoke<EncoderLiveState>("encoder_live_set_speeds", {
+        scrollNormal,
+        scrollFast,
+      });
+      setEncoderLive(live);
+    } catch (e) {
+      notify(`スクロール速度反映エラー: ${String(e)}`);
+    }
+  };
+
+  const handleEncoderLiveSave = async () => {
+    if (!status.encoderLiveAvailable) return;
+    setEncoderLiveBusy(true);
+    try {
+      let skipped = 0;
+      if (bundle) {
+        for (let i = 0; i < bundle.layers.length; i++) {
+          const payload = sensorBindingToLivePayload(bundle.layers[i].sensorBindings);
+          if (!payload) {
+            skipped++;
+            continue;
+          }
+          await invoke<EncoderLiveState>("encoder_live_set_layer", {
+            layer: i,
+            mode: payload.mode,
+            invert: payload.invert,
+            cwKeycode: payload.cwKeycode,
+            ccwKeycode: payload.ccwKeycode,
+          });
+        }
+        await invoke<EncoderLiveState>("encoder_live_set_speeds", {
+          scrollNormal: bundle.encoder.scrollNormal,
+          scrollFast: bundle.encoder.scrollFast,
+        });
+      }
+
+      const saved = await invoke<EncoderLiveState>("encoder_live_save");
+      setEncoderLive(saved);
+
+      let configSaved = false;
+      if (bundle && dirty) {
+        try {
+          await invoke("save_zmk_config", { bundle });
+          setDirty(false);
+          configSaved = true;
+        } catch {
+          // 本体保存自体は成功しているため、zmk-config 側失敗は補足のみ
+        }
+      }
+
+      const details: string[] = [];
+      if (configSaved) details.push("zmk-config 同期済み");
+      if (skipped > 0) details.push(`ライブ未対応 ${skipped} レイヤー除外`);
+      const suffix = details.length > 0 ? `（${details.join("・")}）` : "";
+      notify(`エンコーダー設定をキーボード本体へ保存しました${suffix}`);
+    } catch (e) {
+      notify(`本体保存エラー: ${String(e)}`);
+    } finally {
+      setEncoderLiveBusy(false);
+    }
+  };
+
+  const handleEncoderLiveReset = async () => {
+    if (!status.encoderLiveAvailable) return;
+    setEncoderLiveBusy(true);
+    try {
+      const live = await invoke<EncoderLiveState>("encoder_live_reset");
+      setEncoderLive(live);
+      await reloadBundle();
+      setDirty(false);
+      notify("本体側のエンコーダー上書きをリセットし、keymap 既定へ戻しました");
+    } catch (e) {
+      notify(`リセットエラー: ${String(e)}`);
+    } finally {
+      setEncoderLiveBusy(false);
+    }
+  };
+
   const handleBuild = async (shields: string[]) => {
     if (bundle && dirty) {
       await handleSaveConfig();
@@ -655,6 +843,7 @@ export function App() {
     { id: "macro", label: "マクロ", icon: Terminal },
     { id: "battery", label: "バッテリー & 接続", icon: BatteryCharging },
     { id: "trackball", label: "トラックボール", icon: Disc },
+    { id: "encoder", label: "エンコーダー", icon: ArrowUpDown },
     { id: "led", label: "LED インジケータ", icon: Sparkles },
     { id: "widget", label: "タスクバー", icon: LayoutPanelTop },
     { id: "firmware", label: "ビルド & 書込", icon: Cpu },
@@ -828,7 +1017,12 @@ export function App() {
         </header>
 
         <div className={`content${tab === "keymap" && bundle ? " fit-viewport" : ""}`}>
-          {(tab === "keymap" || tab === "macro" || tab === "trackball" || tab === "led") && !bundle && (
+          {(tab === "keymap" ||
+            tab === "macro" ||
+            tab === "trackball" ||
+            tab === "encoder" ||
+            tab === "led") &&
+            !bundle && (
             <div className="stage empty-state">
               <div className="row-label">
                 <span className="row-title">zmk-config が読み込まれていません</span>
@@ -878,6 +1072,7 @@ export function App() {
                 invoke("broadcast_keymap_preview", { layers }).catch(() => {});
               }}
               onOpenMacros={() => setTab("macro")}
+              onOpenEncoder={() => setTab("encoder")}
               onSaveConfig={handleSaveConfig}
               onSwitchToBle={() => handleSetOutputTransport("ble")}
               onStudioConnect={handleStudioConnect}
@@ -886,6 +1081,7 @@ export function App() {
               onStudioSetKey={handleStudioSetKey}
               onStudioSave={handleStudioSave}
               onStudioDiscard={handleStudioDiscard}
+              focusRequest={keymapFocusReq}
             />
           )}
 
@@ -923,23 +1119,46 @@ export function App() {
           {tab === "trackball" && bundle && (
             <TrackballView
               config={bundle.trackball}
-              encoder={bundle.encoder}
               layers={bundle.layers}
               dirty={dirty}
               onChange={(trackball) => {
                 setBundle({ ...bundle, trackball });
                 setDirty(true);
               }}
-              onChangeEncoder={(encoder) => {
-                setBundle({ ...bundle, encoder });
-                setDirty(true);
-              }}
+              onSaveConfig={handleSaveConfig}
+              onOpenEncoder={() => setTab("encoder")}
+            />
+          )}
+
+          {tab === "encoder" && bundle && (
+            <EncoderView
+              layers={bundle.layers}
+              macros={bundle.macros}
+              encoder={bundle.encoder}
+              liveAvailable={status.connected && status.encoderLiveAvailable}
+              liveState={encoderLive}
+              liveBusy={encoderLiveBusy}
+              dirty={dirty}
               onChangeLayers={(layers) => {
                 setBundle({ ...bundle, layers });
                 setDirty(true);
                 invoke("broadcast_keymap_preview", { layers }).catch(() => {});
               }}
+              onChangeEncoder={(encoder) => {
+                setBundle({ ...bundle, encoder });
+                setDirty(true);
+              }}
               onSaveConfig={handleSaveConfig}
+              onJumpToPushKey={(layerIdx) => {
+                setKeymapFocusReq({ layer: layerIdx, key: 15, seq: Date.now() });
+                setTab("keymap");
+              }}
+              onJumpToFirmware={() => setTab("firmware")}
+              onLivePull={handleEncoderLivePull}
+              onLivePushLayer={handleEncoderLivePushLayer}
+              onLivePushSpeeds={handleEncoderLivePushSpeeds}
+              onLiveSave={handleEncoderLiveSave}
+              onLiveReset={handleEncoderLiveReset}
             />
           )}
 

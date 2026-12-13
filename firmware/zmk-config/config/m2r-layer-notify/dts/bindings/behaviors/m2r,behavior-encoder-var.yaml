@@ -1,0 +1,29 @@
+# Copyright (c) 2026 M2R Keyboard
+# SPDX-License-Identifier: MIT
+
+description: M2R dynamic two-parameter rotary encoder behavior with BLE live override
+
+compatible: "m2r,behavior-encoder-var"
+
+properties:
+  label:
+    type: string
+    required: false
+    deprecated: true
+  "#sensor-binding-cells":
+    type: int
+    required: true
+    const: 2
+  tap-ms:
+    type: int
+    default: 20
+  kp-behavior:
+    type: phandle
+    required: true
+  scroll-behavior:
+    type: phandle
+    required: true
+
+sensor-binding-cells:
+  - param1
+  - param2

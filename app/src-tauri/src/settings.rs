@@ -50,6 +50,26 @@ const ZMK_TEMPLATE_FILES: &[(&str, &str)] = &[
         include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/zephyr/module.yml"),
     ),
     (
+        "config/m2r-layer-notify/dts/bindings/behaviors/m2r,behavior-encoder.yaml",
+        include_str!(
+            "../../../firmware/zmk-config/config/m2r-layer-notify/dts/bindings/behaviors/m2r,behavior-encoder.yaml"
+        ),
+    ),
+    (
+        "config/m2r-layer-notify/dts/bindings/behaviors/m2r,behavior-encoder-var.yaml",
+        include_str!(
+            "../../../firmware/zmk-config/config/m2r-layer-notify/dts/bindings/behaviors/m2r,behavior-encoder-var.yaml"
+        ),
+    ),
+    (
+        "config/m2r-layer-notify/src/m2r_encoder.h",
+        include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_encoder.h"),
+    ),
+    (
+        "config/m2r-layer-notify/src/m2r_encoder.c",
+        include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_encoder.c"),
+    ),
+    (
         "config/m2r-layer-notify/src/layer_gatt.c",
         include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/layer_gatt.c"),
     ),
@@ -251,21 +271,26 @@ pub fn default_zmk_config_dir() -> PathBuf {
     app_data_dir().join("zmk-config")
 }
 
-/// 指定フォルダへ不足しているテンプレートファイルを展開する（既存ファイルは上書きしない）
+/// 指定フォルダへ不足しているテンプレートファイルを展開する。
+/// ユーザー編集対象（keymap / overlay / conf）は上書きしないが、
+/// アプリ内蔵の Zephyr モジュール (config/m2r-layer-notify/) は常に最新版へ同期する。
 pub fn ensure_zmk_config_template(dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dir)
         .map_err(|e| format!("zmk-config フォルダの作成に失敗しました: {e}"))?;
     for (rel, content) in ZMK_TEMPLATE_FILES {
         let dst = dir.join(rel);
-        if dst.exists() {
+        let is_internal_module = rel.starts_with("config/m2r-layer-notify/");
+        if dst.exists() && !is_internal_module {
             continue;
         }
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("サブフォルダ作成に失敗しました ({rel}): {e}"))?;
         }
-        fs::write(&dst, content)
-            .map_err(|e| format!("テンプレートの展開に失敗しました ({rel}): {e}"))?;
+        if !dst.exists() || fs::read_to_string(&dst).ok().as_deref() != Some(*content) {
+            fs::write(&dst, content)
+                .map_err(|e| format!("テンプレートの展開に失敗しました ({rel}): {e}"))?;
+        }
     }
     Ok(())
 }

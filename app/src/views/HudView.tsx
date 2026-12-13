@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Layers, Radio, RefreshCw, X } from "lucide-react";
-import { M2R_KEYS, formatBindingLabel, formatBindingSummary } from "../data/m2rLayout";
+import { ArrowUpDown, Layers, Radio, RefreshCw, X } from "lucide-react";
+import {
+  M2R_KEYS,
+  describeSensorBinding,
+  formatBindingLabel,
+  formatBindingSummary,
+} from "../data/m2rLayout";
 import type {
   AppSettings,
   KeyboardStatus,
@@ -59,6 +64,7 @@ const GESTURE_GUIDES: Record<number, GestureGuide> = {
 
 const LAYER_HINTS: Record<number, string> = {
   0: "物理レイヤーキー / 上部タブ / 数字キー (0-8) / 青枠キーのクリックでレイヤー切替（Esc・左ホイール押下で閉じる）",
+  1: "記号（右親指 Enter ホールド） — 各種記号・括弧 / 左エンコーダ回転で Alt+Tab ウィンドウスイッチャー（離して確定）",
   3: "ナビゲーション（左親指右端ホールド） — 矢印・タブ移動 / ボール操作でスクロール / 左エンコーダ高速スクロール",
   5: "オートマウス（10秒 / 文字打鍵で即 Base 復帰） — J: 左クリック  K: 中クリック  L: 右クリック  M: 戻る  .: 進む",
   6: "スクロール（P ホールド） — ボール操作で上下左右スクロール（J/K/L クリック有効）",
@@ -208,6 +214,9 @@ export function HudView() {
 
   const safeIdx = Math.min(activeLayer, Math.max(0, layers.length - 1));
   const currentLayer = layers[safeIdx];
+  const encoderDesc = currentLayer
+    ? describeSensorBinding(currentLayer.sensorBindings)
+    : null;
   const isScrollLayer = trackball ? trackball.scrollLayers.includes(safeIdx) : safeIdx === 6;
   const activeGesture = trackball?.gestures.find((g) => g.layers.includes(safeIdx)) ?? null;
   const fallbackGuide = GESTURE_GUIDES[safeIdx];
@@ -268,6 +277,16 @@ export function HudView() {
             <Layers size={13} strokeWidth={1.75} />
             {safeIdx}: {currentLayer?.displayName ?? "Base"}
           </span>
+          {encoderDesc && (
+            <span
+              className={`hud-enc-pill${encoderDesc.mode === 3 ? " accent" : ""}`}
+              data-tauri-drag-region
+              title={`↑ 上回し: ${encoderDesc.cwLabel} / ↓ 下回し: ${encoderDesc.ccwLabel}`}
+            >
+              <ArrowUpDown size={11} strokeWidth={2} />
+              {encoderDesc.shortLabel}
+            </span>
+          )}
           {bleLive && (
             <span className="hud-ble-pill" data-tauri-drag-region>
               <Radio size={11} strokeWidth={2} /> BLE 連動中

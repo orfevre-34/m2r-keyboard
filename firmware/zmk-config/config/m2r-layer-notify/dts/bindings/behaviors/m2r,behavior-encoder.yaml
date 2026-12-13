@@ -1,0 +1,39 @@
+# Copyright (c) 2026 M2R Keyboard
+# SPDX-License-Identifier: MIT
+
+description: M2R dynamic rotary encoder behavior with Alt-hold window switcher and BLE live override
+
+compatible: "m2r,behavior-encoder"
+
+properties:
+  label:
+    type: string
+    required: false
+    deprecated: true
+  "#sensor-binding-cells":
+    type: int
+    required: true
+    const: 0
+  default-mode:
+    type: int
+    default: 1
+    description: |
+      Default encoder mode when no BLE live override is active:
+        1=scroll, 2=scroll_fast, 3=win_switcher, 4=tab_switch, 5=desk_switch,
+        6=volume, 7=arrow_ud, 8=arrow_lr, 9=page, 10=zoom, 11=undo_redo, 12=none
+  invert:
+    type: boolean
+    description: Swap CW and CCW directions for the default mode
+  scroll-val:
+    type: int
+    default: 0
+    description: Optional initial scroll magnitude for scroll / scroll_fast modes
+  tap-ms:
+    type: int
+    default: 20
+  kp-behavior:
+    type: phandle
+    required: true
+  scroll-behavior:
+    type: phandle
+    required: true

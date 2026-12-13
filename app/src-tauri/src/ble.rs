@@ -45,6 +45,30 @@ pub struct TransportBtState {
     pub profiles: Vec<BtProfileSlot>,
 }
 
+/// キーボード本体 RAM/NVS 上のレイヤー別エンコーダー設定（BLE ライブ制御用）
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EncoderLiveLayerState {
+    pub layer: u8,
+    /// 0=keymap既定, 1=scroll, 2=scroll_fast, 3=win_switcher, 4=tab_switch, 5=desk_switch,
+    /// 6=volume, 7=arrow_ud, 8=arrow_lr, 9=page, 10=zoom, 11=undo_redo, 12=none, 13=custom_kp
+    pub mode: u8,
+    pub invert: bool,
+    pub cw_keycode: u32,
+    pub ccw_keycode: u32,
+}
+
+/// キーボード本体のエンコーダーライブ設定スナップショット
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EncoderLiveState {
+    pub available: bool,
+    pub dirty: bool,
+    pub scroll_normal: u16,
+    pub scroll_fast: u16,
+    pub layers: Vec<EncoderLiveLayerState>,
+}
+
 /// キーボードの現在状態スナップショット
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -64,6 +88,9 @@ pub struct KeyboardStatus {
     pub studio_available: bool,
     /// M2R アクティブレイヤー BLE GATT 通知サービスが購読中か
     pub layer_notify_available: bool,
+    /// M2R エンコーダー BLE ライブ制御キャラクタリスティック (7d2e0004) が利用可能か
+    #[serde(default)]
+    pub encoder_live_available: bool,
     /// M2R 出力モード・BT プロファイル状態
     #[serde(default)]
     pub transport_bt: TransportBtState,
@@ -113,10 +140,19 @@ pub const M2R_STATUS_CHAR_GUID: windows::core::GUID =
 pub const M2R_CONTROL_CHAR_GUID: windows::core::GUID =
     windows::core::GUID::from_u128(0x7d2e0003_4d32_5200_8000_00805f9b34fb);
 
+/// M2R ロータリーエンコーダーライブ制御 BLE Characteristic UUID: 7d2e0004-4d32-5200-8000-00805f9b34fb
+pub const M2R_ENCODER_CHAR_GUID: windows::core::GUID =
+    windows::core::GUID::from_u128(0x7d2e0004_4d32_5200_8000_00805f9b34fb);
+
 pub const M2R_CMD_SET_OUTPUT: u8 = 0x01;
 pub const M2R_CMD_SELECT_PROFILE: u8 = 0x02;
 pub const M2R_CMD_CLEAR_PROFILE: u8 = 0x03;
 pub const M2R_CMD_CLEAR_ALL: u8 = 0x04;
+
+pub const M2R_ENC_CMD_SET_LAYER: u8 = 0x01;
+pub const M2R_ENC_CMD_SET_SPEEDS: u8 = 0x02;
+pub const M2R_ENC_CMD_SAVE: u8 = 0x03;
+pub const M2R_ENC_CMD_RESET: u8 = 0x04;
 
 fn transport_code_to_str(code: u8) -> String {
     match code {
@@ -222,6 +258,65 @@ pub fn apply_transport_bt_notify(state: &mut TransportBtState, bytes: &[u8]) -> 
     (true, need_full_read)
 }
 
+/// 7d2e0004 の Read ペイロード (8 + L*10 bytes) をパースする
+pub fn parse_encoder_live_state(bytes: &[u8]) -> Option<EncoderLiveState> {
+    if bytes.len() < 8 || bytes[0] != 1 {
+        return None;
+    }
+    let layer_count = bytes[1] as usize;
+    if bytes.len() < 8 + layer_count * 10 {
+        return None;
+    }
+    let scroll_normal = u16::from_le_bytes([bytes[2], bytes[3]]);
+    let scroll_fast = u16::from_le_bytes([bytes[4], bytes[5]]);
+    let dirty = (bytes[6] & 0x01) != 0;
+
+    let mut layers = Vec::with_capacity(layer_count);
+    for i in 0..layer_count {
+        let slot = &bytes[8 + i * 10..8 + (i + 1) * 10];
+        layers.push(EncoderLiveLayerState {
+            layer: i as u8,
+            mode: slot[0],
+            invert: (slot[1] & 0x01) != 0,
+            cw_keycode: u32::from_le_bytes([slot[2], slot[3], slot[4], slot[5]]),
+            ccw_keycode: u32::from_le_bytes([slot[6], slot[7], slot[8], slot[9]]),
+        });
+    }
+
+    Some(EncoderLiveState {
+        available: true,
+        dirty,
+        scroll_normal,
+        scroll_fast,
+        layers,
+    })
+}
+
+pub fn encode_encoder_set_layer(
+    layer: u8,
+    mode: u8,
+    invert: bool,
+    cw_keycode: u32,
+    ccw_keycode: u32,
+) -> [u8; 12] {
+    let mut buf = [0u8; 12];
+    buf[0] = M2R_ENC_CMD_SET_LAYER;
+    buf[1] = layer;
+    buf[2] = mode;
+    buf[3] = if invert { 0x01 } else { 0x00 };
+    buf[4..8].copy_from_slice(&cw_keycode.to_le_bytes());
+    buf[8..12].copy_from_slice(&ccw_keycode.to_le_bytes());
+    buf
+}
+
+pub fn encode_encoder_set_speeds(scroll_normal: u16, scroll_fast: u16) -> [u8; 5] {
+    let mut buf = [0u8; 5];
+    buf[0] = M2R_ENC_CMD_SET_SPEEDS;
+    buf[1..3].copy_from_slice(&scroll_normal.to_le_bytes());
+    buf[3..5].copy_from_slice(&scroll_fast.to_le_bytes());
+    buf
+}
+
 #[cfg(windows)]
 mod win_ble {
     use super::*;
@@ -240,7 +335,7 @@ mod win_ble {
     use windows::Foundation::TypedEventHandler;
     use windows::Storage::Streams::{DataReader, DataWriter};
 
-    /// M2R カスタム GATT 通知の購読ハンドル (レイヤー通知 + 出力/BT 状態通知 + 制御)。
+    /// M2R カスタム GATT 通知の購読ハンドル (レイヤー通知 + 出力/BT 状態通知 + 制御 + エンコーダー)。
     /// Drop するまでデバイス・サービス・キャラクタリスティックを保持して通知を維持する。
     pub struct LayerSubscription {
         pub device_id: String,
@@ -250,6 +345,7 @@ mod win_ble {
         token: i64,
         status_ch: Option<(GattCharacteristic, i64)>,
         control_ch: Option<GattCharacteristic>,
+        encoder_ch: Option<GattCharacteristic>,
     }
 
     // WinRT の BLE/GATT オブジェクトはアジャイルオブジェクトのためスレッド間移動可能
@@ -309,10 +405,10 @@ mod win_ble {
         Err("GATT characteristic not found".to_string())
     }
 
-    fn write_control_char(ch: &GattCharacteristic, opcode: u8, arg: u8) -> Result<(), String> {
+    fn write_char_bytes(ch: &GattCharacteristic, payload: &[u8]) -> Result<(), String> {
         let writer = DataWriter::new().map_err(|e| format!("DataWriter error: {e}"))?;
         writer
-            .WriteBytes(&[opcode, arg])
+            .WriteBytes(payload)
             .map_err(|e| format!("WriteBytes error: {e}"))?;
         let buf = writer
             .DetachBuffer()
@@ -320,14 +416,18 @@ mod win_ble {
 
         let status = ch
             .WriteValueWithOptionAsync(&buf, GattWriteOption::WriteWithResponse)
-            .map_err(|e| format!("Control write failed: {e}"))?
+            .map_err(|e| format!("GATT write failed: {e}"))?
             .get()
-            .map_err(|e| format!("Control write wait failed: {e}"))?;
+            .map_err(|e| format!("GATT write wait failed: {e}"))?;
 
         if status != GattCommunicationStatus::Success {
             return Err(format!("コマンド送信に失敗しました: {:?}", status));
         }
         Ok(())
+    }
+
+    fn write_control_char(ch: &GattCharacteristic, opcode: u8, arg: u8) -> Result<(), String> {
+        write_char_bytes(ch, &[opcode, arg])
     }
 
     fn read_char_bytes(ch: &GattCharacteristic) -> Option<Vec<u8>> {
@@ -358,6 +458,10 @@ mod win_ble {
             self.status_ch.is_some()
         }
 
+        pub fn has_encoder(&self) -> bool {
+            self.encoder_ch.is_some()
+        }
+
         /// 保持済みの status キャラクタリスティックから最新の出力モード・BT 状態を読む
         pub fn read_transport_bt(&self) -> Option<TransportBtState> {
             let (sch, _) = self.status_ch.as_ref()?;
@@ -371,6 +475,25 @@ mod win_ble {
                 "M2R 制御キャラクタリスティックが見つかりません。最新ファームウェア（右）を書き込んでください。".to_string()
             })?;
             write_control_char(ch, opcode, arg)
+        }
+
+        /// 保持済みの encoder キャラクタリスティック (7d2e0004) からライブ設定を読む
+        pub fn read_encoder_live(&self) -> Result<EncoderLiveState, String> {
+            let ch = self.encoder_ch.as_ref().ok_or_else(|| {
+                "エンコーダーライブ制御に未対応のファームウェアです。最新ファームウェア（右）を書き込んでください。".to_string()
+            })?;
+            let bytes = read_char_bytes(ch)
+                .ok_or_else(|| "エンコーダー設定の読み取りに失敗しました。".to_string())?;
+            parse_encoder_live_state(&bytes)
+                .ok_or_else(|| "エンコーダー設定データの形式が不正です。".to_string())
+        }
+
+        /// 保持済みの encoder キャラクタリスティック (7d2e0004) へコマンドを書き込む
+        pub fn write_encoder_cmd(&self, payload: &[u8]) -> Result<(), String> {
+            let ch = self.encoder_ch.as_ref().ok_or_else(|| {
+                "エンコーダーライブ制御に未対応のファームウェアです。最新ファームウェア（右）を書き込んでください。".to_string()
+            })?;
+            write_char_bytes(ch, payload)
         }
 
         pub fn subscribe<F, G>(
@@ -476,6 +599,7 @@ mod win_ble {
             }
 
             let control_ch = find_char_prefer_cached(&svc, M2R_CONTROL_CHAR_GUID).ok();
+            let encoder_ch = find_char_prefer_cached(&svc, M2R_ENCODER_CHAR_GUID).ok();
 
             Ok((
                 Self {
@@ -486,11 +610,51 @@ mod win_ble {
                     token,
                     status_ch,
                     control_ch,
+                    encoder_ch,
                 },
                 initial_layer,
                 initial_transport_bt,
             ))
         }
+    }
+
+    /// M2R エンコーダーキャラクタリスティック (7d2e0004) から現在のライブ設定を読み取る
+    pub fn read_m2r_encoder(device_id: &str) -> Result<EncoderLiveState, String> {
+        let dev = BluetoothLEDevice::FromIdAsync(&HSTRING::from(device_id))
+            .map_err(|e| format!("BLE open failed: {e}"))?
+            .get()
+            .map_err(|e| format!("BLE open wait failed: {e}"))?;
+
+        let svc = find_service_prefer_cached(&dev, M2R_LAYER_SERVICE_GUID).map_err(|_| {
+            "M2R カスタムサービスが見つかりません。最新ファームウェアを書き込んで再ペアリングしてください。".to_string()
+        })?;
+
+        let ch = find_char_prefer_cached(&svc, M2R_ENCODER_CHAR_GUID).map_err(|_| {
+            "エンコーダーライブ制御に未対応のファームウェアです。最新ファームウェア（右）を書き込んでください。".to_string()
+        })?;
+
+        let bytes = read_char_bytes(&ch)
+            .ok_or_else(|| "エンコーダー設定の読み取りに失敗しました。".to_string())?;
+        parse_encoder_live_state(&bytes)
+            .ok_or_else(|| "エンコーダー設定データの形式が不正です。".to_string())
+    }
+
+    /// M2R エンコーダーキャラクタリスティック (7d2e0004) へコマンドバイト列を書き込む
+    pub fn write_m2r_encoder(device_id: &str, payload: &[u8]) -> Result<(), String> {
+        let dev = BluetoothLEDevice::FromIdAsync(&HSTRING::from(device_id))
+            .map_err(|e| format!("BLE open failed: {e}"))?
+            .get()
+            .map_err(|e| format!("BLE open wait failed: {e}"))?;
+
+        let svc = find_service_prefer_cached(&dev, M2R_LAYER_SERVICE_GUID).map_err(|_| {
+            "M2R カスタムサービスが見つかりません。最新ファームウェアを書き込んで再ペアリングしてください。".to_string()
+        })?;
+
+        let ch = find_char_prefer_cached(&svc, M2R_ENCODER_CHAR_GUID).map_err(|_| {
+            "エンコーダーライブ制御に未対応のファームウェアです。最新ファームウェア（右）を書き込んでください。".to_string()
+        })?;
+
+        write_char_bytes(&ch, payload)
     }
 
     /// M2R 制御キャラクタリスティック (7d2e0003) へ 2 バイトコマンド [opcode, arg] を書き込む
@@ -661,7 +825,7 @@ mod win_ble {
             }
         }
 
-        // M2R 出力モード・BT プロファイル状態 (7d2e0002) を取得（Cached 優先で他セッションと競合させない）
+        // M2R 出力モード・BT プロファイル状態 (7d2e0002) とエンコーダー制御 (7d2e0004) を確認
         if connected {
             if let Ok(svc) = find_service_prefer_cached(&dev, M2R_LAYER_SERVICE_GUID) {
                 if let Ok(ch) = find_char_prefer_cached(&svc, M2R_STATUS_CHAR_GUID) {
@@ -671,6 +835,8 @@ mod win_ble {
                         }
                     }
                 }
+                status.encoder_live_available =
+                    find_char_prefer_cached(&svc, M2R_ENCODER_CHAR_GUID).is_ok();
             }
         }
 
@@ -862,6 +1028,30 @@ pub fn send_m2r_control(device_id: &str, opcode: u8, arg: u8) -> Result<(), Stri
     }
 }
 
+pub fn read_m2r_encoder(device_id: &str) -> Result<EncoderLiveState, String> {
+    #[cfg(windows)]
+    {
+        win_ble::read_m2r_encoder(device_id)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = device_id;
+        Err("Unsupported platform".into())
+    }
+}
+
+pub fn write_m2r_encoder(device_id: &str, payload: &[u8]) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        win_ble::write_m2r_encoder(device_id, payload)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device_id, payload);
+        Err("Unsupported platform".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -905,5 +1095,49 @@ mod tests {
         let (ok2, need_read2) = apply_transport_bt_notify(&mut st, &[1, 2, 2, 1, 2, 0x03, 0x07]);
         assert!(ok2);
         assert!(need_read2);
+    }
+
+    #[test]
+    fn encoder_live_payload_parse_and_encode_roundtrip() {
+        let mut raw = vec![1, 2]; // version=1, layers=2
+        raw.extend_from_slice(&120u16.to_le_bytes());
+        raw.extend_from_slice(&350u16.to_le_bytes());
+        raw.extend_from_slice(&[0x01, 0x00]); // dirty=true
+        // Layer 0: mode=3 (win_switcher), invert=false
+        raw.extend_from_slice(&[3, 0]);
+        raw.extend_from_slice(&0u32.to_le_bytes());
+        raw.extend_from_slice(&0u32.to_le_bytes());
+        // Layer 1: mode=13 (custom_kp), invert=true, cw=0x0107002b, ccw=0x0307002b
+        raw.extend_from_slice(&[13, 1]);
+        raw.extend_from_slice(&0x0107_002bu32.to_le_bytes());
+        raw.extend_from_slice(&0x0307_002bu32.to_le_bytes());
+
+        let parsed = parse_encoder_live_state(&raw).expect("valid encoder payload");
+        assert!(parsed.available);
+        assert!(parsed.dirty);
+        assert_eq!(parsed.scroll_normal, 120);
+        assert_eq!(parsed.scroll_fast, 350);
+        assert_eq!(parsed.layers.len(), 2);
+        assert_eq!(parsed.layers[0].mode, 3);
+        assert!(!parsed.layers[0].invert);
+        assert_eq!(parsed.layers[1].mode, 13);
+        assert!(parsed.layers[1].invert);
+        assert_eq!(parsed.layers[1].cw_keycode, 0x0107_002b);
+        assert_eq!(parsed.layers[1].ccw_keycode, 0x0307_002b);
+
+        let pkt_layer = encode_encoder_set_layer(1, 13, true, 0x0107_002b, 0x0307_002b);
+        assert_eq!(pkt_layer[0], M2R_ENC_CMD_SET_LAYER);
+        assert_eq!(pkt_layer[1], 1);
+        assert_eq!(pkt_layer[2], 13);
+        assert_eq!(pkt_layer[3], 1);
+        assert_eq!(
+            u32::from_le_bytes([pkt_layer[4], pkt_layer[5], pkt_layer[6], pkt_layer[7]]),
+            0x0107_002b
+        );
+
+        let pkt_spd = encode_encoder_set_speeds(150, 420);
+        assert_eq!(pkt_spd[0], M2R_ENC_CMD_SET_SPEEDS);
+        assert_eq!(u16::from_le_bytes([pkt_spd[1], pkt_spd[2]]), 150);
+        assert_eq!(u16::from_le_bytes([pkt_spd[3], pkt_spd[4]]), 420);
     }
 }

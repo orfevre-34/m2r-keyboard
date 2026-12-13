@@ -21,7 +21,7 @@ m2r-keyboard/
   - ZMK Studio over BLE GATT (`CONFIG_ZMK_STUDIO`)
   - PMW3610 trackball with auto-mouse layer, scroll layer, and 4-way gesture support (`zmk-pmw3610-driver`, `zmk-mouse-gesture`)
   - On-board RGB LED status widget (`zmk-rgbled-widget`)
-  - Custom `m2r-layer-notify` Zephyr module exposing active layer notifications over BLE GATT for the desktop HUD
+  - Custom `m2r-layer-notify` Zephyr module exposing active layer notifications, output/BT profile control, Alt-hold window switcher, and live rotary encoder customization over BLE GATT
 
 ### Build Locally (Docker + PowerShell 7)
 
@@ -44,7 +44,7 @@ pwsh -File firmware\zmk-config\build.ps1 -Clean
 A Windows desktop companion app built with Tauri v2, React 19, and Rust (WinRT BLE + Win32):
 
 - **Keymap & Macro Editor**: Visual 43-key editor synced with both `firmware/zmk-config` and live **ZMK Studio** over BLE
-- **Trackball & LED Config**: Edit PMW3610 CPI, auto-mouse, scroll scaling, 4-way gestures, and RGB LED thresholds
+- **Trackball, Rotary Encoder & LED Config**: Edit PMW3610 CPI, auto-mouse, scroll scaling, 4-way gestures, per-layer rotary encoder actions (including Alt-hold window switcher with BLE live control & NVS persistence), and RGB LED thresholds
 - **Battery Monitor & Taskbar Widget**: Live left/right BLE battery readout with an always-available Windows taskbar widget
 - **Keymap HUD**: Transparent always-on-top layer overlay driven by the custom `m2r-layer-notify` BLE service
 - **Firmware Build & Flash**: Trigger Docker builds and flash `.uf2` images directly to XIAO nRF52840 bootloaders

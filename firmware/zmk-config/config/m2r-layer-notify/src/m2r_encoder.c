@@ -1,0 +1,727 @@
+/*
+ * M2R 動的ロータリーエンコーダー制御モジュール。
+ *
+ * 機能:
+ *   1. Alt 保持型ウィンドウスイッチャー (Layer 保持中は LALT を維持し、回転で Tab / Shift+Tab、
+ *      Layer 解放で LALT を離して選択ウィンドウを確定。Layer 0 時は安全タイムアウトで自動確定)
+ *   2. BLE GATT (7d2e0004) からのレイヤー別動作・方向反転・通常/高速スクロール速度の即時切替
+ *   3. Zephyr settings (NVS "m2r/enc") による本体永続保存とリセット
+ *   4. m2r,behavior-encoder (#sensor-binding-cells = <0>) および
+ *      m2r,behavior-encoder-var (#sensor-binding-cells = <2>) ドライバ実装
+ */
+
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <zephyr/device.h>
+#include <zephyr/drivers/sensor.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/sys/byteorder.h>
+#if IS_ENABLED(CONFIG_SETTINGS)
+#include <zephyr/settings/settings.h>
+#endif
+
+#include <drivers/behavior.h>
+#include <dt-bindings/zmk/keys.h>
+#include <dt-bindings/zmk/pointing.h>
+#include <zmk/behavior.h>
+#include <zmk/behavior_queue.h>
+#include <zmk/event_manager.h>
+#include <zmk/events/layer_state_changed.h>
+#include <zmk/events/position_state_changed.h>
+#include <zmk/keymap.h>
+#include <zmk/sensors.h>
+#include <zmk/virtual_key_position.h>
+
+#include "m2r_encoder.h"
+
+LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
+
+#define M2R_ENC_SETTINGS_KEY "m2r/enc"
+#define M2R_ENC_DEFAULT_SCROLL_NORMAL 100
+#define M2R_ENC_DEFAULT_SCROLL_FAST 300
+#define M2R_ENC_SCROLL_MIN 10
+#define M2R_ENC_SCROLL_NORMAL_MAX 1000
+#define M2R_ENC_SCROLL_FAST_MAX 1500
+#define M2R_ENC_WIN_SW_ALT_LEAD_MS 10
+#define M2R_ENC_WIN_SW_LAYER0_TIMEOUT_MS 1200
+
+struct m2r_enc_layer_cfg {
+    uint8_t mode;
+    uint8_t flags;
+    uint32_t cw_keycode;
+    uint32_t ccw_keycode;
+};
+
+struct m2r_enc_persisted {
+    uint8_t version;
+    uint8_t reserved;
+    uint16_t scroll_normal;
+    uint16_t scroll_fast;
+    struct m2r_enc_layer_cfg layers[M2R_ENC_MAX_LAYERS];
+};
+
+static struct k_mutex enc_mutex;
+static struct m2r_enc_persisted enc_state = {
+    .version = M2R_ENC_PROTOCOL_VERSION,
+    .reserved = 0,
+    .scroll_normal = M2R_ENC_DEFAULT_SCROLL_NORMAL,
+    .scroll_fast = M2R_ENC_DEFAULT_SCROLL_FAST,
+};
+static uint16_t default_scroll_normal = M2R_ENC_DEFAULT_SCROLL_NORMAL;
+static uint16_t default_scroll_fast = M2R_ENC_DEFAULT_SCROLL_FAST;
+static bool enc_dirty = false;
+static bool enc_settings_loaded = false;
+
+/* ウィンドウスイッチャー Alt 保持状態 */
+static bool win_sw_alt_held = false;
+static uint8_t win_sw_layer = 0;
+static const char *win_sw_kp_dev = NULL;
+static struct k_work_delayable win_sw_timeout_work;
+
+/* NVS 保存・リセット用の遅延ワーク */
+static struct k_work_delayable persist_work;
+static uint8_t pending_persist_op = 0;
+
+#if ZMK_KEYMAP_HAS_SENSORS
+static struct sensor_value enc_remainder[ZMK_KEYMAP_SENSORS_LEN][ZMK_KEYMAP_LAYERS_LEN];
+static int enc_triggers[ZMK_KEYMAP_SENSORS_LEN][ZMK_KEYMAP_LAYERS_LEN];
+#endif
+
+static uint8_t clamped_layer_count(void) {
+    return (uint8_t)MIN((int)ZMK_KEYMAP_LAYERS_LEN, M2R_ENC_MAX_LAYERS);
+}
+
+static uint16_t clamp_u16(uint16_t v, uint16_t lo, uint16_t hi) {
+    if (v < lo) {
+        return lo;
+    }
+    if (v > hi) {
+        return hi;
+    }
+    return v;
+}
+
+static void release_win_switcher_alt(void) {
+    k_mutex_lock(&enc_mutex, K_FOREVER);
+    bool held = win_sw_alt_held;
+    const char *kp_dev = win_sw_kp_dev;
+    win_sw_alt_held = false;
+    win_sw_layer = 0;
+    k_mutex_unlock(&enc_mutex);
+
+    if (!held || !kp_dev) {
+        return;
+    }
+
+    k_work_cancel_delayable(&win_sw_timeout_work);
+
+    struct zmk_behavior_binding_event rel_ev = {
+        .layer = 0,
+        .position = ZMK_VIRTUAL_KEY_POSITION_SENSOR(0),
+        .timestamp = k_uptime_get(),
+#if IS_ENABLED(CONFIG_ZMK_SPLIT)
+        .source = ZMK_POSITION_STATE_CHANGE_SOURCE_LOCAL,
+#endif
+    };
+    struct zmk_behavior_binding alt_bind = {
+        .behavior_dev = kp_dev,
+        .param1 = LALT,
+        .param2 = 0,
+    };
+    zmk_behavior_queue_add(&rel_ev, alt_bind, false, 0);
+}
+
+static void win_sw_timeout_work_cb(struct k_work *work) {
+    ARG_UNUSED(work);
+    release_win_switcher_alt();
+}
+
+static void persist_work_cb(struct k_work *work) {
+    ARG_UNUSED(work);
+
+    k_mutex_lock(&enc_mutex, K_FOREVER);
+    uint8_t op = pending_persist_op;
+    pending_persist_op = 0;
+    struct m2r_enc_persisted snapshot = enc_state;
+    k_mutex_unlock(&enc_mutex);
+
+#if IS_ENABLED(CONFIG_SETTINGS)
+    if (op == M2R_ENC_CMD_SAVE) {
+        int err = settings_save_one(M2R_ENC_SETTINGS_KEY, &snapshot, sizeof(snapshot));
+        if (err == 0) {
+            k_mutex_lock(&enc_mutex, K_FOREVER);
+            enc_dirty = false;
+            k_mutex_unlock(&enc_mutex);
+            LOG_INF("Saved M2R encoder settings to NVS");
+        } else {
+            LOG_ERR("Failed to save M2R encoder settings: %d", err);
+        }
+    } else if (op == M2R_ENC_CMD_RESET) {
+        int err = settings_delete(M2R_ENC_SETTINGS_KEY);
+        if (err == 0 || err == -ENOENT) {
+            k_mutex_lock(&enc_mutex, K_FOREVER);
+            enc_dirty = false;
+            k_mutex_unlock(&enc_mutex);
+            LOG_INF("Reset M2R encoder settings in NVS");
+        } else {
+            LOG_ERR("Failed to delete M2R encoder settings: %d", err);
+        }
+    }
+#else
+    ARG_UNUSED(op);
+    ARG_UNUSED(snapshot);
+#endif
+}
+
+#if IS_ENABLED(CONFIG_SETTINGS)
+static int m2r_enc_settings_set(const char *name, size_t len, settings_read_cb read_cb,
+                                void *cb_arg) {
+    ARG_UNUSED(name);
+    if (len != sizeof(struct m2r_enc_persisted)) {
+        LOG_WRN("Ignoring M2R encoder settings with unexpected length: %u", (unsigned)len);
+        return -EINVAL;
+    }
+
+    struct m2r_enc_persisted loaded;
+    int rc = read_cb(cb_arg, &loaded, sizeof(loaded));
+    if (rc < 0) {
+        return rc;
+    }
+    if (loaded.version != M2R_ENC_PROTOCOL_VERSION) {
+        LOG_WRN("Ignoring M2R encoder settings with unsupported version: %u", loaded.version);
+        return -EINVAL;
+    }
+
+    loaded.scroll_normal =
+        clamp_u16(loaded.scroll_normal, M2R_ENC_SCROLL_MIN, M2R_ENC_SCROLL_NORMAL_MAX);
+    loaded.scroll_fast =
+        clamp_u16(loaded.scroll_fast, M2R_ENC_SCROLL_MIN, M2R_ENC_SCROLL_FAST_MAX);
+    for (int i = 0; i < M2R_ENC_MAX_LAYERS; i++) {
+        if (loaded.layers[i].mode > M2R_ENC_MODE_MAX) {
+            loaded.layers[i].mode = M2R_ENC_MODE_KEYMAP;
+        }
+        loaded.layers[i].flags &= M2R_ENC_FLAG_INVERT;
+    }
+
+    k_mutex_lock(&enc_mutex, K_FOREVER);
+    enc_state = loaded;
+    enc_dirty = false;
+    enc_settings_loaded = true;
+    k_mutex_unlock(&enc_mutex);
+
+    LOG_INF("Loaded M2R encoder settings from NVS (normal=%u, fast=%u)", loaded.scroll_normal,
+            loaded.scroll_fast);
+    return 0;
+}
+
+SETTINGS_STATIC_HANDLER_DEFINE(m2r_enc, M2R_ENC_SETTINGS_KEY, NULL, m2r_enc_settings_set, NULL,
+                               NULL);
+#endif
+
+/* モードごとの CW / CCW プリセットキーコードを解決する */
+static bool resolve_preset_keycodes(uint8_t mode, uint32_t *cw, uint32_t *ccw) {
+    switch (mode) {
+    case M2R_ENC_MODE_TAB_SWITCH:
+        *cw = LC(TAB);
+        *ccw = LC(LS(TAB));
+        return true;
+    case M2R_ENC_MODE_DESK_SWITCH:
+        *cw = LG(LC(RIGHT));
+        *ccw = LG(LC(LEFT));
+        return true;
+    case M2R_ENC_MODE_VOLUME:
+        *cw = C_VOL_UP;
+        *ccw = C_VOL_DN;
+        return true;
+    case M2R_ENC_MODE_ARROW_UD:
+        *cw = UP;
+        *ccw = DOWN;
+        return true;
+    case M2R_ENC_MODE_ARROW_LR:
+        *cw = LEFT;
+        *ccw = RIGHT;
+        return true;
+    case M2R_ENC_MODE_PAGE:
+        *cw = PG_UP;
+        *ccw = PG_DN;
+        return true;
+    case M2R_ENC_MODE_ZOOM:
+        *cw = LC(PLUS);
+        *ccw = LC(MINUS);
+        return true;
+    case M2R_ENC_MODE_UNDO_REDO:
+        *cw = LC(Y);
+        *ccw = LC(Z);
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* 共通エンコーダー実行エンジン */
+static int execute_encoder_action(struct zmk_behavior_binding_event event, int triggers,
+                                  uint8_t mode, bool invert, uint32_t custom_cw,
+                                  uint32_t custom_ccw, int tap_ms, const char *kp_dev,
+                                  const char *scroll_dev) {
+    if (triggers == 0) {
+        return ZMK_BEHAVIOR_TRANSPARENT;
+    }
+
+    if (mode == M2R_ENC_MODE_NONE) {
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
+
+    bool cw = triggers > 0;
+    int count = cw ? triggers : -triggers;
+    if (invert) {
+        cw = !cw;
+    }
+
+#if IS_ENABLED(CONFIG_ZMK_SPLIT)
+    event.source = ZMK_POSITION_STATE_CHANGE_SOURCE_LOCAL;
+#endif
+
+    /* 1. 通常 / 高速スクロール */
+    if (mode == M2R_ENC_MODE_SCROLL || mode == M2R_ENC_MODE_SCROLL_FAST) {
+        k_mutex_lock(&enc_mutex, K_FOREVER);
+        int16_t mag = (int16_t)(mode == M2R_ENC_MODE_SCROLL_FAST ? enc_state.scroll_fast
+                                                                 : enc_state.scroll_normal);
+        k_mutex_unlock(&enc_mutex);
+
+        int16_t delta = cw ? mag : (int16_t)(-mag);
+        struct zmk_behavior_binding scrl_bind = {
+            .behavior_dev = scroll_dev,
+            .param1 = MOVE_Y(delta),
+            .param2 = 0,
+        };
+        for (int i = 0; i < count; i++) {
+            zmk_behavior_queue_add(&event, scrl_bind, true, tap_ms);
+            zmk_behavior_queue_add(&event, scrl_bind, false, 0);
+        }
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
+
+    /* 2. Alt 保持型ウィンドウスイッチャー */
+    if (mode == M2R_ENC_MODE_WIN_SWITCH) {
+        bool need_alt_press = false;
+
+        k_mutex_lock(&enc_mutex, K_FOREVER);
+        if (!win_sw_alt_held) {
+            win_sw_alt_held = true;
+            win_sw_layer = event.layer;
+            win_sw_kp_dev = kp_dev;
+            need_alt_press = true;
+        }
+        uint8_t held_layer = win_sw_layer;
+        k_mutex_unlock(&enc_mutex);
+
+        if (need_alt_press) {
+            struct zmk_behavior_binding alt_bind = {
+                .behavior_dev = kp_dev,
+                .param1 = LALT,
+                .param2 = 0,
+            };
+            zmk_behavior_queue_add(&event, alt_bind, true, M2R_ENC_WIN_SW_ALT_LEAD_MS);
+        }
+
+        struct zmk_behavior_binding step_bind = {
+            .behavior_dev = kp_dev,
+            .param1 = cw ? TAB : LS(TAB),
+            .param2 = 0,
+        };
+        for (int i = 0; i < count; i++) {
+            zmk_behavior_queue_add(&event, step_bind, true, tap_ms);
+            zmk_behavior_queue_add(&event, step_bind, false, 0);
+        }
+
+        /* Layer 0 (Base) で使われた場合はレイヤー解放が来ないため、安全タイマーで自動確定する */
+        if (held_layer == 0) {
+            k_work_reschedule(&win_sw_timeout_work, K_MSEC(M2R_ENC_WIN_SW_LAYER0_TIMEOUT_MS));
+        }
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
+
+    /* 3. キープレス系プリセット / カスタム CW・CCW */
+    uint32_t cw_code = 0;
+    uint32_t ccw_code = 0;
+    if (mode == M2R_ENC_MODE_CUSTOM_KP) {
+        cw_code = custom_cw;
+        ccw_code = custom_ccw;
+    } else if (!resolve_preset_keycodes(mode, &cw_code, &ccw_code)) {
+        return ZMK_BEHAVIOR_TRANSPARENT;
+    }
+
+    uint32_t code = cw ? cw_code : ccw_code;
+    if (code == 0) {
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
+
+    struct zmk_behavior_binding kp_bind = {
+        .behavior_dev = kp_dev,
+        .param1 = code,
+        .param2 = 0,
+    };
+    for (int i = 0; i < count; i++) {
+        zmk_behavior_queue_add(&event, kp_bind, true, tap_ms);
+        zmk_behavior_queue_add(&event, kp_bind, false, 0);
+    }
+    return ZMK_BEHAVIOR_OPAQUE;
+}
+
+#if ZMK_KEYMAP_HAS_SENSORS
+static int m2r_enc_common_accept_data(struct zmk_behavior_binding *binding,
+                                      struct zmk_behavior_binding_event event,
+                                      const struct zmk_sensor_config *sensor_config,
+                                      size_t channel_data_size,
+                                      const struct zmk_sensor_channel_data *channel_data) {
+    ARG_UNUSED(binding);
+    ARG_UNUSED(channel_data_size);
+
+    int sensor_index = ZMK_SENSOR_POSITION_FROM_VIRTUAL_KEY_POSITION(event.position);
+    if (sensor_index < 0 || sensor_index >= ZMK_KEYMAP_SENSORS_LEN ||
+        event.layer >= ZMK_KEYMAP_LAYERS_LEN) {
+        return -EINVAL;
+    }
+
+    const struct sensor_value value = channel_data[0].value;
+    int triggers;
+
+    if (value.val1 == 0) {
+        triggers = value.val2;
+    } else {
+        struct sensor_value remainder = enc_remainder[sensor_index][event.layer];
+        remainder.val1 += value.val1;
+        remainder.val2 += value.val2;
+
+        if (abs(remainder.val2) >= 1000000) {
+            remainder.val1 += remainder.val2 / 1000000;
+            remainder.val2 %= 1000000;
+        }
+
+        int trigger_degrees = 360 / MAX(1, sensor_config->triggers_per_rotation);
+        triggers = remainder.val1 / trigger_degrees;
+        remainder.val1 %= trigger_degrees;
+
+        enc_remainder[sensor_index][event.layer] = remainder;
+    }
+
+    enc_triggers[sensor_index][event.layer] = triggers;
+    return 0;
+}
+#endif
+
+/* ---------- BLE GATT シリアライズ / Write ハンドラ ---------- */
+
+size_t m2r_encoder_serialize_state(uint8_t *buf, size_t max_len) {
+    uint8_t layer_count = clamped_layer_count();
+    size_t total = M2R_ENC_HEADER_SIZE + (size_t)layer_count * M2R_ENC_LAYER_ENTRY_SIZE;
+    if (max_len < total) {
+        return 0;
+    }
+
+    k_mutex_lock(&enc_mutex, K_FOREVER);
+    buf[0] = M2R_ENC_PROTOCOL_VERSION;
+    buf[1] = layer_count;
+    sys_put_le16(enc_state.scroll_normal, &buf[2]);
+    sys_put_le16(enc_state.scroll_fast, &buf[4]);
+    buf[6] = enc_dirty ? 0x01 : 0x00;
+    buf[7] = 0;
+
+    for (uint8_t i = 0; i < layer_count; i++) {
+        uint8_t *slot = &buf[M2R_ENC_HEADER_SIZE + (size_t)i * M2R_ENC_LAYER_ENTRY_SIZE];
+        const struct m2r_enc_layer_cfg *cfg = &enc_state.layers[i];
+        slot[0] = cfg->mode;
+        slot[1] = cfg->flags;
+        sys_put_le32(cfg->cw_keycode, &slot[2]);
+        sys_put_le32(cfg->ccw_keycode, &slot[6]);
+    }
+    k_mutex_unlock(&enc_mutex);
+
+    return total;
+}
+
+int m2r_encoder_handle_write(const uint8_t *data, size_t len) {
+    if (!data || len < 1) {
+        return -EINVAL;
+    }
+
+    uint8_t cmd = data[0];
+    uint8_t layer_count = clamped_layer_count();
+
+    switch (cmd) {
+    case M2R_ENC_CMD_SET_LAYER: {
+        if (len < 12) {
+            return -EINVAL;
+        }
+        uint8_t layer = data[1];
+        uint8_t mode = data[2];
+        uint8_t flags = data[3] & M2R_ENC_FLAG_INVERT;
+        uint32_t cw = sys_get_le32(&data[4]);
+        uint32_t ccw = sys_get_le32(&data[8]);
+
+        if (layer >= layer_count || mode > M2R_ENC_MODE_MAX) {
+            return -EDOM;
+        }
+
+        /* ウィンドウスイッチャー実行中のレイヤーが変更された場合は安全に Alt を解放 */
+        if (win_sw_alt_held && win_sw_layer == layer && mode != M2R_ENC_MODE_WIN_SWITCH) {
+            release_win_switcher_alt();
+        }
+
+        k_mutex_lock(&enc_mutex, K_FOREVER);
+        enc_state.layers[layer].mode = mode;
+        enc_state.layers[layer].flags = flags;
+        enc_state.layers[layer].cw_keycode = cw;
+        enc_state.layers[layer].ccw_keycode = ccw;
+        enc_dirty = true;
+        k_mutex_unlock(&enc_mutex);
+        return 0;
+    }
+
+    case M2R_ENC_CMD_SET_SPEEDS: {
+        if (len < 5) {
+            return -EINVAL;
+        }
+        uint16_t norm =
+            clamp_u16(sys_get_le16(&data[1]), M2R_ENC_SCROLL_MIN, M2R_ENC_SCROLL_NORMAL_MAX);
+        uint16_t fast =
+            clamp_u16(sys_get_le16(&data[3]), M2R_ENC_SCROLL_MIN, M2R_ENC_SCROLL_FAST_MAX);
+
+        k_mutex_lock(&enc_mutex, K_FOREVER);
+        enc_state.scroll_normal = norm;
+        enc_state.scroll_fast = fast;
+        enc_dirty = true;
+        k_mutex_unlock(&enc_mutex);
+        return 0;
+    }
+
+    case M2R_ENC_CMD_SAVE:
+        k_mutex_lock(&enc_mutex, K_FOREVER);
+        pending_persist_op = M2R_ENC_CMD_SAVE;
+        k_mutex_unlock(&enc_mutex);
+        k_work_reschedule(&persist_work, K_MSEC(50));
+        return 0;
+
+    case M2R_ENC_CMD_RESET:
+        release_win_switcher_alt();
+        k_mutex_lock(&enc_mutex, K_FOREVER);
+        memset(enc_state.layers, 0, sizeof(enc_state.layers));
+        enc_state.scroll_normal = default_scroll_normal;
+        enc_state.scroll_fast = default_scroll_fast;
+        enc_dirty = false;
+        pending_persist_op = M2R_ENC_CMD_RESET;
+        k_mutex_unlock(&enc_mutex);
+        k_work_reschedule(&persist_work, K_MSEC(50));
+        return 0;
+
+    default:
+        return -ENOTSUP;
+    }
+}
+
+/* ---------- レイヤー変更リスナー (Alt 保持解放) ---------- */
+
+static int m2r_enc_layer_event_cb(const zmk_event_t *eh) {
+    if (!as_zmk_layer_state_changed(eh)) {
+        return 0;
+    }
+
+    k_mutex_lock(&enc_mutex, K_FOREVER);
+    bool should_release =
+        win_sw_alt_held && win_sw_layer > 0 && !zmk_keymap_layer_active(win_sw_layer);
+    k_mutex_unlock(&enc_mutex);
+
+    if (should_release) {
+        release_win_switcher_alt();
+    }
+    return 0;
+}
+
+ZMK_LISTENER(m2r_encoder_layer, m2r_enc_layer_event_cb);
+ZMK_SUBSCRIPTION(m2r_encoder_layer, zmk_layer_state_changed);
+
+static int m2r_encoder_sys_init(void) {
+    k_mutex_init(&enc_mutex);
+    k_work_init_delayable(&win_sw_timeout_work, win_sw_timeout_work_cb);
+    k_work_init_delayable(&persist_work, persist_work_cb);
+    return 0;
+}
+
+SYS_INIT(m2r_encoder_sys_init, POST_KERNEL, CONFIG_KERNEL_INIT_PRIORITY_OBJECTS);
+
+/* ---------- Behavior 1: m2r,behavior-encoder (#sensor-binding-cells = <0>) ---------- */
+
+#if ZMK_KEYMAP_HAS_SENSORS
+
+#define DT_DRV_COMPAT m2r_behavior_encoder
+
+struct m2r_encoder_config {
+    uint8_t default_mode;
+    bool invert;
+    uint16_t scroll_val;
+    int tap_ms;
+    const char *kp_dev;
+    const char *scroll_dev;
+};
+
+static int m2r_encoder_inst_init(const struct device *dev) {
+    const struct m2r_encoder_config *cfg = dev->config;
+    if (cfg->scroll_val >= M2R_ENC_SCROLL_MIN) {
+        if (cfg->default_mode == M2R_ENC_MODE_SCROLL) {
+            uint16_t v =
+                clamp_u16(cfg->scroll_val, M2R_ENC_SCROLL_MIN, M2R_ENC_SCROLL_NORMAL_MAX);
+            default_scroll_normal = v;
+            if (!enc_settings_loaded) {
+                enc_state.scroll_normal = v;
+            }
+        } else if (cfg->default_mode == M2R_ENC_MODE_SCROLL_FAST) {
+            uint16_t v = clamp_u16(cfg->scroll_val, M2R_ENC_SCROLL_MIN, M2R_ENC_SCROLL_FAST_MAX);
+            default_scroll_fast = v;
+            if (!enc_settings_loaded) {
+                enc_state.scroll_fast = v;
+            }
+        }
+    }
+    return 0;
+}
+
+static int m2r_encoder_process(struct zmk_behavior_binding *binding,
+                               struct zmk_behavior_binding_event event,
+                               enum behavior_sensor_binding_process_mode mode) {
+    const struct device *dev = zmk_behavior_get_binding(binding->behavior_dev);
+    const struct m2r_encoder_config *cfg = dev->config;
+    int sensor_index = ZMK_SENSOR_POSITION_FROM_VIRTUAL_KEY_POSITION(event.position);
+
+    if (sensor_index < 0 || sensor_index >= ZMK_KEYMAP_SENSORS_LEN ||
+        event.layer >= ZMK_KEYMAP_LAYERS_LEN) {
+        return ZMK_BEHAVIOR_TRANSPARENT;
+    }
+
+    if (mode != BEHAVIOR_SENSOR_BINDING_PROCESS_MODE_TRIGGER) {
+        enc_triggers[sensor_index][event.layer] = 0;
+        return ZMK_BEHAVIOR_TRANSPARENT;
+    }
+
+    int triggers = enc_triggers[sensor_index][event.layer];
+    if (triggers == 0) {
+        return ZMK_BEHAVIOR_TRANSPARENT;
+    }
+
+    uint8_t eff_mode = cfg->default_mode;
+    bool eff_invert = cfg->invert;
+    uint32_t custom_cw = 0;
+    uint32_t custom_ccw = 0;
+
+    if (event.layer < M2R_ENC_MAX_LAYERS) {
+        k_mutex_lock(&enc_mutex, K_FOREVER);
+        const struct m2r_enc_layer_cfg *ov = &enc_state.layers[event.layer];
+        if (ov->mode != M2R_ENC_MODE_KEYMAP) {
+            eff_mode = ov->mode;
+            eff_invert = (ov->flags & M2R_ENC_FLAG_INVERT) != 0;
+            custom_cw = ov->cw_keycode;
+            custom_ccw = ov->ccw_keycode;
+        }
+        k_mutex_unlock(&enc_mutex);
+    }
+
+    return execute_encoder_action(event, triggers, eff_mode, eff_invert, custom_cw, custom_ccw,
+                                  cfg->tap_ms, cfg->kp_dev, cfg->scroll_dev);
+}
+
+static const struct behavior_driver_api m2r_encoder_driver_api = {
+    .sensor_binding_accept_data = m2r_enc_common_accept_data,
+    .sensor_binding_process = m2r_encoder_process,
+};
+
+#define M2R_ENC_INST(n)                                                                            \
+    static const struct m2r_encoder_config m2r_encoder_config_##n = {                              \
+        .default_mode = DT_INST_PROP_OR(n, default_mode, M2R_ENC_MODE_SCROLL),                     \
+        .invert = DT_INST_PROP_OR(n, invert, false),                                               \
+        .scroll_val = DT_INST_PROP_OR(n, scroll_val, 0),                                           \
+        .tap_ms = DT_INST_PROP_OR(n, tap_ms, 20),                                                  \
+        .kp_dev = DEVICE_DT_NAME(DT_INST_PHANDLE(n, kp_behavior)),                                 \
+        .scroll_dev = DEVICE_DT_NAME(DT_INST_PHANDLE(n, scroll_behavior)),                         \
+    };                                                                                             \
+    BEHAVIOR_DT_INST_DEFINE(n, m2r_encoder_inst_init, NULL, NULL, &m2r_encoder_config_##n,         \
+                            POST_KERNEL, CONFIG_KERNEL_INIT_PRIORITY_DEFAULT,                      \
+                            &m2r_encoder_driver_api);
+
+DT_INST_FOREACH_STATUS_OKAY(M2R_ENC_INST)
+
+#undef DT_DRV_COMPAT
+
+/* ---------- Behavior 2: m2r,behavior-encoder-var (#sensor-binding-cells = <2>) ---------- */
+
+#define DT_DRV_COMPAT m2r_behavior_encoder_var
+
+struct m2r_encoder_var_config {
+    int tap_ms;
+    const char *kp_dev;
+    const char *scroll_dev;
+};
+
+static int m2r_encoder_var_process(struct zmk_behavior_binding *binding,
+                                   struct zmk_behavior_binding_event event,
+                                   enum behavior_sensor_binding_process_mode mode) {
+    const struct device *dev = zmk_behavior_get_binding(binding->behavior_dev);
+    const struct m2r_encoder_var_config *cfg = dev->config;
+    int sensor_index = ZMK_SENSOR_POSITION_FROM_VIRTUAL_KEY_POSITION(event.position);
+
+    if (sensor_index < 0 || sensor_index >= ZMK_KEYMAP_SENSORS_LEN ||
+        event.layer >= ZMK_KEYMAP_LAYERS_LEN) {
+        return ZMK_BEHAVIOR_TRANSPARENT;
+    }
+
+    if (mode != BEHAVIOR_SENSOR_BINDING_PROCESS_MODE_TRIGGER) {
+        enc_triggers[sensor_index][event.layer] = 0;
+        return ZMK_BEHAVIOR_TRANSPARENT;
+    }
+
+    int triggers = enc_triggers[sensor_index][event.layer];
+    if (triggers == 0) {
+        return ZMK_BEHAVIOR_TRANSPARENT;
+    }
+
+    uint8_t eff_mode = M2R_ENC_MODE_CUSTOM_KP;
+    bool eff_invert = false;
+    uint32_t custom_cw = binding->param1;
+    uint32_t custom_ccw = binding->param2;
+
+    if (event.layer < M2R_ENC_MAX_LAYERS) {
+        k_mutex_lock(&enc_mutex, K_FOREVER);
+        const struct m2r_enc_layer_cfg *ov = &enc_state.layers[event.layer];
+        if (ov->mode != M2R_ENC_MODE_KEYMAP) {
+            eff_mode = ov->mode;
+            eff_invert = (ov->flags & M2R_ENC_FLAG_INVERT) != 0;
+            custom_cw = ov->cw_keycode;
+            custom_ccw = ov->ccw_keycode;
+        }
+        k_mutex_unlock(&enc_mutex);
+    }
+
+    return execute_encoder_action(event, triggers, eff_mode, eff_invert, custom_cw, custom_ccw,
+                                  cfg->tap_ms, cfg->kp_dev, cfg->scroll_dev);
+}
+
+static const struct behavior_driver_api m2r_encoder_var_driver_api = {
+    .sensor_binding_accept_data = m2r_enc_common_accept_data,
+    .sensor_binding_process = m2r_encoder_var_process,
+};
+
+#define M2R_ENC_VAR_INST(n)                                                                        \
+    static const struct m2r_encoder_var_config m2r_encoder_var_config_##n = {                      \
+        .tap_ms = DT_INST_PROP_OR(n, tap_ms, 20),                                                  \
+        .kp_dev = DEVICE_DT_NAME(DT_INST_PHANDLE(n, kp_behavior)),                                 \
+        .scroll_dev = DEVICE_DT_NAME(DT_INST_PHANDLE(n, scroll_behavior)),                         \
+    };                                                                                             \
+    BEHAVIOR_DT_INST_DEFINE(n, NULL, NULL, NULL, &m2r_encoder_var_config_##n, POST_KERNEL,         \
+                            CONFIG_KERNEL_INIT_PRIORITY_DEFAULT, &m2r_encoder_var_driver_api);
+
+DT_INST_FOREACH_STATUS_OKAY(M2R_ENC_VAR_INST)
+
+#undef DT_DRV_COMPAT
+
+#endif /* ZMK_KEYMAP_HAS_SENSORS */

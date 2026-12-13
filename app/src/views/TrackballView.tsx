@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
-import { Save } from "lucide-react";
-import { ENCODER_PRESETS, formatBindingSummary } from "../data/m2rLayout";
+import { ArrowRight, Save } from "lucide-react";
+import { formatBindingSummary } from "../data/m2rLayout";
 import type {
-  EncoderConfig,
   KeymapLayer,
   TrackballConfig,
   TrackballGestureConfig,
@@ -10,12 +9,10 @@ import type {
 
 interface TrackballViewProps {
   config: TrackballConfig;
-  encoder: EncoderConfig;
   layers: KeymapLayer[];
   onChange: (next: TrackballConfig) => void;
-  onChangeEncoder: (next: EncoderConfig) => void;
-  onChangeLayers: (next: KeymapLayer[]) => void;
   onSaveConfig: () => void;
+  onOpenEncoder: () => void;
   dirty: boolean;
 }
 
@@ -102,12 +99,10 @@ function toggleLayerInList(list: number[], layerIdx: number): number[] {
 
 export function TrackballView({
   config,
-  encoder,
   layers,
   onChange,
-  onChangeEncoder,
-  onChangeLayers,
   onSaveConfig,
+  onOpenEncoder,
   dirty,
 }: TrackballViewProps) {
   const [splitAxis, setSplitAxis] = useState(config.cpiX !== config.cpiY);
@@ -159,10 +154,6 @@ export function TrackballView({
   const updateGesture = (idx: number, patch: Partial<TrackballGestureConfig>) => {
     const next = config.gestures.map((g, i) => (i === idx ? { ...g, ...patch } : g));
     onChange({ ...config, gestures: next });
-  };
-
-  const updateLayerSensor = (layerIdx: number, sensorBindings: string) => {
-    onChangeLayers(layers.map((l, i) => (i === layerIdx ? { ...l, sensorBindings } : l)));
   };
 
   const scalerSummary =
@@ -425,14 +416,14 @@ export function TrackballView({
             </div>
           </div>
           <p className="row-desc" style={{ margin: 0 }}>
-            ※ トラックボール・スクロール・エンコーダー速度の変更は、保存後に「ビルド & 書込」から再ビルドして反映されます。
+            ※ トラックボール・スクロール・ジェスチャの変更は、保存後に「ビルド &amp; 書込」から再ビルドして反映されます。
           </p>
         </div>
       </div>
 
-      {/* 下段: ボールスクロール & 左エンコーダー速度 + トラックボールジェスチャ */}
+      {/* 下段: ボールスクロール + トラックボールジェスチャ */}
       <div className="two-col">
-        {/* スクロール & 左エンコーダー */}
+        {/* スクロール */}
         <div className="stage stage-col">
           <div>
             <div className="section-row wrap-row">
@@ -531,98 +522,14 @@ export function TrackballView({
 
             <div className="section-row wrap-row">
               <div className="row-label">
-                <label htmlFor="enc-scroll-normal" className="row-title">
-                  左エンコーダー・通常スクロール速度
-                </label>
+                <span className="row-title">左ロータリーエンコーダー設定</span>
                 <span className="row-desc">
-                  &amp;scroll_up_down の 1 ノッチあたり移動量（ZMK_POINTING_DEFAULT_SCRL_VAL）
+                  ウィンドウスイッチャーやレイヤー別回転動作・スクロール速度・BLE ライブ切替は専用タブへ移動しました
                 </span>
               </div>
-              <div className="slider-control">
-                <input
-                  id="enc-scroll-normal"
-                  type="range"
-                  min={20}
-                  max={400}
-                  step={10}
-                  value={encoder.scrollNormal}
-                  aria-valuetext={`通常スクロール ${encoder.scrollNormal}`}
-                  onChange={(e) =>
-                    onChangeEncoder({ ...encoder, scrollNormal: Number(e.target.value) })
-                  }
-                />
-                <output htmlFor="enc-scroll-normal" className="slider-val">
-                  {encoder.scrollNormal}
-                </output>
-              </div>
-            </div>
-
-            <div className="section-row wrap-row">
-              <div className="row-label">
-                <label htmlFor="enc-scroll-fast" className="row-title">
-                  左エンコーダー・高速スクロール速度
-                </label>
-                <span className="row-desc">
-                  &amp;scroll_up_down_fast の移動量（通常比 ×
-                  {(encoder.scrollFast / Math.max(1, encoder.scrollNormal)).toFixed(1)}）
-                </span>
-              </div>
-              <div className="slider-control">
-                <input
-                  id="enc-scroll-fast"
-                  type="range"
-                  min={50}
-                  max={600}
-                  step={10}
-                  value={encoder.scrollFast}
-                  aria-valuetext={`高速スクロール ${encoder.scrollFast}`}
-                  onChange={(e) =>
-                    onChangeEncoder({ ...encoder, scrollFast: Number(e.target.value) })
-                  }
-                />
-                <output htmlFor="enc-scroll-fast" className="slider-val">
-                  {encoder.scrollFast}
-                </output>
-              </div>
-            </div>
-
-            <div className="section-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
-              <div className="row-label">
-                <span className="row-title">レイヤー別・左エンコーダー動作</span>
-                <span className="row-desc">
-                  親指ホールド中のレイヤー（例: Layer 3 Nav）だけ「高速スクロール」に切り替えられます
-                </span>
-              </div>
-              <div className="encoder-layer-list">
-                {layers.map((l, idx) => {
-                  const trimmed = l.sensorBindings.trim();
-                  const isPreset = ENCODER_PRESETS.some((p) => p.code === trimmed);
-                  return (
-                    <div key={l.id + idx} className="encoder-layer-row">
-                      <span className="encoder-layer-name">
-                        <span className="mono">{idx}</span> {l.displayName}
-                      </span>
-                      <select
-                        className="select input-sm"
-                        aria-label={`Layer ${idx} (${l.displayName}) の左エンコーダー動作`}
-                        value={isPreset ? trimmed : "__custom__"}
-                        onChange={(e) => {
-                          if (e.target.value !== "__custom__") {
-                            updateLayerSensor(idx, e.target.value);
-                          }
-                        }}
-                      >
-                        {ENCODER_PRESETS.map((p) => (
-                          <option key={p.code} value={p.code}>
-                            {p.label}
-                          </option>
-                        ))}
-                        {!isPreset && <option value="__custom__">カスタム ({trimmed})</option>}
-                      </select>
-                    </div>
-                  );
-                })}
-              </div>
+              <button type="button" className="btn btn-sm" onClick={onOpenEncoder}>
+                エンコーダー設定を開く <ArrowRight size={13} strokeWidth={1.75} />
+              </button>
             </div>
           </div>
         </div>

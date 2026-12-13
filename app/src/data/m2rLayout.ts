@@ -1195,12 +1195,362 @@ export const MACRO_STEP_PRESETS: { code: string; label: string }[] = [
 export const ENCODER_PRESETS: { code: string; label: string }[] = [
   { code: "&scroll_up_down", label: "通常スクロール" },
   { code: "&scroll_up_down_fast", label: "高速スクロール" },
-  { code: "&inc_dec_kp C_VOL_UP C_VOL_DN", label: "音量 上下" },
-  { code: "&inc_dec_kp UP DOWN", label: "矢印 ↑/↓" },
-  { code: "&inc_dec_kp LEFT RIGHT", label: "矢印 ←/→" },
-  { code: "&inc_dec_kp PG_UP PG_DN", label: "ページ送り" },
-  { code: "&inc_dec_kp LC(PLUS) LC(MINUS)", label: "ズーム ±" },
+  { code: "&win_switcher", label: "ウィンドウスイッチャー (Alt+Tab)" },
+  { code: "&m2r_enc_kp LC(TAB) LC(LS(TAB))", label: "タブ切替 (Ctrl+Tab)" },
+  { code: "&m2r_enc_kp LG(LC(RIGHT)) LG(LC(LEFT))", label: "仮想デスクトップ切替" },
+  { code: "&m2r_enc_kp C_VOL_UP C_VOL_DN", label: "音量 上下" },
+  { code: "&m2r_enc_kp UP DOWN", label: "矢印 ↑/↓" },
+  { code: "&m2r_enc_kp LEFT RIGHT", label: "矢印 ←/→" },
+  { code: "&m2r_enc_kp PG_UP PG_DN", label: "ページ送り" },
+  { code: "&m2r_enc_kp LC(PLUS) LC(MINUS)", label: "ズーム ±" },
+  { code: "&m2r_enc_kp LC(Y) LC(Z)", label: "やり直し / 元に戻す" },
+  { code: "&enc_none", label: "無効 (回転しない)" },
 ];
+
+export interface EncoderModeDef {
+  id: number;
+  label: string;
+  shortLabel: string;
+  desc: string;
+  cwLabel: string;
+  ccwLabel: string;
+  /** 既定 (非反転) の ZMK sensor-bindings 式 */
+  normalCode: string;
+  /** 反転時の ZMK sensor-bindings 式 */
+  invertedCode: string;
+  /** m2r_enc_kp / inc_dec_kp の既定キーペア (CW, CCW) */
+  keyPair?: [string, string];
+}
+
+export const ENCODER_MODE_DEFS: EncoderModeDef[] = [
+  {
+    id: 1,
+    label: "通常スクロール",
+    shortLabel: "通常スクロール",
+    desc: "マウスホイール上下スクロール（通常速度）",
+    cwLabel: "上スクロール",
+    ccwLabel: "下スクロール",
+    normalCode: "&scroll_up_down",
+    invertedCode: "&scroll_up_down_rev",
+  },
+  {
+    id: 2,
+    label: "高速スクロール",
+    shortLabel: "高速スクロール",
+    desc: "長いページやログを一気に送る高速スクロール",
+    cwLabel: "高速 上スクロール",
+    ccwLabel: "高速 下スクロール",
+    normalCode: "&scroll_up_down_fast",
+    invertedCode: "&scroll_up_down_fast_rev",
+  },
+  {
+    id: 3,
+    label: "ウィンドウスイッチャー (Alt+Tab)",
+    shortLabel: "ウィンドウスイッチャー",
+    desc: "レイヤー保持中は Alt を押し続け、回転で Tab / Shift+Tab 巡回、離して確定",
+    cwLabel: "次のウィンドウ (Tab)",
+    ccwLabel: "前のウィンドウ (⇧Tab)",
+    normalCode: "&win_switcher",
+    invertedCode: "&win_switcher_rev",
+  },
+  {
+    id: 4,
+    label: "タブ切替 (Ctrl+Tab)",
+    shortLabel: "タブ切替",
+    desc: "ブラウザやエディタのタブを回転で前後移動",
+    cwLabel: "次のタブ (Ctrl+Tab)",
+    ccwLabel: "前のタブ (Ctrl+⇧Tab)",
+    normalCode: "&m2r_enc_kp LC(TAB) LC(LS(TAB))",
+    invertedCode: "&m2r_enc_kp LC(LS(TAB)) LC(TAB)",
+    keyPair: ["LC(TAB)", "LC(LS(TAB))"],
+  },
+  {
+    id: 5,
+    label: "仮想デスクトップ切替",
+    shortLabel: "仮想デスクトップ",
+    desc: "Windows の仮想デスクトップを左右へ切り替え",
+    cwLabel: "右デスクトップ",
+    ccwLabel: "左デスクトップ",
+    normalCode: "&m2r_enc_kp LG(LC(RIGHT)) LG(LC(LEFT))",
+    invertedCode: "&m2r_enc_kp LG(LC(LEFT)) LG(LC(RIGHT))",
+    keyPair: ["LG(LC(RIGHT))", "LG(LC(LEFT))"],
+  },
+  {
+    id: 6,
+    label: "音量 上下",
+    shortLabel: "音量",
+    desc: "システム音量をノッチ単位で上げ下げ",
+    cwLabel: "音量 +",
+    ccwLabel: "音量 -",
+    normalCode: "&m2r_enc_kp C_VOL_UP C_VOL_DN",
+    invertedCode: "&m2r_enc_kp C_VOL_DN C_VOL_UP",
+    keyPair: ["C_VOL_UP", "C_VOL_DN"],
+  },
+  {
+    id: 7,
+    label: "矢印 ↑/↓",
+    shortLabel: "矢印 ↑/↓",
+    desc: "カーソルやリスト選択を上下に移動",
+    cwLabel: "↑",
+    ccwLabel: "↓",
+    normalCode: "&m2r_enc_kp UP DOWN",
+    invertedCode: "&m2r_enc_kp DOWN UP",
+    keyPair: ["UP", "DOWN"],
+  },
+  {
+    id: 8,
+    label: "矢印 ←/→",
+    shortLabel: "矢印 ←/→",
+    desc: "カーソルやタイムラインを左右に移動",
+    cwLabel: "←",
+    ccwLabel: "→",
+    normalCode: "&m2r_enc_kp LEFT RIGHT",
+    invertedCode: "&m2r_enc_kp RIGHT LEFT",
+    keyPair: ["LEFT", "RIGHT"],
+  },
+  {
+    id: 9,
+    label: "ページ送り",
+    shortLabel: "ページ送り",
+    desc: "PageUp / PageDown でページ単位スクロール",
+    cwLabel: "PgUp",
+    ccwLabel: "PgDn",
+    normalCode: "&m2r_enc_kp PG_UP PG_DN",
+    invertedCode: "&m2r_enc_kp PG_DN PG_UP",
+    keyPair: ["PG_UP", "PG_DN"],
+  },
+  {
+    id: 10,
+    label: "ズーム ±",
+    shortLabel: "ズーム",
+    desc: "ブラウザや画像・エディタを拡大/縮小",
+    cwLabel: "拡大 (Ctrl++)",
+    ccwLabel: "縮小 (Ctrl+-)",
+    normalCode: "&m2r_enc_kp LC(PLUS) LC(MINUS)",
+    invertedCode: "&m2r_enc_kp LC(MINUS) LC(PLUS)",
+    keyPair: ["LC(PLUS)", "LC(MINUS)"],
+  },
+  {
+    id: 11,
+    label: "やり直し / 元に戻す",
+    shortLabel: "Undo / Redo",
+    desc: "回転で履歴を戻る (Ctrl+Z) / 進む (Ctrl+Y)",
+    cwLabel: "やり直し (Ctrl+Y)",
+    ccwLabel: "元に戻す (Ctrl+Z)",
+    normalCode: "&m2r_enc_kp LC(Y) LC(Z)",
+    invertedCode: "&m2r_enc_kp LC(Z) LC(Y)",
+    keyPair: ["LC(Y)", "LC(Z)"],
+  },
+  {
+    id: 12,
+    label: "無効 (回転しない)",
+    shortLabel: "無効",
+    desc: "このレイヤーではエンコーダー回転を無効化",
+    cwLabel: "なし",
+    ccwLabel: "なし",
+    normalCode: "&enc_none",
+    invertedCode: "&enc_none",
+  },
+  {
+    id: 13,
+    label: "カスタムキー (上 / 下)",
+    shortLabel: "カスタム",
+    desc: "上回し・下回しに任意のキーまたはショートカットを割り当て",
+    cwLabel: "上回しキー",
+    ccwLabel: "下回しキー",
+    normalCode: "&m2r_enc_kp UP DOWN",
+    invertedCode: "&m2r_enc_kp DOWN UP",
+  },
+];
+
+export const ENCODER_CUSTOM_KEY_PRESETS: { key: string; label: string }[] = [
+  { key: "TAB", label: "Tab" },
+  { key: "LS(TAB)", label: "Shift+Tab" },
+  { key: "LC(TAB)", label: "Ctrl+Tab" },
+  { key: "LC(LS(TAB))", label: "Ctrl+Shift+Tab" },
+  { key: "LA(LEFT)", label: "戻る (Alt+←)" },
+  { key: "LA(RIGHT)", label: "進む (Alt+→)" },
+  { key: "C_VOL_UP", label: "音量+" },
+  { key: "C_VOL_DN", label: "音量-" },
+  { key: "C_BRI_UP", label: "輝度+" },
+  { key: "C_BRI_DN", label: "輝度-" },
+  { key: "UP", label: "↑" },
+  { key: "DOWN", label: "↓" },
+  { key: "LEFT", label: "←" },
+  { key: "RIGHT", label: "→" },
+  { key: "PG_UP", label: "PgUp" },
+  { key: "PG_DN", label: "PgDn" },
+  { key: "LC(Z)", label: "Ctrl+Z" },
+  { key: "LC(Y)", label: "Ctrl+Y" },
+  { key: "LC(PLUS)", label: "Ctrl++" },
+  { key: "LC(MINUS)", label: "Ctrl+-" },
+  { key: "LG(LC(RIGHT))", label: "右デスクトップ" },
+  { key: "LG(LC(LEFT))", label: "左デスクトップ" },
+  { key: "C_NEXT", label: "次の曲" },
+  { key: "C_PREV", label: "前の曲" },
+];
+
+export interface ParsedSensorBinding {
+  mode: number;
+  invert: boolean;
+  cwKey: string;
+  ccwKey: string;
+  liveSupported: boolean;
+}
+
+/** ZMK sensor-bindings 文字列をモード ID・反転フラグ・カスタム CW/CCW キーへ分解する */
+export function parseSensorBinding(raw: string): ParsedSensorBinding {
+  const trimmed = raw.trim();
+  const parts = trimmed.split(/\s+/);
+  const head = parts[0] ?? "";
+
+  if (head === "&scroll_up_down") {
+    return { mode: 1, invert: false, cwKey: "", ccwKey: "", liveSupported: true };
+  }
+  if (head === "&scroll_up_down_rev") {
+    return { mode: 1, invert: true, cwKey: "", ccwKey: "", liveSupported: true };
+  }
+  if (head === "&scroll_up_down_fast") {
+    return { mode: 2, invert: false, cwKey: "", ccwKey: "", liveSupported: true };
+  }
+  if (head === "&scroll_up_down_fast_rev") {
+    return { mode: 2, invert: true, cwKey: "", ccwKey: "", liveSupported: true };
+  }
+  if (head === "&win_switcher") {
+    return { mode: 3, invert: false, cwKey: "", ccwKey: "", liveSupported: true };
+  }
+  if (head === "&win_switcher_rev") {
+    return { mode: 3, invert: true, cwKey: "", ccwKey: "", liveSupported: true };
+  }
+  if (head === "&enc_none" || head === "&none") {
+    return { mode: 12, invert: false, cwKey: "", ccwKey: "", liveSupported: true };
+  }
+
+  if ((head === "&m2r_enc_kp" || head === "&inc_dec_kp") && parts.length >= 3) {
+    const cw = parts[1];
+    const ccw = parts[2];
+    for (const def of ENCODER_MODE_DEFS) {
+      if (!def.keyPair) continue;
+      if (def.keyPair[0] === cw && def.keyPair[1] === ccw) {
+        return { mode: def.id, invert: false, cwKey: cw, ccwKey: ccw, liveSupported: true };
+      }
+      if (def.keyPair[0] === ccw && def.keyPair[1] === cw) {
+        return { mode: def.id, invert: true, cwKey: cw, ccwKey: ccw, liveSupported: true };
+      }
+    }
+    const cwUsage = findKeycodeHidUsage(cw);
+    const ccwUsage = findKeycodeHidUsage(ccw);
+    return {
+      mode: 13,
+      invert: false,
+      cwKey: cw,
+      ccwKey: ccw,
+      liveSupported: cwUsage !== undefined && ccwUsage !== undefined,
+    };
+  }
+
+  return { mode: 13, invert: false, cwKey: "", ccwKey: "", liveSupported: false };
+}
+
+/** モード ID・反転・カスタムキーから ZMK sensor-bindings 式を組み立てる */
+export function buildSensorBinding(
+  mode: number,
+  invert: boolean,
+  cwKey = "UP",
+  ccwKey = "DOWN"
+): string {
+  if (mode === 13) {
+    const cw = cwKey.trim() || "UP";
+    const ccw = ccwKey.trim() || "DOWN";
+    return invert ? `&m2r_enc_kp ${ccw} ${cw}` : `&m2r_enc_kp ${cw} ${ccw}`;
+  }
+  const def = ENCODER_MODE_DEFS.find((d) => d.id === mode);
+  if (!def) return "&scroll_up_down";
+  return invert ? def.invertedCode : def.normalCode;
+}
+
+/** ZMK sensor-bindings 式を BLE ライブ送信用パラメータへ変換する */
+export function sensorBindingToLivePayload(raw: string): {
+  mode: number;
+  invert: boolean;
+  cwKeycode: number;
+  ccwKeycode: number;
+} | null {
+  const parsed = parseSensorBinding(raw);
+  if (!parsed.liveSupported) return null;
+  if (parsed.mode === 13) {
+    const cw = findKeycodeHidUsage(parsed.cwKey);
+    const ccw = findKeycodeHidUsage(parsed.ccwKey);
+    if (cw === undefined || ccw === undefined) return null;
+    return { mode: 13, invert: parsed.invert, cwKeycode: cw, ccwKeycode: ccw };
+  }
+  return { mode: parsed.mode, invert: parsed.invert, cwKeycode: 0, ccwKeycode: 0 };
+}
+
+/** BLE ライブ設定の 1 レイヤー分を UI 用の sensorBindings 文字列へ変換する */
+export function liveLayerToSensorBinding(
+  live: { mode: number; invert: boolean; cwKeycode: number; ccwKeycode: number },
+  fallbackKeymapBinding: string
+): string {
+  if (live.mode === 0) {
+    return fallbackKeymapBinding;
+  }
+  if (live.mode === 13) {
+    const cw = formatHidUsageKeycode(live.cwKeycode) ?? "UP";
+    const ccw = formatHidUsageKeycode(live.ccwKeycode) ?? "DOWN";
+    return buildSensorBinding(13, live.invert, cw, ccw);
+  }
+  return buildSensorBinding(live.mode, live.invert);
+}
+
+/** エンコーダー設定の表示用ラベルと CW / CCW 動作要約を返す */
+export function describeSensorBinding(raw: string): {
+  mode: number;
+  label: string;
+  shortLabel: string;
+  cwLabel: string;
+  ccwLabel: string;
+  invert: boolean;
+} {
+  const parsed = parseSensorBinding(raw);
+  const def = ENCODER_MODE_DEFS.find((d) => d.id === parsed.mode);
+
+  if (parsed.mode === 13) {
+    const cwLbl = parsed.cwKey ? labelForKeycode(parsed.cwKey) : raw.trim() || "—";
+    const ccwLbl = parsed.ccwKey ? labelForKeycode(parsed.ccwKey) : "—";
+    return {
+      mode: 13,
+      label: parsed.cwKey && parsed.ccwKey ? `${cwLbl} / ${ccwLbl}` : raw.trim() || "カスタム",
+      shortLabel: parsed.cwKey && parsed.ccwKey ? `${cwLbl} / ${ccwLbl}` : "カスタム",
+      cwLabel: cwLbl,
+      ccwLabel: ccwLbl,
+      invert: parsed.invert,
+    };
+  }
+
+  if (!def) {
+    return {
+      mode: 0,
+      label: raw.trim() || "未設定",
+      shortLabel: raw.trim() || "未設定",
+      cwLabel: "—",
+      ccwLabel: "—",
+      invert: false,
+    };
+  }
+
+  const cwLabel = parsed.invert ? def.ccwLabel : def.cwLabel;
+  const ccwLabel = parsed.invert ? def.cwLabel : def.ccwLabel;
+  const suffix = parsed.invert ? " (反転)" : "";
+  return {
+    mode: def.id,
+    label: `${def.label}${suffix}`,
+    shortLabel: `${def.shortLabel}${suffix}`,
+    cwLabel,
+    ccwLabel,
+    invert: parsed.invert,
+  };
+}
 
 export const LED_COLORS = [
   { id: 0, name: "消灯", hex: "#94A3B8", glow: "transparent" },

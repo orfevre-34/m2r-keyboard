@@ -5,12 +5,12 @@ on:
     branches: [main]
     paths:
       - "app/**"
-      - "firmware/zmk-config/config/boards/shields/m2r/**"
+      - "firmware/zmk-config/config/**"
       - ".github/workflows/app.yml"
   pull_request:
     paths:
       - "app/**"
-      - "firmware/zmk-config/config/boards/shields/m2r/**"
+      - "firmware/zmk-config/config/**"
       - ".github/workflows/app.yml"
   workflow_dispatch:
 

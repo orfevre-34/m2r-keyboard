@@ -42,6 +42,7 @@ interface KeymapViewProps {
   btBusy: boolean;
   onChangeLayers: (layers: KeymapLayer[]) => void;
   onOpenMacros: () => void;
+  onOpenEncoder: () => void;
   onSaveConfig: () => void;
   onSwitchToBle: () => void;
   onStudioConnect: () => void;
@@ -50,6 +51,7 @@ interface KeymapViewProps {
   onStudioSetKey: (layerIdx: number, keyPos: number, bindingCode: string, hidUsage?: number) => void;
   onStudioSave: () => void;
   onStudioDiscard: () => void;
+  focusRequest?: { layer: number; key: number; seq: number } | null;
   dirty: boolean;
 }
 
@@ -93,6 +95,7 @@ export function KeymapView({
   btBusy,
   onChangeLayers,
   onOpenMacros,
+  onOpenEncoder,
   onSaveConfig,
   onSwitchToBle,
   onStudioConnect,
@@ -101,6 +104,7 @@ export function KeymapView({
   onStudioSetKey,
   onStudioSave,
   onStudioDiscard,
+  focusRequest,
   dirty,
 }: KeymapViewProps) {
   const [activeLayer, setActiveLayer] = useState(0);
@@ -113,6 +117,16 @@ export function KeymapView({
   const [activeCat, setActiveCat] = useState("alpha");
   const [searchQuery, setSearchQuery] = useState("");
   const [customCode, setCustomCode] = useState("");
+
+  useEffect(() => {
+    if (!focusRequest) return;
+    if (focusRequest.layer >= 0 && focusRequest.layer < layers.length) {
+      setActiveLayer(focusRequest.layer);
+    }
+    if (focusRequest.key >= 0 && focusRequest.key < M2R_KEYS.length) {
+      setSelectedKey(focusRequest.key);
+    }
+  }, [focusRequest, layers.length]);
 
   const safeIdx = Math.min(activeLayer, Math.max(0, layers.length - 1));
   const layer = layers[safeIdx];
@@ -653,6 +667,14 @@ export function KeymapView({
                 value={layer.sensorBindings}
                 onChange={(e) => updateSensor(e.target.value)}
               />
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={onOpenEncoder}
+                title="エンコーダー専用画面で詳細・BLE ライブ制御を開く"
+              >
+                詳細
+              </button>
             </div>
           </div>
         </div>

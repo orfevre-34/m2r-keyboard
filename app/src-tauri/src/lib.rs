@@ -6,7 +6,7 @@ mod updater;
 mod widget;
 mod zmk_config;
 
-use ble::{BatteryHistoryPoint, BleDeviceInfo, KeyboardStatus};
+use ble::{BatteryHistoryPoint, BleDeviceInfo, EncoderLiveState, KeyboardStatus};
 use flasher::{Uf2Artifact, Uf2DriveInfo};
 use settings::{load_settings, save_settings, set_autostart, AppSettings};
 use std::collections::VecDeque;
@@ -195,13 +195,17 @@ async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, statu
         {
             let guard = state.layer_sub.lock().await;
             if let Some(sub) = guard.as_ref() {
-                if sub.device_id == status.device_id && sub.has_status() {
+                if sub.device_id == status.device_id
+                    && sub.has_status()
+                    && (sub.has_encoder() || !status.encoder_live_available)
+                {
                     if !status.transport_bt.available {
                         if let Some(tb) = sub.read_transport_bt() {
                             status.transport_bt = tb;
                         }
                     }
                     status.layer_notify_available = true;
+                    status.encoder_live_available = sub.has_encoder();
                     return;
                 }
             }
@@ -265,9 +269,11 @@ async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, statu
                         status.transport_bt = tb;
                     }
                 }
+                let has_enc = sub.has_encoder();
                 let mut guard = state.layer_sub.lock().await;
                 *guard = Some(sub);
                 status.layer_notify_available = true;
+                status.encoder_live_available = has_enc;
             }
             _ => {
                 status.layer_notify_available = false;
@@ -459,6 +465,115 @@ async fn clear_all_bt_profiles(
     state: State<'_, Arc<AppState>>,
 ) -> Result<KeyboardStatus, String> {
     send_control_and_refresh(app, state.inner().clone(), ble::M2R_CMD_CLEAR_ALL, 0).await
+}
+
+// ---------- M2R Rotary Encoder BLE Live Control Commands ----------
+
+async fn write_encoder_payload(state: &Arc<AppState>, payload: Vec<u8>) -> Result<(), String> {
+    let dev_id = state.status.lock().unwrap().device_id.clone();
+    if dev_id.is_empty() {
+        return Err("接続先の BLE デバイスが見つかりません。先にバッテリー更新を実行してください。".into());
+    }
+
+    #[cfg(windows)]
+    let sent_via_sub = {
+        let guard = state.layer_sub.lock().await;
+        if let Some(sub) = guard.as_ref() {
+            if sub.device_id == dev_id && sub.has_encoder() {
+                Some(sub.write_encoder_cmd(&payload))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    #[cfg(not(windows))]
+    let sent_via_sub: Option<Result<(), String>> = None;
+
+    match sent_via_sub {
+        Some(Ok(())) => Ok(()),
+        _ => {
+            let p = payload.clone();
+            tokio::task::spawn_blocking(move || ble::write_m2r_encoder(&dev_id, &p))
+                .await
+                .map_err(|e| format!("Encoder write task error: {e}"))?
+        }
+    }
+}
+
+async fn read_encoder_live_inner(state: &Arc<AppState>) -> Result<EncoderLiveState, String> {
+    let dev_id = state.status.lock().unwrap().device_id.clone();
+    if dev_id.is_empty() {
+        return Err("接続先の BLE デバイスが見つかりません。先にバッテリー更新を実行してください。".into());
+    }
+
+    #[cfg(windows)]
+    let read_via_sub = {
+        let guard = state.layer_sub.lock().await;
+        if let Some(sub) = guard.as_ref() {
+            if sub.device_id == dev_id && sub.has_encoder() {
+                Some(sub.read_encoder_live())
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    #[cfg(not(windows))]
+    let read_via_sub: Option<Result<EncoderLiveState, String>> = None;
+
+    match read_via_sub {
+        Some(Ok(st)) => Ok(st),
+        _ => tokio::task::spawn_blocking(move || ble::read_m2r_encoder(&dev_id))
+            .await
+            .map_err(|e| format!("Encoder read task error: {e}"))?,
+    }
+}
+
+#[tauri::command]
+async fn encoder_live_read(state: State<'_, Arc<AppState>>) -> Result<EncoderLiveState, String> {
+    read_encoder_live_inner(state.inner()).await
+}
+
+#[tauri::command]
+async fn encoder_live_set_layer(
+    state: State<'_, Arc<AppState>>,
+    layer: u8,
+    mode: u8,
+    invert: bool,
+    cw_keycode: u32,
+    ccw_keycode: u32,
+) -> Result<EncoderLiveState, String> {
+    let pkt = ble::encode_encoder_set_layer(layer, mode, invert, cw_keycode, ccw_keycode).to_vec();
+    write_encoder_payload(state.inner(), pkt).await?;
+    read_encoder_live_inner(state.inner()).await
+}
+
+#[tauri::command]
+async fn encoder_live_set_speeds(
+    state: State<'_, Arc<AppState>>,
+    scroll_normal: u16,
+    scroll_fast: u16,
+) -> Result<EncoderLiveState, String> {
+    let pkt = ble::encode_encoder_set_speeds(scroll_normal, scroll_fast).to_vec();
+    write_encoder_payload(state.inner(), pkt).await?;
+    read_encoder_live_inner(state.inner()).await
+}
+
+#[tauri::command]
+async fn encoder_live_save(state: State<'_, Arc<AppState>>) -> Result<EncoderLiveState, String> {
+    write_encoder_payload(state.inner(), vec![ble::M2R_ENC_CMD_SAVE]).await?;
+    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+    read_encoder_live_inner(state.inner()).await
+}
+
+#[tauri::command]
+async fn encoder_live_reset(state: State<'_, Arc<AppState>>) -> Result<EncoderLiveState, String> {
+    write_encoder_payload(state.inner(), vec![ble::M2R_ENC_CMD_RESET]).await?;
+    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+    read_encoder_live_inner(state.inner()).await
 }
 
 // ---------- ZMK Studio RPC Commands ----------
@@ -890,6 +1005,11 @@ pub fn run() {
             select_bt_profile,
             clear_bt_profile,
             clear_all_bt_profiles,
+            encoder_live_read,
+            encoder_live_set_layer,
+            encoder_live_set_speeds,
+            encoder_live_save,
+            encoder_live_reset,
             studio_connect,
             studio_refresh,
             studio_set_binding,
