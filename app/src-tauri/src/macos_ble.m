@@ -15,6 +15,7 @@ static NSString *const kUuidM2rLayerChar = @"7D2E0001-4D32-5200-8000-00805F9B34F
 static NSString *const kUuidM2rStatusChar = @"7D2E0002-4D32-5200-8000-00805F9B34FB";
 static NSString *const kUuidM2rControlChar = @"7D2E0003-4D32-5200-8000-00805F9B34FB";
 static NSString *const kUuidM2rEncoderChar = @"7D2E0004-4D32-5200-8000-00805F9B34FB";
+static NSString *const kUuidM2rHostOsChar = @"7D2E0005-4D32-5200-8000-00805F9B34FB";
 static NSString *const kUuidStudioService = @"00000000-0196-6107-C967-C5CFB1C2482A";
 static NSString *const kUuidStudioRpcChar = @"00000001-0196-6107-C967-C5CFB1C2482A";
 
@@ -79,6 +80,7 @@ static BOOL uuidMatches(CBUUID *a, NSString *target) {
 
 @property (nonatomic, assign) m2r_layer_cb_t onLayerCb;
 @property (nonatomic, assign) m2r_bytes_cb_t onStatusCb;
+@property (nonatomic, assign) m2r_bytes_cb_t onHostOsCb;
 @property (nonatomic, assign) m2r_bytes_cb_t onStudioCb;
 @property (nonatomic, assign) BOOL layerSubActive;
 @property (nonatomic, assign) BOOL studioSubActive;
@@ -624,6 +626,11 @@ static BOOL uuidMatches(CBUUID *a, NSString *target) {
         if (cb && self.layerSubActive) {
             cb((const uint8_t *)val.bytes, val.length);
         }
+    } else if (uuidMatches(characteristic.UUID, kUuidM2rHostOsChar)) {
+        m2r_bytes_cb_t cb = self.onHostOsCb;
+        if (cb && self.layerSubActive) {
+            cb((const uint8_t *)val.bytes, val.length);
+        }
     } else if (uuidMatches(characteristic.UUID, kUuidStudioRpcChar)) {
         m2r_bytes_cb_t cb = self.onStudioCb;
         if (cb && self.studioSubActive) {
@@ -723,6 +730,13 @@ void m2r_ble_set_callbacks(
         mgr.onLayerCb = on_layer;
         mgr.onStatusCb = on_status;
         mgr.onStudioCb = on_studio;
+    }
+}
+
+void m2r_ble_set_host_os_callback(m2r_bytes_cb_t on_host_os) {
+    @autoreleasepool {
+        M2RBleManager *mgr = [M2RBleManager shared];
+        mgr.onHostOsCb = on_host_os;
     }
 }
 
@@ -843,6 +857,19 @@ char *m2r_ble_poll_status(const char *name_filter) {
             }
         }
 
+        NSMutableArray<NSNumber *> *hostOsBytesArr = nil;
+        CBCharacteristic *hostOsCh = [mgr findCharacteristicLocked:kUuidM2rService charUuid:kUuidM2rHostOsChar];
+        if (hostOsCh) {
+            NSData *odata = [mgr readCharacteristicSyncLocked:hostOsCh timeout:3.0 error:nil];
+            if (odata && odata.length > 0) {
+                hostOsBytesArr = [NSMutableArray arrayWithCapacity:odata.length];
+                const uint8_t *b = (const uint8_t *)odata.bytes;
+                for (NSUInteger i = 0; i < odata.length; i++) {
+                    [hostOsBytesArr addObject:@(b[i])];
+                }
+            }
+        }
+
         NSMutableArray *channels = [NSMutableArray array];
         NSUInteger chIdx = 0;
         for (CBService *svc in mgr.activePeripheral.services) {
@@ -896,6 +923,9 @@ char *m2r_ble_poll_status(const char *name_filter) {
         } mutableCopy];
         if (statusBytesArr) {
             res[@"statusBytes"] = statusBytesArr;
+        }
+        if (hostOsBytesArr) {
+            res[@"hostOsBytes"] = hostOsBytesArr;
         }
         return m2r_strdup_ns(toJsonString(res));
     }
@@ -975,6 +1005,11 @@ int m2r_ble_subscribe_layer(
             *out_has_encoder = 1;
         }
 
+        CBCharacteristic *hostOsCh = [mgr findCharacteristicLocked:kUuidM2rService charUuid:kUuidM2rHostOsChar];
+        if (hostOsCh) {
+            [mgr setNotifySyncLocked:hostOsCh enabled:YES timeout:4.0 error:nil];
+        }
+
         [mgr.opLock unlock];
         return 0;
     }
@@ -988,10 +1023,12 @@ void m2r_ble_unsubscribe_layer(void) {
         if (mgr.activePeripheral && mgr.activePeripheral.state == CBPeripheralStateConnected) {
             CBCharacteristic *layerCh = [mgr findCharacteristicLocked:kUuidM2rService charUuid:kUuidM2rLayerChar];
             CBCharacteristic *statusCh = [mgr findCharacteristicLocked:kUuidM2rService charUuid:kUuidM2rStatusChar];
+            CBCharacteristic *hostOsCh = [mgr findCharacteristicLocked:kUuidM2rService charUuid:kUuidM2rHostOsChar];
             CBPeripheral *p = mgr.activePeripheral;
             dispatch_async(mgr.bleQueue, ^{
                 if (layerCh) [p setNotifyValue:NO forCharacteristic:layerCh];
                 if (statusCh) [p setNotifyValue:NO forCharacteristic:statusCh];
+                if (hostOsCh) [p setNotifyValue:NO forCharacteristic:hostOsCh];
             });
         }
         [mgr.opLock unlock];

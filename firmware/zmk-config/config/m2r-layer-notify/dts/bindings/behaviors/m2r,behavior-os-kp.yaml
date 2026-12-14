@@ -1,0 +1,8 @@
+# Copyright (c) 2026 M2R Keyboard
+# SPDX-License-Identifier: MIT
+
+description: M2R host OS aware key press behavior (param1=Windows keycode, param2=macOS keycode)
+
+compatible: "m2r,behavior-os-kp"
+
+include: two_param.yaml

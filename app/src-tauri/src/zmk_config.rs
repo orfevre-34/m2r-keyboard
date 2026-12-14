@@ -493,6 +493,18 @@ const M2R_ENCODER_BEHAVIORS: &[(&str, &str)] = &[
         "m2r_enc_kp",
         "\n        m2r_enc_kp: behavior_m2r_enc_kp {\n            compatible = \"m2r,behavior-encoder-var\";\n            #sensor-binding-cells = <2>;\n            tap-ms = <20>;\n            kp-behavior = <&kp>;\n            scroll-behavior = <&msc>;\n        };\n",
     ),
+    (
+        "os_kp",
+        "\n        os_kp: behavior_m2r_os_kp {\n            compatible = \"m2r,behavior-os-kp\";\n            #binding-cells = <2>;\n        };\n",
+    ),
+    (
+        "os_app_switch",
+        "\n        os_app_switch: behavior_m2r_os_app_switch {\n            compatible = \"m2r,behavior-os-kp-preset\";\n            #binding-cells = <0>;\n            win-keycode = <LA(TAB)>;\n            mac-keycode = <LG(TAB)>;\n        };\n",
+    ),
+    (
+        "lt_desk_gesture",
+        "\n        lt_desk_gesture: behavior_lt_desk_gesture {\n            compatible = \"zmk,behavior-hold-tap\";\n            #binding-cells = <2>;\n            flavor = \"balanced\";\n            tapping-term-ms = <200>;\n            quick-tap-ms = <150>;\n            bindings = <&mo>, <&os_app_switch>;\n        };\n",
+    ),
 ];
 
 /// behaviors ブロック内の旧 scroll_up_down / scroll_up_down_fast (zmk,behavior-sensor-rotate) を
@@ -1062,6 +1074,7 @@ pub fn update_trackball_overlay(overlay: &str, cfg: &TrackballConfig) -> String 
             }
             (false, false) => {}
         }
+        scroll_proc_list.push("<&zip_m2r_os_scroll>".to_string());
         scroll_proc_list.push(format!("<&zip_scroll_scaler {smul} {sdiv}>"));
         let scroll_procs_joined = scroll_proc_list.join(", ");
 
@@ -1125,6 +1138,15 @@ pub fn update_trackball_overlay(overlay: &str, cfg: &TrackballConfig) -> String 
         }
 
         text.replace_range(l_start..l_end, &l_body);
+    }
+
+    // scroller で <&zip_m2r_os_scroll> を使う場合、未定義ならルートブロック先頭へ補完する
+    if !cfg.scroll_layers.is_empty() && !text.contains("zip_m2r_os_scroll:") {
+        let re_root = Regex::new(r"(?m)^/\s*\{\r?\n").unwrap();
+        if let Some(m) = re_root.find(&text) {
+            let def = "    /* macOS 接続かつ反転オプション有効時のみトラックボールのスクロール方向を反転 */\n    zip_m2r_os_scroll: zip_m2r_os_scroll {\n        compatible = \"m2r,input-processor-os-scroll\";\n        #input-processor-cells = <0>;\n    };\n\n";
+            text.insert_str(m.end(), def);
+        }
     }
 
     // ルート内の各 zip_gesture_* プロセッサ定義を更新
@@ -1590,7 +1612,7 @@ mod tests {
         assert_eq!(cfg.gestures.len(), 2);
         assert_eq!(cfg.gestures[0].id, "gesture_tab");
         assert_eq!(cfg.gestures[0].layers, vec![7]);
-        assert_eq!(cfg.gestures[0].up, "&kp LC(T)");
+        assert_eq!(cfg.gestures[0].up, "&os_kp LC(T) LG(T)");
         assert_eq!(update_trackball_overlay(overlay, &cfg), overlay);
 
         // 水平 1200 / 垂直 800・スクロール設定・ジェスチャ設定を変更して往復検証

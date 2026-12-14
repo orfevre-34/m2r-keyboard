@@ -218,10 +218,16 @@ async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, statu
                 if sub.device_id == status.device_id
                     && sub.has_status()
                     && (sub.has_encoder() || !status.encoder_live_available)
+                    && (sub.has_host_os() || !status.host_os.available)
                 {
                     if !status.transport_bt.available {
                         if let Some(tb) = sub.read_transport_bt() {
                             status.transport_bt = tb;
+                        }
+                    }
+                    if !status.host_os.available {
+                        if let Some(ho) = sub.read_host_os() {
+                            status.host_os = ho;
                         }
                     }
                     status.layer_notify_available = true;
@@ -241,6 +247,8 @@ async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, statu
         let state_layer = state.clone();
         let app_status = app.clone();
         let state_status = state.clone();
+        let app_host_os = app.clone();
+        let state_host_os = state.clone();
         let sub_res = tokio::task::spawn_blocking(move || {
             ble::LayerSubscription::subscribe(
                 &dev_id,
@@ -270,10 +278,23 @@ async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, statu
                                         let mut st = s.status.lock().unwrap();
                                         st.transport_bt = fresh.transport_bt;
                                     }
+                                    if fresh.host_os.available {
+                                        let mut st = s.status.lock().unwrap();
+                                        st.host_os = fresh.host_os;
+                                    }
                                     sync_widget_and_emit(&a, &s);
                                 }
                             });
                         }
+                    }
+                },
+                move |bytes| {
+                    if let Some(ho) = ble::parse_host_os_state(&bytes) {
+                        {
+                            let mut st = state_host_os.status.lock().unwrap();
+                            st.host_os = ho;
+                        }
+                        sync_widget_and_emit(&app_host_os, &state_host_os);
                     }
                 },
             )
@@ -281,12 +302,17 @@ async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, statu
         .await;
 
         match sub_res {
-            Ok(Ok((sub, initial_layer, initial_transport_bt))) => {
+            Ok(Ok((sub, initial_layer, initial_transport_bt, initial_host_os))) => {
                 *state.active_layer.lock().unwrap() = initial_layer;
                 let _ = app.emit("active-layer", initial_layer);
                 if !status.transport_bt.available {
                     if let Some(tb) = initial_transport_bt {
                         status.transport_bt = tb;
+                    }
+                }
+                if !status.host_os.available {
+                    if let Some(ho) = initial_host_os {
+                        status.host_os = ho;
                     }
                 }
                 let has_enc = sub.has_encoder();
@@ -306,6 +332,127 @@ async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, statu
     }
 }
 
+async fn write_host_os_payload_for_device(
+    state: &Arc<AppState>,
+    dev_id: &str,
+    payload: Vec<u8>,
+) -> Result<(), String> {
+    if dev_id.is_empty() {
+        return Err("接続先の BLE デバイスが見つかりません。先に更新を実行してください。".into());
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    let sent_via_sub = {
+        let guard = state.layer_sub.lock().await;
+        if let Some(sub) = guard.as_ref() {
+            if sub.device_id == dev_id && sub.has_host_os() {
+                Some(sub.write_host_os_cmd(&payload))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let sent_via_sub: Option<Result<(), String>> = None;
+
+    match sent_via_sub {
+        Some(Ok(())) => Ok(()),
+        _ => {
+            let id = dev_id.to_string();
+            let p = payload.clone();
+            tokio::task::spawn_blocking(move || ble::write_m2r_host_os(&id, &p))
+                .await
+                .map_err(|e| format!("Host OS write task error: {e}"))?
+        }
+    }
+}
+
+async fn read_host_os_for_device(
+    state: &Arc<AppState>,
+    dev_id: &str,
+) -> Result<ble::HostOsState, String> {
+    if dev_id.is_empty() {
+        return Err("接続先の BLE デバイスが見つかりません。先に更新を実行してください。".into());
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    let read_via_sub = {
+        let guard = state.layer_sub.lock().await;
+        if let Some(sub) = guard.as_ref() {
+            if sub.device_id == dev_id && sub.has_host_os() {
+                sub.read_host_os()
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let read_via_sub: Option<ble::HostOsState> = None;
+
+    if let Some(ho) = read_via_sub {
+        return Ok(ho);
+    }
+
+    let id = dev_id.to_string();
+    tokio::task::spawn_blocking(move || ble::read_m2r_host_os(&id))
+        .await
+        .map_err(|e| format!("Host OS read task error: {e}"))?
+}
+
+/// 未設定 ("auto") の接続先スロットに M2R Console 起動中 PC の OS (Windows / macOS) を自動記憶させる
+async fn maybe_auto_sync_host_os(state: &Arc<AppState>, status: &mut KeyboardStatus) {
+    let auto_sync = state.settings.lock().unwrap().auto_sync_host_os;
+    if !auto_sync
+        || !status.connected
+        || status.device_id.is_empty()
+        || !status.host_os.available
+        || !status.transport_bt.available
+    {
+        return;
+    }
+
+    let pc_os = ble::current_pc_host_os_code();
+    let payload: Option<Vec<u8>> = match status.transport_bt.selected_transport.as_str() {
+        "ble" => {
+            let idx = status.transport_bt.active_profile as usize;
+            if status
+                .host_os
+                .bt_os
+                .get(idx)
+                .map(|v| v == "auto")
+                .unwrap_or(false)
+            {
+                Some(ble::encode_host_os_set_bt_slot(status.transport_bt.active_profile, pc_os).to_vec())
+            } else {
+                None
+            }
+        }
+        "usb" => {
+            if status.host_os.usb_os == "auto" {
+                Some(ble::encode_host_os_set_usb(pc_os).to_vec())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+
+    if let Some(pkt) = payload {
+        if write_host_os_payload_for_device(state, &status.device_id, pkt)
+            .await
+            .is_ok()
+        {
+            if let Ok(fresh_ho) = read_host_os_for_device(state, &status.device_id).await {
+                status.host_os = fresh_ho;
+            }
+        }
+    }
+}
+
 async fn poll_once(app: AppHandle, state: Arc<AppState>) -> KeyboardStatus {
     let filter = state.settings.lock().unwrap().device_name_filter.clone();
     let mut status = tokio::task::spawn_blocking(move || ble::poll_keyboard_status(&filter))
@@ -313,17 +460,18 @@ async fn poll_once(app: AppHandle, state: Arc<AppState>) -> KeyboardStatus {
         .unwrap_or_default();
 
     ensure_layer_subscription(&app, &state, &mut status).await;
+    maybe_auto_sync_host_os(&state, &mut status).await;
 
     {
         let mut st_guard = state.status.lock().unwrap();
-        // 同一デバイスが接続維持中の一時的な GATT 読み取り失敗で既存 BT 状態を消さない
-        if status.connected
-            && !status.transport_bt.available
-            && st_guard.connected
-            && st_guard.device_id == status.device_id
-            && st_guard.transport_bt.available
-        {
-            status.transport_bt = st_guard.transport_bt.clone();
+        // 同一デバイスが接続維持中の一時的な GATT 読み取り失敗で既存 BT / OS 状態を消さない
+        if status.connected && st_guard.connected && st_guard.device_id == status.device_id {
+            if !status.transport_bt.available && st_guard.transport_bt.available {
+                status.transport_bt = st_guard.transport_bt.clone();
+            }
+            if !status.host_os.available && st_guard.host_os.available {
+                status.host_os = st_guard.host_os.clone();
+            }
         }
         *st_guard = status.clone();
     }
@@ -485,6 +633,58 @@ async fn clear_all_bt_profiles(
     state: State<'_, Arc<AppState>>,
 ) -> Result<KeyboardStatus, String> {
     send_control_and_refresh(app, state.inner().clone(), ble::M2R_CMD_CLEAR_ALL, 0).await
+}
+
+// ---------- M2R Host OS Profile BLE Commands ----------
+
+async fn write_host_os_and_refresh(
+    app: AppHandle,
+    state: Arc<AppState>,
+    payload: Vec<u8>,
+) -> Result<KeyboardStatus, String> {
+    let dev_id = state.status.lock().unwrap().device_id.clone();
+    write_host_os_payload_for_device(&state, &dev_id, payload).await?;
+    let fresh_ho = read_host_os_for_device(&state, &dev_id).await?;
+    let next_status = {
+        let mut st = state.status.lock().unwrap();
+        st.host_os = fresh_ho;
+        st.clone()
+    };
+    sync_widget_and_emit(&app, &state);
+    Ok(next_status)
+}
+
+#[tauri::command]
+async fn set_bt_profile_host_os(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    slot: u8,
+    os: String,
+) -> Result<KeyboardStatus, String> {
+    let code = ble::host_os_slot_str_to_code(&os)?;
+    let pkt = ble::encode_host_os_set_bt_slot(slot, code).to_vec();
+    write_host_os_and_refresh(app, state.inner().clone(), pkt).await
+}
+
+#[tauri::command]
+async fn set_usb_host_os(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    os: String,
+) -> Result<KeyboardStatus, String> {
+    let code = ble::host_os_slot_str_to_code(&os)?;
+    let pkt = ble::encode_host_os_set_usb(code).to_vec();
+    write_host_os_and_refresh(app, state.inner().clone(), pkt).await
+}
+
+#[tauri::command]
+async fn set_mac_invert_scroll(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    enabled: bool,
+) -> Result<KeyboardStatus, String> {
+    let pkt = ble::encode_host_os_set_flags(enabled).to_vec();
+    write_host_os_and_refresh(app, state.inner().clone(), pkt).await
 }
 
 // ---------- M2R Rotary Encoder BLE Live Control Commands ----------
@@ -1063,6 +1263,9 @@ pub fn run() {
             select_bt_profile,
             clear_bt_profile,
             clear_all_bt_profiles,
+            set_bt_profile_host_os,
+            set_usb_host_os,
+            set_mac_invert_scroll,
             encoder_live_read,
             encoder_live_set_layer,
             encoder_live_set_speeds,

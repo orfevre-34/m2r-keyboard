@@ -15,6 +15,7 @@ export interface AppSettings {
   closeToTray: boolean;
   autoStart: boolean;
   btProfileLabels: Record<string, string>;
+  autoSyncHostOs: boolean;
 }
 
 export interface BatteryChannel {
@@ -63,6 +64,17 @@ export interface EncoderLiveState {
   layers: EncoderLiveLayerState[];
 }
 
+export type HostOsSlotValue = "auto" | "windows" | "macos";
+export type HostOsActive = "windows" | "macos";
+
+export interface HostOsState {
+  available: boolean;
+  activeOs: HostOsActive | string;
+  macInvertScroll: boolean;
+  usbOs: HostOsSlotValue | string;
+  btOs: (HostOsSlotValue | string)[];
+}
+
 export interface KeyboardStatus {
   found: boolean;
   connected: boolean;
@@ -76,6 +88,7 @@ export interface KeyboardStatus {
   layerNotifyAvailable: boolean;
   encoderLiveAvailable: boolean;
   transportBt: TransportBtState;
+  hostOs: HostOsState;
   updatedAt: number;
   lastError: string | null;
 }

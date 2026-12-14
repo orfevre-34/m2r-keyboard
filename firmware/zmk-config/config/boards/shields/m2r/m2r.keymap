@@ -38,11 +38,11 @@
     combos {
         compatible = "zmk,combos";
 
-        /* O(8) + P(9) 同時押し: タップ = Alt+Tab、ホールド + ボール = 仮想デスクトップジェスチャ */
+        /* O(8) + P(9) 同時押し: タップ = Alt+Tab(Win)/Cmd+Tab(Mac)、ホールド + ボール = 仮想デスクトップジェスチャ */
         combo_desk_gesture {
             timeout-ms = <60>;
             key-positions = <8 9>;
-            bindings = <&lt 8 LA(TAB)>;
+            bindings = <&lt_desk_gesture 8 0>;
         };
     };
 
@@ -121,6 +121,27 @@
             tap-ms = <20>;
             kp-behavior = <&kp>;
             scroll-behavior = <&msc>;
+        };
+
+        os_kp: behavior_m2r_os_kp {
+            compatible = "m2r,behavior-os-kp";
+            #binding-cells = <2>;
+        };
+
+        os_app_switch: behavior_m2r_os_app_switch {
+            compatible = "m2r,behavior-os-kp-preset";
+            #binding-cells = <0>;
+            win-keycode = <LA(TAB)>;
+            mac-keycode = <LG(TAB)>;
+        };
+
+        lt_desk_gesture: behavior_lt_desk_gesture {
+            compatible = "zmk,behavior-hold-tap";
+            #binding-cells = <2>;
+            flavor = "balanced";
+            tapping-term-ms = <200>;
+            quick-tap-ms = <150>;
+            bindings = <&mo>, <&os_app_switch>;
         };
     };
 

@@ -62,6 +62,32 @@ const ZMK_TEMPLATE_FILES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "config/m2r-layer-notify/dts/bindings/behaviors/m2r,behavior-os-kp.yaml",
+        include_str!(
+            "../../../firmware/zmk-config/config/m2r-layer-notify/dts/bindings/behaviors/m2r,behavior-os-kp.yaml"
+        ),
+    ),
+    (
+        "config/m2r-layer-notify/dts/bindings/behaviors/m2r,behavior-os-kp-preset.yaml",
+        include_str!(
+            "../../../firmware/zmk-config/config/m2r-layer-notify/dts/bindings/behaviors/m2r,behavior-os-kp-preset.yaml"
+        ),
+    ),
+    (
+        "config/m2r-layer-notify/dts/bindings/input_processors/m2r,input-processor-os-scroll.yaml",
+        include_str!(
+            "../../../firmware/zmk-config/config/m2r-layer-notify/dts/bindings/input_processors/m2r,input-processor-os-scroll.yaml"
+        ),
+    ),
+    (
+        "config/m2r-layer-notify/src/m2r_host_os.h",
+        include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_host_os.h"),
+    ),
+    (
+        "config/m2r-layer-notify/src/m2r_host_os.c",
+        include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_host_os.c"),
+    ),
+    (
         "config/m2r-layer-notify/src/m2r_encoder.h",
         include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_encoder.h"),
     ),
@@ -74,6 +100,10 @@ const ZMK_TEMPLATE_FILES: &[(&str, &str)] = &[
         include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/layer_gatt.c"),
     ),
 ];
+
+fn default_true() -> bool {
+    true
+}
 
 /// アプリ全体の設定（%APPDATA%\m2r-console\settings.json に永続化）
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -105,6 +135,9 @@ pub struct AppSettings {
     /// BT プロファイルスロット ("0".."4") に対するローカル表示メモ名
     #[serde(default)]
     pub bt_profile_labels: HashMap<String, String>,
+    /// 未設定 (Auto) スロット接続時にこの PC の OS (Windows / macOS) をキーボードへ自動記憶させるか
+    #[serde(default = "default_true")]
+    pub auto_sync_host_os: bool,
 }
 
 impl Default for AppSettings {
@@ -124,6 +157,7 @@ impl Default for AppSettings {
             close_to_tray: true,
             auto_start: false,
             bt_profile_labels: HashMap::new(),
+            auto_sync_host_os: true,
         }
     }
 }

@@ -1161,6 +1161,44 @@ select {
   text-overflow: ellipsis;
 }
 
+.gesture-os-split-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  border-radius: var(--radius-sm);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.gesture-os-split-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.gesture-os-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.gesture-os-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  width: 28px;
+  flex-shrink: 0;
+}
+
+.gesture-os-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
 /* ---------- Macro Editor View ---------- */
 
 .macro-list {

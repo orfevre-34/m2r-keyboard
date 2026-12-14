@@ -1,0 +1,18 @@
+# Copyright (c) 2026 M2R Keyboard
+# SPDX-License-Identifier: MIT
+
+description: M2R host OS aware preset key press behavior (0-cell for hold-tap integration)
+
+compatible: "m2r,behavior-os-kp-preset"
+
+include: zero_param.yaml
+
+properties:
+  win-keycode:
+    type: int
+    required: true
+    description: Encoded ZMK keycode sent when active host OS is Windows
+  mac-keycode:
+    type: int
+    required: true
+    description: Encoded ZMK keycode sent when active host OS is macOS

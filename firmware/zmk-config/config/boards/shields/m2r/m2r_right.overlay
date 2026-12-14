@@ -73,7 +73,13 @@
 };
 
 / {
-    /* Layer 7 (- ホールド): タブ操作ジェスチャ (カーソル停止) */
+    /* macOS 接続かつ反転オプション有効時のみトラックボールのスクロール方向を反転 */
+    zip_m2r_os_scroll: zip_m2r_os_scroll {
+        compatible = "m2r,input-processor-os-scroll";
+        #input-processor-cells = <0>;
+    };
+
+    /* Layer 7 (- ホールド): タブ操作ジェスチャ (カーソル停止 / Win・macOS 自動切替) */
     zip_gesture_tab: zip_gesture_tab {
         compatible = "zmk,input-processor-mouse-gesture";
         #input-processor-cells = <0>;
@@ -93,15 +99,15 @@
         };
         tab_new {
             pattern = <GESTURE_UP>;
-            bindings = <&kp LC(T)>;
+            bindings = <&os_kp LC(T) LG(T)>;
         };
         tab_close {
             pattern = <GESTURE_DOWN>;
-            bindings = <&kp LC(W)>;
+            bindings = <&os_kp LC(W) LG(W)>;
         };
     };
 
-    /* Layer 8 (O+P コンボホールド): 仮想デスクトップ＆タスクビュージェスチャ */
+    /* Layer 8 (O+P コンボホールド): 仮想デスクトップ＆タスクビュージェスチャ (Win・macOS 自動切替) */
     zip_gesture_desk: zip_gesture_desk {
         compatible = "zmk,input-processor-mouse-gesture";
         #input-processor-cells = <0>;
@@ -113,19 +119,19 @@
 
         desk_left {
             pattern = <GESTURE_LEFT>;
-            bindings = <&kp LG(LC(LEFT))>;
+            bindings = <&os_kp LG(LC(LEFT)) LC(LEFT)>;
         };
         desk_right {
             pattern = <GESTURE_RIGHT>;
-            bindings = <&kp LG(LC(RIGHT))>;
+            bindings = <&os_kp LG(LC(RIGHT)) LC(RIGHT)>;
         };
         task_view {
             pattern = <GESTURE_UP>;
-            bindings = <&kp LG(TAB)>;
+            bindings = <&os_kp LG(TAB) LC(UP)>;
         };
         win_minimize {
             pattern = <GESTURE_DOWN>;
-            bindings = <&kp LG(DOWN)>;
+            bindings = <&os_kp LG(DOWN) LC(DOWN)>;
         };
     };
 
@@ -137,7 +143,7 @@
         /* Layer 3 (左親指右端ホールド) / Layer 6 (P ホールド): 上下左右スクロール */
         scroller {
             layers = <3 6>;
-            input-processors = <&zip_xy_to_scroll_mapper>, <&zip_scroll_transform INPUT_TRANSFORM_Y_INVERT>, <&zip_scroll_scaler 1 12>;
+            input-processors = <&zip_xy_to_scroll_mapper>, <&zip_scroll_transform INPUT_TRANSFORM_Y_INVERT>, <&zip_m2r_os_scroll>, <&zip_scroll_scaler 1 12>;
         };
 
         /* Layer 7 (- ホールド): タブジェスチャ */

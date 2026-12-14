@@ -1,5 +1,11 @@
-import { Bluetooth, RefreshCw, Trash2, Usb } from "lucide-react";
-import type { AppSettings, BatteryHistoryPoint, BleDeviceInfo, KeyboardStatus } from "../types";
+import { Bluetooth, Laptop, RefreshCw, Trash2, Usb } from "lucide-react";
+import type {
+  AppSettings,
+  BatteryHistoryPoint,
+  BleDeviceInfo,
+  HostOsSlotValue,
+  KeyboardStatus,
+} from "../types";
 
 interface BatteryViewProps {
   status: KeyboardStatus;
@@ -15,6 +21,9 @@ interface BatteryViewProps {
   onSelectBtProfile: (index: number) => void;
   onClearBtProfile: (index: number) => void;
   onClearAllBtProfiles: () => void;
+  onSetBtProfileHostOs: (slot: number, os: HostOsSlotValue) => void;
+  onSetUsbHostOs: (os: HostOsSlotValue) => void;
+  onSetMacInvertScroll: (enabled: boolean) => void;
 }
 
 function barColor(pct: number | null): string {
@@ -81,12 +90,16 @@ export function BatteryView({
   onSelectBtProfile,
   onClearBtProfile,
   onClearAllBtProfiles,
+  onSetBtProfileHostOs,
+  onSetUsbHostOs,
+  onSetMacInvertScroll,
 }: BatteryViewProps) {
   const updatedStr =
     status.updatedAt > 0
       ? new Date(status.updatedAt * 1000).toLocaleTimeString("ja-JP")
       : "未取得";
   const tb = status.transportBt;
+  const ho = status.hostOs;
   const pairedCount = tb.profiles.filter((p) => p.paired).length;
   const outputLabel =
     tb.selectedTransport === "usb"
@@ -186,6 +199,12 @@ export function BatteryView({
                     "未出力"
                   )}
                 </span>
+                {ho.available && (
+                  <span className={`badge ${ho.activeOs === "macos" ? "badge-accent" : ""}`}>
+                    <Laptop size={13} strokeWidth={1.75} />
+                    {ho.activeOs === "macos" ? "macOS モード" : "Windows モード"}
+                  </span>
+                )}
                 <div className="segment" role="group" aria-label="出力モード切替">
                   <button
                     type="button"
@@ -215,13 +234,82 @@ export function BatteryView({
           </div>
         ) : (
           <>
+            {ho.available && (
+              <>
+                <div className="section-row wrap-row">
+                  <div className="row-label">
+                    <span className="row-title">USB 接続時のホスト OS</span>
+                    <span className="row-desc">
+                      USB 出力モード時に使うエンコーダー・ボールジェスチャーの OS 動作（本体 NVS へ保存）
+                    </span>
+                  </div>
+                  <div className="row-control">
+                    {ho.usbOs === "auto" && <span className="badge">未設定 (既定 Win)</span>}
+                    <div className="segment" role="group" aria-label="USB 接続時のホスト OS">
+                      <button
+                        type="button"
+                        className={`segment-btn${ho.usbOs === "windows" ? " active" : ""}`}
+                        disabled={btBusy}
+                        onClick={() => onSetUsbHostOs("windows")}
+                      >
+                        Windows
+                      </button>
+                      <button
+                        type="button"
+                        className={`segment-btn${ho.usbOs === "macos" ? " active" : ""}`}
+                        disabled={btBusy}
+                        onClick={() => onSetUsbHostOs("macos")}
+                      >
+                        macOS
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="section-row">
+                  <div className="row-label">
+                    <span className="row-title">macOS 時はスクロール方向を自動反転</span>
+                    <span className="row-desc">
+                      macOS モード時にエンコーダーとトラックボールのスクロール向きを自動で逆にします（ナチュラルスクロール補正・即時反映）
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={ho.macInvertScroll}
+                    aria-label="macOS 時はスクロール方向を自動反転"
+                    className="toggle"
+                    disabled={btBusy}
+                    onClick={() => onSetMacInvertScroll(!ho.macInvertScroll)}
+                  />
+                </div>
+
+                <div className="section-row">
+                  <div className="row-label">
+                    <span className="row-title">未設定スロットへ接続 PC の OS を自動記憶</span>
+                    <span className="row-desc">
+                      新規ペアリングした未設定 (Auto) スロットに接続したとき、この PC の OS（Windows / macOS）を自動でキーボードへ保存します
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings.autoSyncHostOs}
+                    aria-label="未設定スロットへ接続 PC の OS を自動記憶"
+                    className="toggle"
+                    onClick={() => onUpdateSettings({ autoSyncHostOs: !settings.autoSyncHostOs })}
+                  />
+                </div>
+              </>
+            )}
+
             <div className="section-row wrap-row">
               <div className="row-label">
                 <span className="row-title">
                   キーボード本体の Bluetooth 登録一覧 ({pairedCount} / {tb.profiles.length} スロット使用中)
                 </span>
                 <span className="row-desc">
-                  ZMK は接続先ホスト名を保持しないため、各スロットに任意のメモ名を保存できます
+                  各スロットごとに OS（Windows / macOS）を記憶しておくと、接続先切替時にエンコーダーやボールジェスチャーが自動で切り替わります
                 </span>
               </div>
               <div className="row-control">
@@ -246,6 +334,7 @@ export function BatteryView({
 
             {tb.profiles.map((slot) => {
               const memo = settings.btProfileLabels?.[String(slot.index)] ?? "";
+              const slotOs = ho.btOs[slot.index] ?? "auto";
               return (
                 <div key={slot.index} className="section-row wrap-row">
                   <div className="row-label">
@@ -259,17 +348,42 @@ export function BatteryView({
                         <span className="badge">空き</span>
                       )}
                       {slot.active && <span className="badge badge-warn">選択中</span>}
+                      {ho.available && slotOs === "auto" && (
+                        <span className="badge" title="未設定（既定は Windows。接続時に自動学習可能）">
+                          OS未設定
+                        </span>
+                      )}
                       <span className="row-desc mono">
                         {slot.paired ? slot.address : "未ペアリング"}
                       </span>
                     </div>
                   </div>
                   <div className="row-control">
+                    {ho.available && (
+                      <div className="segment" role="group" aria-label={`BT #${slot.index} ホスト OS`}>
+                        <button
+                          type="button"
+                          className={`segment-btn${slotOs === "windows" ? " active" : ""}`}
+                          disabled={btBusy}
+                          onClick={() => onSetBtProfileHostOs(slot.index, "windows")}
+                        >
+                          Win
+                        </button>
+                        <button
+                          type="button"
+                          className={`segment-btn${slotOs === "macos" ? " active" : ""}`}
+                          disabled={btBusy}
+                          onClick={() => onSetBtProfileHostOs(slot.index, "macos")}
+                        >
+                          Mac
+                        </button>
+                      </div>
+                    )}
                     <input
                       className="input input-sm"
-                      style={{ width: 150 }}
+                      style={{ width: 132 }}
                       aria-label={`BT #${slot.index} メモ名`}
-                      placeholder="メモ名 (例: メインPC)"
+                      placeholder="メモ名 (例: MacBook)"
                       value={memo}
                       onChange={(e) => updateProfileLabel(slot.index, e.target.value)}
                     />

@@ -26,6 +26,7 @@ import type {
   BleDeviceInfo,
   BuildLogEvent,
   EncoderLiveState,
+  HostOsSlotValue,
   KeyboardStatus,
   StudioSnapshot,
   ThemeMode,
@@ -72,6 +73,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   closeToTray: true,
   autoStart: false,
   btProfileLabels: {},
+  autoSyncHostOs: true,
 };
 
 const EMPTY_STATUS: KeyboardStatus = {
@@ -92,6 +94,13 @@ const EMPTY_STATUS: KeyboardStatus = {
     preferredTransport: "unknown",
     activeProfile: 0,
     profiles: [],
+  },
+  hostOs: {
+    available: false,
+    activeOs: "windows",
+    macInvertScroll: false,
+    usbOs: "auto",
+    btOs: [],
   },
   updatedAt: 0,
   lastError: null,
@@ -364,6 +373,51 @@ export function App() {
       notify("全 Bluetooth プロファイルの登録を削除しました");
     } catch (e) {
       notify(`全削除エラー: ${String(e)}`);
+    } finally {
+      setBtBusy(false);
+    }
+  };
+
+  const handleSetBtProfileHostOs = async (slot: number, os: HostOsSlotValue) => {
+    setBtBusy(true);
+    try {
+      const st = await invoke<KeyboardStatus>("set_bt_profile_host_os", { slot, os });
+      setStatus(st);
+      const label = os === "macos" ? "macOS" : os === "windows" ? "Windows" : "未設定";
+      notify(`BT #${slot} のホスト OS を ${label} に設定しました（本体保存済み）`);
+    } catch (e) {
+      notify(`ホスト OS 設定エラー: ${String(e)}`);
+    } finally {
+      setBtBusy(false);
+    }
+  };
+
+  const handleSetUsbHostOs = async (os: HostOsSlotValue) => {
+    setBtBusy(true);
+    try {
+      const st = await invoke<KeyboardStatus>("set_usb_host_os", { os });
+      setStatus(st);
+      const label = os === "macos" ? "macOS" : os === "windows" ? "Windows" : "未設定";
+      notify(`USB 接続時のホスト OS を ${label} に設定しました（本体保存済み）`);
+    } catch (e) {
+      notify(`USB ホスト OS 設定エラー: ${String(e)}`);
+    } finally {
+      setBtBusy(false);
+    }
+  };
+
+  const handleSetMacInvertScroll = async (enabled: boolean) => {
+    setBtBusy(true);
+    try {
+      const st = await invoke<KeyboardStatus>("set_mac_invert_scroll", { enabled });
+      setStatus(st);
+      notify(
+        enabled
+          ? "macOS 接続時のスクロール自動反転を有効にしました"
+          : "macOS 接続時のスクロール自動反転を無効にしました"
+      );
+    } catch (e) {
+      notify(`スクロール反転設定エラー: ${String(e)}`);
     } finally {
       setBtBusy(false);
     }
@@ -1004,10 +1058,16 @@ export function App() {
                 {status.transportBt.selectedTransport === "usb" ? (
                   <>
                     <Usb size={13} strokeWidth={1.75} /> USB
+                    {status.hostOs.available
+                      ? ` · ${status.hostOs.activeOs === "macos" ? "Mac" : "Win"}`
+                      : ""}
                   </>
                 ) : status.transportBt.selectedTransport === "ble" ? (
                   <>
                     <Bluetooth size={13} strokeWidth={1.75} /> BLE #{status.transportBt.activeProfile}
+                    {status.hostOs.available
+                      ? ` · ${status.hostOs.activeOs === "macos" ? "Mac" : "Win"}`
+                      : ""}
                   </>
                 ) : (
                   "未出力"
@@ -1117,6 +1177,9 @@ export function App() {
               onSelectBtProfile={handleSelectBtProfile}
               onClearBtProfile={handleClearBtProfile}
               onClearAllBtProfiles={handleClearAllBtProfiles}
+              onSetBtProfileHostOs={handleSetBtProfileHostOs}
+              onSetUsbHostOs={handleSetUsbHostOs}
+              onSetMacInvertScroll={handleSetMacInvertScroll}
             />
           )}
 
@@ -1124,6 +1187,8 @@ export function App() {
             <TrackballView
               config={bundle.trackball}
               layers={bundle.layers}
+              hostOs={status.hostOs}
+              hostOsBusy={btBusy}
               dirty={dirty}
               onChange={(trackball) => {
                 setBundle({ ...bundle, trackball });
@@ -1131,6 +1196,7 @@ export function App() {
               }}
               onSaveConfig={handleSaveConfig}
               onOpenEncoder={() => setTab("encoder")}
+              onSetMacInvertScroll={handleSetMacInvertScroll}
             />
           )}
 
@@ -1139,6 +1205,8 @@ export function App() {
               layers={bundle.layers}
               macros={bundle.macros}
               encoder={bundle.encoder}
+              hostOs={status.hostOs}
+              hostOsBusy={btBusy}
               liveAvailable={status.connected && status.encoderLiveAvailable}
               liveState={encoderLive}
               liveBusy={encoderLiveBusy}
@@ -1158,6 +1226,7 @@ export function App() {
                 setTab("keymap");
               }}
               onJumpToFirmware={() => setTab("firmware")}
+              onSetMacInvertScroll={handleSetMacInvertScroll}
               onLivePull={handleEncoderLivePull}
               onLivePushLayer={handleEncoderLivePushLayer}
               onLivePushSpeeds={handleEncoderLivePushSpeeds}

@@ -33,6 +33,19 @@
  *     0x02: スクロール速度設定 (5 bytes)
  *     0x03: NVS 永続保存 (1 byte)
  *     0x04: keymap 既定へリセット (1 byte)
+ * Host OS Char UUID:     7d2e0005-4d32-5200-8000-00805f9b34fb (Read + Write + Notify)
+ *   Read / Notify (5 + N bytes):
+ *     [0] version (=1)
+ *     [1] active_os (0=Windows, 1=macOS)
+ *     [2] flags (bit0=mac_invert_scroll)
+ *     [3] usb_os (0=Auto/Win, 1=Windows, 2=macOS)
+ *     [4] profile_count (N)
+ *     [5 + i] 各 BT スロットの OS 設定 (0=Auto/Win, 1=Windows, 2=macOS)
+ *   Write:
+ *     0x01: BT スロット OS 設定 [0x01, slot, os_val]
+ *     0x02: USB OS 設定 [0x02, os_val]
+ *     0x03: アクティブ接続先 OS 設定 [0x03, os_val]
+ *     0x04: フラグ設定 [0x04, flags]
  */
 
 #include <errno.h>
@@ -54,6 +67,7 @@
 #include <zmk/keymap.h>
 
 #include "m2r_encoder.h"
+#include "m2r_host_os.h"
 
 #define M2R_LAYER_SVC_UUID \
     BT_UUID_128_ENCODE(0x7d2e0000, 0x4d32, 0x5200, 0x8000, 0x00805f9b34fb)
@@ -65,6 +79,8 @@
     BT_UUID_128_ENCODE(0x7d2e0003, 0x4d32, 0x5200, 0x8000, 0x00805f9b34fb)
 #define M2R_ENCODER_CHRC_UUID \
     BT_UUID_128_ENCODE(0x7d2e0004, 0x4d32, 0x5200, 0x8000, 0x00805f9b34fb)
+#define M2R_HOST_OS_CHRC_UUID \
+    BT_UUID_128_ENCODE(0x7d2e0005, 0x4d32, 0x5200, 0x8000, 0x00805f9b34fb)
 
 #define M2R_STATUS_VERSION 1
 #define M2R_MAX_PROFILES 8
@@ -79,6 +95,7 @@
 static uint8_t current_layer = 0;
 static bool layer_notify_enabled = false;
 static bool status_notify_enabled = false;
+static bool host_os_notify_enabled = false;
 
 static struct k_mutex cmd_mutex;
 static uint8_t pending_opcode = 0;
@@ -153,6 +170,11 @@ static void layer_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t valu
 static void status_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t value) {
     ARG_UNUSED(attr);
     status_notify_enabled = (value == BT_GATT_CCC_NOTIFY);
+}
+
+static void host_os_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t value) {
+    ARG_UNUSED(attr);
+    host_os_notify_enabled = (value == BT_GATT_CCC_NOTIFY);
 }
 
 static ssize_t read_active_layer(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
@@ -242,6 +264,42 @@ static ssize_t write_encoder_cfg(struct bt_conn *conn, const struct bt_gatt_attr
     return len;
 }
 
+static void notify_host_os_work_cb(struct k_work *work);
+static K_WORK_DEFINE(notify_host_os_work, notify_host_os_work_cb);
+
+static ssize_t read_host_os_cfg(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+                                uint16_t len, uint16_t offset) {
+    uint8_t payload[M2R_HOST_OS_READ_BUF_MAX];
+    size_t payload_len = m2r_host_os_serialize_state(payload, sizeof(payload));
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, payload, payload_len);
+}
+
+static ssize_t write_host_os_cfg(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+                                 const void *buf, uint16_t len, uint16_t offset, uint8_t flags) {
+    ARG_UNUSED(conn);
+    ARG_UNUSED(attr);
+    ARG_UNUSED(flags);
+
+    if (offset != 0 || len < 2) {
+        return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+    }
+
+    int rc = m2r_host_os_handle_write((const uint8_t *)buf, len);
+    if (rc == -EINVAL) {
+        return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+    }
+    if (rc == -EDOM) {
+        return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+    }
+    if (rc < 0) {
+        return BT_GATT_ERR(BT_ATT_ERR_NOT_SUPPORTED);
+    }
+    if (host_os_notify_enabled) {
+        k_work_submit(&notify_host_os_work);
+    }
+    return len;
+}
+
 /*
  * attrs インデックス構成:
  *   [0] Primary Service (7d2e0000)
@@ -249,6 +307,7 @@ static ssize_t write_encoder_cfg(struct bt_conn *conn, const struct bt_gatt_attr
  *   [4] Status Char Decl (7d2e0002)  / [5] Value / [6] CCC
  *   [7] Control Char Decl (7d2e0003) / [8] Value
  *   [9] Encoder Char Decl (7d2e0004) / [10] Value
+ *   [11] Host OS Char Decl (7d2e0005)/ [12] Value / [13] CCC
  */
 BT_GATT_SERVICE_DEFINE(
     m2r_layer_svc, BT_GATT_PRIMARY_SERVICE(BT_UUID_DECLARE_128(M2R_LAYER_SVC_UUID)),
@@ -265,7 +324,12 @@ BT_GATT_SERVICE_DEFINE(
     BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(M2R_ENCODER_CHRC_UUID),
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
                            BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT,
-                           read_encoder_cfg, write_encoder_cfg, NULL));
+                           read_encoder_cfg, write_encoder_cfg, NULL),
+    BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(M2R_HOST_OS_CHRC_UUID),
+                           BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE | BT_GATT_CHRC_NOTIFY,
+                           BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT,
+                           read_host_os_cfg, write_host_os_cfg, NULL),
+    BT_GATT_CCC(host_os_ccc_cfg_changed, BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT));
 
 static void notify_layer_work_cb(struct k_work *work) {
     ARG_UNUSED(work);
@@ -289,6 +353,18 @@ static void notify_status_work_cb(struct k_work *work) {
 }
 
 static K_WORK_DEFINE(notify_status_work, notify_status_work_cb);
+
+static void notify_host_os_work_cb(struct k_work *work) {
+    ARG_UNUSED(work);
+    if (!host_os_notify_enabled) {
+        return;
+    }
+    uint8_t payload[M2R_HOST_OS_READ_BUF_MAX];
+    size_t len = m2r_host_os_serialize_state(payload, sizeof(payload));
+    if (len > 0) {
+        (void)bt_gatt_notify(NULL, &m2r_layer_svc.attrs[11], payload, len);
+    }
+}
 
 static void control_work_cb(struct k_work *work) {
     ARG_UNUSED(work);
@@ -322,10 +398,12 @@ static void control_work_cb(struct k_work *work) {
         } else {
             zmk_ble_clear_bonds();
         }
+        m2r_host_os_reset_bt_slot(arg);
         break;
     }
     case M2R_CMD_CLEAR_ALL:
         zmk_ble_clear_all_bonds();
+        m2r_host_os_reset_all_bt_slots();
         break;
     default:
         return;
@@ -333,6 +411,9 @@ static void control_work_cb(struct k_work *work) {
 
     if (status_notify_enabled) {
         k_work_submit(&notify_status_work);
+    }
+    if (host_os_notify_enabled) {
+        k_work_submit(&notify_host_os_work);
     }
 }
 
@@ -359,6 +440,9 @@ static int m2r_event_cb(const zmk_event_t *eh) {
     if (as_zmk_endpoint_changed(eh) || as_zmk_ble_active_profile_changed(eh)) {
         if (status_notify_enabled) {
             k_work_submit(&notify_status_work);
+        }
+        if (host_os_notify_enabled) {
+            k_work_submit(&notify_host_os_work);
         }
         return 0;
     }

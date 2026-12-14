@@ -511,8 +511,18 @@ function formatModCompact(mods: string[]): string | undefined {
   return mods.map((m) => MOD_WRAPPER_INFO[m]?.tiny ?? m).join("+");
 }
 
-function formatModFull(mods: string[]): string {
-  return mods.map((m) => MOD_WRAPPER_INFO[m]?.full ?? m).join("+");
+function formatModFull(mods: string[], os: "windows" | "macos" = "windows"): string {
+  return mods
+    .map((m) => {
+      if (os === "macos") {
+        if (m === "LG") return "Cmd";
+        if (m === "RG") return "RCmd";
+        if (m === "LA") return "Opt";
+        if (m === "RA") return "ROpt";
+      }
+      return MOD_WRAPPER_INFO[m]?.full ?? m;
+    })
+    .join("+");
 }
 
 function baseKeycodeLabel(keyName: string): string {
@@ -613,6 +623,13 @@ export function formatBindingLabel(
   if (parts[0] === "&kp" && parts[1]) {
     return formatKeyExpr(parts.slice(1).join(" "));
   }
+  if (parts[0] === "&os_kp" && parts.length >= 3) {
+    const winPart = formatKeyExpr(parts[1]);
+    return {
+      main: winPart.main,
+      sub: winPart.sub ? `${winPart.sub}·OS` : "OS",
+    };
+  }
   if (parts.length >= 2) {
     return { main: parts.slice(1).join(" "), sub: parts[0].replace(/^&/, "") };
   }
@@ -630,6 +647,11 @@ export function formatBindingSummary(binding: string, macros?: KeymapMacro[]): s
   if (parts[0] === "&kp" && parts[1]) {
     return labelForKeycode(parts.slice(1).join(" "));
   }
+  if (parts[0] === "&os_kp" && parts.length >= 3) {
+    const winLbl = labelForKeycode(parts[1], "windows");
+    const macLbl = labelForKeycode(parts[2], "macos");
+    return `Win: ${winLbl} / Mac: ${macLbl}`;
+  }
   if (parts[0] === "&lt" && parts.length >= 3) {
     return `${labelForKeycode(parts.slice(2).join(" "))} / 長押し Layer(${parts[1]})`;
   }
@@ -642,10 +664,38 @@ export function formatBindingSummary(binding: string, macros?: KeymapMacro[]): s
   return sub ? `${sub}: ${main}` : main;
 }
 
-export function labelForKeycode(keyName: string): string {
+export function labelForKeycode(
+  keyName: string,
+  os: "windows" | "macos" = "windows"
+): string {
   const { mods, inner } = unwrapModifiers(keyName);
   const base = baseKeycodeLabel(inner);
-  return mods.length > 0 ? `${formatModFull(mods)}+${base}` : base;
+  return mods.length > 0 ? `${formatModFull(mods, os)}+${base}` : base;
+}
+
+/** `&os_kp <win> <mac>` / `&kp <common>` を OS 別キーコードへ分解する */
+export function parseOsKpBinding(raw: string): {
+  isOsSplit: boolean;
+  winKey: string;
+  macKey: string;
+} | null {
+  const trimmed = raw.trim();
+  const parts = trimmed.split(/\s+/);
+  if (parts[0] === "&os_kp" && parts.length === 3) {
+    return { isOsSplit: true, winKey: parts[1], macKey: parts[2] };
+  }
+  if (parts[0] === "&kp" && parts.length === 2) {
+    return { isOsSplit: false, winKey: parts[1], macKey: parts[1] };
+  }
+  return null;
+}
+
+export function buildOsKpBinding(winKey: string, macKey: string): string {
+  const w = winKey.trim();
+  const m = macKey.trim();
+  if (!w && !m) return "&none";
+  if (w === m) return `&kp ${w}`;
+  return `&os_kp ${w || m} ${m || w}`;
 }
 
 export function findKeycodeHidUsage(keyName: string): number | undefined {
@@ -1245,9 +1295,9 @@ export const ENCODER_MODE_DEFS: EncoderModeDef[] = [
   },
   {
     id: 3,
-    label: "ウィンドウスイッチャー (Alt+Tab)",
+    label: "ウィンドウスイッチャー (Alt/Cmd+Tab)",
     shortLabel: "ウィンドウスイッチャー",
-    desc: "レイヤー保持中は Alt を押し続け、回転で Tab / Shift+Tab 巡回、離して確定",
+    desc: "レイヤー保持中は Win=Alt / Mac=Cmd を押し続け、回転で Tab / Shift+Tab 巡回、離して確定",
     cwLabel: "次のウィンドウ (Tab)",
     ccwLabel: "前のウィンドウ (⇧Tab)",
     normalCode: "&win_switcher",
@@ -1257,7 +1307,7 @@ export const ENCODER_MODE_DEFS: EncoderModeDef[] = [
     id: 4,
     label: "タブ切替 (Ctrl+Tab)",
     shortLabel: "タブ切替",
-    desc: "ブラウザやエディタのタブを回転で前後移動",
+    desc: "ブラウザやエディタのタブを回転で前後移動（Win / Mac 共通）",
     cwLabel: "次のタブ (Ctrl+Tab)",
     ccwLabel: "前のタブ (Ctrl+⇧Tab)",
     normalCode: "&m2r_enc_kp LC(TAB) LC(LS(TAB))",
@@ -1266,9 +1316,9 @@ export const ENCODER_MODE_DEFS: EncoderModeDef[] = [
   },
   {
     id: 5,
-    label: "仮想デスクトップ切替",
+    label: "仮想デスクトップ / スペース切替",
     shortLabel: "仮想デスクトップ",
-    desc: "Windows の仮想デスクトップを左右へ切り替え",
+    desc: "Win=Win+Ctrl+←/→、Mac=Ctrl+←/→ でデスクトップを左右へ切り替え",
     cwLabel: "右デスクトップ",
     ccwLabel: "左デスクトップ",
     normalCode: "&m2r_enc_kp LG(LC(RIGHT)) LG(LC(LEFT))",
@@ -1323,9 +1373,9 @@ export const ENCODER_MODE_DEFS: EncoderModeDef[] = [
     id: 10,
     label: "ズーム ±",
     shortLabel: "ズーム",
-    desc: "ブラウザや画像・エディタを拡大/縮小",
-    cwLabel: "拡大 (Ctrl++)",
-    ccwLabel: "縮小 (Ctrl+-)",
+    desc: "ブラウザや画像・エディタを拡大/縮小（Win=Ctrl+± / Mac=Cmd+±）",
+    cwLabel: "拡大 (Ctrl/Cmd++)",
+    ccwLabel: "縮小 (Ctrl/Cmd+-)",
     normalCode: "&m2r_enc_kp LC(PLUS) LC(MINUS)",
     invertedCode: "&m2r_enc_kp LC(MINUS) LC(PLUS)",
     keyPair: ["LC(PLUS)", "LC(MINUS)"],
@@ -1334,9 +1384,9 @@ export const ENCODER_MODE_DEFS: EncoderModeDef[] = [
     id: 11,
     label: "やり直し / 元に戻す",
     shortLabel: "Undo / Redo",
-    desc: "回転で履歴を戻る (Ctrl+Z) / 進む (Ctrl+Y)",
-    cwLabel: "やり直し (Ctrl+Y)",
-    ccwLabel: "元に戻す (Ctrl+Z)",
+    desc: "回転で履歴を戻る / 進む（Win=Ctrl+Z/Y、Mac=Cmd+Z/Cmd+⇧Z）",
+    cwLabel: "やり直し (Ctrl+Y / Cmd+⇧Z)",
+    ccwLabel: "元に戻す (Ctrl/Cmd+Z)",
     normalCode: "&m2r_enc_kp LC(Y) LC(Z)",
     invertedCode: "&m2r_enc_kp LC(Z) LC(Y)",
     keyPair: ["LC(Y)", "LC(Z)"],
@@ -1503,8 +1553,11 @@ export function liveLayerToSensorBinding(
   return buildSensorBinding(live.mode, live.invert);
 }
 
-/** エンコーダー設定の表示用ラベルと CW / CCW 動作要約を返す */
-export function describeSensorBinding(raw: string): {
+/** エンコーダー設定の表示用ラベルと CW / CCW 動作要約を返す（activeOs に応じてショートカット表記を切替） */
+export function describeSensorBinding(
+  raw: string,
+  activeOs: "windows" | "macos" = "windows"
+): {
   mode: number;
   label: string;
   shortLabel: string;
@@ -1516,8 +1569,8 @@ export function describeSensorBinding(raw: string): {
   const def = ENCODER_MODE_DEFS.find((d) => d.id === parsed.mode);
 
   if (parsed.mode === 13) {
-    const cwLbl = parsed.cwKey ? labelForKeycode(parsed.cwKey) : raw.trim() || "—";
-    const ccwLbl = parsed.ccwKey ? labelForKeycode(parsed.ccwKey) : "—";
+    const cwLbl = parsed.cwKey ? labelForKeycode(parsed.cwKey, activeOs) : raw.trim() || "—";
+    const ccwLbl = parsed.ccwKey ? labelForKeycode(parsed.ccwKey, activeOs) : "—";
     return {
       mode: 13,
       label: parsed.cwKey && parsed.ccwKey ? `${cwLbl} / ${ccwLbl}` : raw.trim() || "カスタム",
@@ -1539,8 +1592,21 @@ export function describeSensorBinding(raw: string): {
     };
   }
 
-  const cwLabel = parsed.invert ? def.ccwLabel : def.cwLabel;
-  const ccwLabel = parsed.invert ? def.cwLabel : def.ccwLabel;
+  let baseCw = def.cwLabel;
+  let baseCcw = def.ccwLabel;
+  if (def.id === 5) {
+    baseCw = activeOs === "macos" ? "右スペース (Ctrl+→)" : "右デスクトップ (Win+Ctrl+→)";
+    baseCcw = activeOs === "macos" ? "左スペース (Ctrl+←)" : "左デスクトップ (Win+Ctrl+←)";
+  } else if (def.id === 10) {
+    baseCw = activeOs === "macos" ? "拡大 (Cmd++)" : "拡大 (Ctrl++)";
+    baseCcw = activeOs === "macos" ? "縮小 (Cmd+-)" : "縮小 (Ctrl+-)";
+  } else if (def.id === 11) {
+    baseCw = activeOs === "macos" ? "やり直し (Cmd+⇧Z)" : "やり直し (Ctrl+Y)";
+    baseCcw = activeOs === "macos" ? "元に戻す (Cmd+Z)" : "元に戻す (Ctrl+Z)";
+  }
+
+  const cwLabel = parsed.invert ? baseCcw : baseCw;
+  const ccwLabel = parsed.invert ? baseCw : baseCcw;
   const suffix = parsed.invert ? " (反転)" : "";
   return {
     mode: def.id,

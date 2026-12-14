@@ -69,6 +69,21 @@ pub struct EncoderLiveState {
     pub layers: Vec<EncoderLiveLayerState>,
 }
 
+/// キーボード本体のホスト OS (Windows / macOS) プロファイル状態 (Char 7d2e0005)
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HostOsState {
+    pub available: bool,
+    /// 現在の実効 OS: "windows" | "macos"
+    pub active_os: String,
+    /// macOS 接続時にエンコーダー・トラックボールのスクロール方向を自動反転するか
+    pub mac_invert_scroll: bool,
+    /// USB 接続時の記憶設定: "auto" | "windows" | "macos"
+    pub usb_os: String,
+    /// 各 BT スロット (0..N-1) の記憶設定: "auto" | "windows" | "macos"
+    pub bt_os: Vec<String>,
+}
+
 /// キーボードの現在状態スナップショット
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -94,6 +109,9 @@ pub struct KeyboardStatus {
     /// M2R 出力モード・BT プロファイル状態
     #[serde(default)]
     pub transport_bt: TransportBtState,
+    /// M2R ホスト OS (Windows / macOS) プロファイル状態
+    #[serde(default)]
+    pub host_os: HostOsState,
     /// 最終更新 UNIX 秒
     pub updated_at: u64,
     /// 直近の取得エラー（なければ None）
@@ -131,6 +149,9 @@ pub const M2R_STATUS_CHAR_UUID_STR: &str = "7d2e0002-4d32-5200-8000-00805f9b34fb
 pub const M2R_CONTROL_CHAR_UUID_STR: &str = "7d2e0003-4d32-5200-8000-00805f9b34fb";
 /// M2R ロータリーエンコーダーライブ制御 BLE Characteristic UUID
 pub const M2R_ENCODER_CHAR_UUID_STR: &str = "7d2e0004-4d32-5200-8000-00805f9b34fb";
+/// M2R ホスト OS プロファイル BLE Characteristic UUID
+#[allow(dead_code)]
+pub const M2R_HOST_OS_CHAR_UUID_STR: &str = "7d2e0005-4d32-5200-8000-00805f9b34fb";
 
 /// ZMK Studio BLE Service UUID: 00000000-0196-6107-c967-c5cfb1c2482a
 #[cfg(windows)]
@@ -167,6 +188,11 @@ pub const M2R_CONTROL_CHAR_GUID: windows::core::GUID =
 pub const M2R_ENCODER_CHAR_GUID: windows::core::GUID =
     windows::core::GUID::from_u128(0x7d2e0004_4d32_5200_8000_00805f9b34fb);
 
+/// M2R ホスト OS プロファイル BLE Characteristic UUID: 7d2e0005-4d32-5200-8000-00805f9b34fb
+#[cfg(windows)]
+pub const M2R_HOST_OS_CHAR_GUID: windows::core::GUID =
+    windows::core::GUID::from_u128(0x7d2e0005_4d32_5200_8000_00805f9b34fb);
+
 pub const M2R_CMD_SET_OUTPUT: u8 = 0x01;
 pub const M2R_CMD_SELECT_PROFILE: u8 = 0x02;
 pub const M2R_CMD_CLEAR_PROFILE: u8 = 0x03;
@@ -176,6 +202,91 @@ pub const M2R_ENC_CMD_SET_LAYER: u8 = 0x01;
 pub const M2R_ENC_CMD_SET_SPEEDS: u8 = 0x02;
 pub const M2R_ENC_CMD_SAVE: u8 = 0x03;
 pub const M2R_ENC_CMD_RESET: u8 = 0x04;
+
+pub const M2R_HOST_OS_CMD_SET_BT_SLOT: u8 = 0x01;
+pub const M2R_HOST_OS_CMD_SET_USB: u8 = 0x02;
+#[allow(dead_code)]
+pub const M2R_HOST_OS_CMD_SET_ACTIVE: u8 = 0x03;
+pub const M2R_HOST_OS_CMD_SET_FLAGS: u8 = 0x04;
+pub const M2R_HOST_OS_FLAG_MAC_INVERT_SCROLL: u8 = 0x01;
+
+pub const M2R_HOST_OS_SLOT_AUTO: u8 = 0;
+pub const M2R_HOST_OS_SLOT_WINDOWS: u8 = 1;
+pub const M2R_HOST_OS_SLOT_MACOS: u8 = 2;
+
+/// このアプリを実行している PC の OS コードを返す (1=Windows, 2=macOS)
+pub fn current_pc_host_os_code() -> u8 {
+    #[cfg(target_os = "macos")]
+    {
+        M2R_HOST_OS_SLOT_MACOS
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        M2R_HOST_OS_SLOT_WINDOWS
+    }
+}
+
+fn host_os_slot_code_to_str(code: u8) -> String {
+    match code {
+        M2R_HOST_OS_SLOT_WINDOWS => "windows",
+        M2R_HOST_OS_SLOT_MACOS => "macos",
+        _ => "auto",
+    }
+    .to_string()
+}
+
+pub fn host_os_slot_str_to_code(s: &str) -> Result<u8, String> {
+    match s {
+        "auto" => Ok(M2R_HOST_OS_SLOT_AUTO),
+        "windows" => Ok(M2R_HOST_OS_SLOT_WINDOWS),
+        "macos" => Ok(M2R_HOST_OS_SLOT_MACOS),
+        _ => Err(format!("不正なホスト OS 指定です: {s}")),
+    }
+}
+
+/// 7d2e0005 の Read / Notify ペイロード (5 + N bytes) をパースする
+pub fn parse_host_os_state(bytes: &[u8]) -> Option<HostOsState> {
+    if bytes.len() < 5 || bytes[0] != 1 {
+        return None;
+    }
+    let count = bytes[4] as usize;
+    if bytes.len() < 5 + count {
+        return None;
+    }
+    let active_os = if bytes[1] == 1 { "macos" } else { "windows" }.to_string();
+    let mac_invert_scroll = (bytes[2] & M2R_HOST_OS_FLAG_MAC_INVERT_SCROLL) != 0;
+    let usb_os = host_os_slot_code_to_str(bytes[3]);
+    let bt_os = bytes[5..5 + count]
+        .iter()
+        .map(|&b| host_os_slot_code_to_str(b))
+        .collect();
+    Some(HostOsState {
+        available: true,
+        active_os,
+        mac_invert_scroll,
+        usb_os,
+        bt_os,
+    })
+}
+
+pub fn encode_host_os_set_bt_slot(slot: u8, os_code: u8) -> [u8; 3] {
+    [M2R_HOST_OS_CMD_SET_BT_SLOT, slot, os_code]
+}
+
+pub fn encode_host_os_set_usb(os_code: u8) -> [u8; 2] {
+    [M2R_HOST_OS_CMD_SET_USB, os_code]
+}
+
+pub fn encode_host_os_set_flags(mac_invert_scroll: bool) -> [u8; 2] {
+    [
+        M2R_HOST_OS_CMD_SET_FLAGS,
+        if mac_invert_scroll {
+            M2R_HOST_OS_FLAG_MAC_INVERT_SCROLL
+        } else {
+            0
+        },
+    ]
+}
 
 fn transport_code_to_str(code: u8) -> String {
     match code {
@@ -369,6 +480,7 @@ mod win_ble {
         status_ch: Option<(GattCharacteristic, i64)>,
         control_ch: Option<GattCharacteristic>,
         encoder_ch: Option<GattCharacteristic>,
+        host_os_ch: Option<(GattCharacteristic, Option<i64>)>,
     }
 
     // WinRT の BLE/GATT オブジェクトはアジャイルオブジェクトのためスレッド間移動可能
@@ -383,6 +495,12 @@ mod win_ble {
             if let Some((sch, stok)) = &self.status_ch {
                 let _ = sch.RemoveValueChanged(*stok);
                 let _ = sch.WriteClientCharacteristicConfigurationDescriptorAsync(
+                    GattClientCharacteristicConfigurationDescriptorValue::None,
+                );
+            }
+            if let Some((och, Some(otok))) = &self.host_os_ch {
+                let _ = och.RemoveValueChanged(*otok);
+                let _ = och.WriteClientCharacteristicConfigurationDescriptorAsync(
                     GattClientCharacteristicConfigurationDescriptorValue::None,
                 );
             }
@@ -485,11 +603,30 @@ mod win_ble {
             self.encoder_ch.is_some()
         }
 
+        pub fn has_host_os(&self) -> bool {
+            self.host_os_ch.is_some()
+        }
+
         /// 保持済みの status キャラクタリスティックから最新の出力モード・BT 状態を読む
         pub fn read_transport_bt(&self) -> Option<TransportBtState> {
             let (sch, _) = self.status_ch.as_ref()?;
             let bytes = read_char_bytes(sch)?;
             parse_transport_bt_full(&bytes)
+        }
+
+        /// 保持済みの host_os キャラクタリスティック (7d2e0005) から最新のホスト OS 状態を読む
+        pub fn read_host_os(&self) -> Option<HostOsState> {
+            let (och, _) = self.host_os_ch.as_ref()?;
+            let bytes = read_char_bytes(och)?;
+            parse_host_os_state(&bytes)
+        }
+
+        /// 保持済みの host_os キャラクタリスティック (7d2e0005) へコマンドを書き込む
+        pub fn write_host_os_cmd(&self, payload: &[u8]) -> Result<(), String> {
+            let (och, _) = self.host_os_ch.as_ref().ok_or_else(|| {
+                "ホスト OS 切替に未対応のファームウェアです。最新ファームウェア（右）を書き込んでください。".to_string()
+            })?;
+            write_char_bytes(och, payload)
         }
 
         /// 保持済みの control キャラクタリスティックへ制御コマンドを書き込む
@@ -519,14 +656,16 @@ mod win_ble {
             write_char_bytes(ch, payload)
         }
 
-        pub fn subscribe<F, G>(
+        pub fn subscribe<F, G, H>(
             device_id: &str,
             on_layer: F,
             on_status: G,
-        ) -> Result<(Self, u8, Option<TransportBtState>), String>
+            on_host_os: H,
+        ) -> Result<(Self, u8, Option<TransportBtState>, Option<HostOsState>), String>
         where
             F: Fn(u8) + Send + Sync + 'static,
             G: Fn(Vec<u8>) + Send + Sync + 'static,
+            H: Fn(Vec<u8>) + Send + Sync + 'static,
         {
             let dev = BluetoothLEDevice::FromIdAsync(&HSTRING::from(device_id))
                 .map_err(|e| format!("BLE open failed: {e}"))?
@@ -624,6 +763,50 @@ mod win_ble {
             let control_ch = find_char_prefer_cached(&svc, M2R_CONTROL_CHAR_GUID).ok();
             let encoder_ch = find_char_prefer_cached(&svc, M2R_ENCODER_CHAR_GUID).ok();
 
+            // ホスト OS プロファイルキャラクタリスティック (7d2e0005) があれば読み取り & Notify 購読する
+            let mut initial_host_os = None;
+            let mut host_os_ch = None;
+            if let Ok(och) = find_char_prefer_cached(&svc, M2R_HOST_OS_CHAR_GUID) {
+                if let Some(bytes) = read_char_bytes(&och) {
+                    initial_host_os = parse_host_os_state(&bytes);
+                }
+                let ocb = Arc::new(on_host_os);
+                let ohandler =
+                    TypedEventHandler::<GattCharacteristic, GattValueChangedEventArgs>::new(
+                        move |_sender, args| {
+                            if let Some(args) = args.as_ref() {
+                                if let Ok(buf) = args.CharacteristicValue() {
+                                    if let Ok(reader) = DataReader::FromBuffer(&buf) {
+                                        let len =
+                                            reader.UnconsumedBufferLength().unwrap_or(0) as usize;
+                                        if len > 0 {
+                                            let mut bytes = vec![0u8; len];
+                                            if reader.ReadBytes(&mut bytes).is_ok() {
+                                                ocb(bytes);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Ok(())
+                        },
+                    );
+                let mut otok_opt = None;
+                if let Ok(otok) = och.ValueChanged(&ohandler) {
+                    let occcd = och
+                        .WriteClientCharacteristicConfigurationDescriptorAsync(
+                            GattClientCharacteristicConfigurationDescriptorValue::Notify,
+                        )
+                        .and_then(|op| op.get());
+                    if matches!(occcd, Ok(GattCommunicationStatus::Success)) {
+                        otok_opt = Some(otok);
+                    } else {
+                        let _ = och.RemoveValueChanged(otok);
+                    }
+                }
+                host_os_ch = Some((och, otok_opt));
+            }
+
             Ok((
                 Self {
                     device_id: device_id.to_string(),
@@ -634,9 +817,11 @@ mod win_ble {
                     status_ch,
                     control_ch,
                     encoder_ch,
+                    host_os_ch,
                 },
                 initial_layer,
                 initial_transport_bt,
+                initial_host_os,
             ))
         }
     }
@@ -675,6 +860,45 @@ mod win_ble {
 
         let ch = find_char_prefer_cached(&svc, M2R_ENCODER_CHAR_GUID).map_err(|_| {
             "エンコーダーライブ制御に未対応のファームウェアです。最新ファームウェア（右）を書き込んでください。".to_string()
+        })?;
+
+        write_char_bytes(&ch, payload)
+    }
+
+    /// M2R ホスト OS キャラクタリスティック (7d2e0005) から現在状態を読み取る
+    pub fn read_m2r_host_os(device_id: &str) -> Result<HostOsState, String> {
+        let dev = BluetoothLEDevice::FromIdAsync(&HSTRING::from(device_id))
+            .map_err(|e| format!("BLE open failed: {e}"))?
+            .get()
+            .map_err(|e| format!("BLE open wait failed: {e}"))?;
+
+        let svc = find_service_prefer_cached(&dev, M2R_LAYER_SERVICE_GUID).map_err(|_| {
+            "M2R カスタムサービスが見つかりません。最新ファームウェアを書き込んで再ペアリングしてください。".to_string()
+        })?;
+
+        let ch = find_char_prefer_cached(&svc, M2R_HOST_OS_CHAR_GUID).map_err(|_| {
+            "ホスト OS 切替に未対応のファームウェアです。最新ファームウェア（右）を書き込んでください。".to_string()
+        })?;
+
+        let bytes = read_char_bytes(&ch)
+            .ok_or_else(|| "ホスト OS 設定の読み取りに失敗しました。".to_string())?;
+        parse_host_os_state(&bytes)
+            .ok_or_else(|| "ホスト OS 設定データの形式が不正です。".to_string())
+    }
+
+    /// M2R ホスト OS キャラクタリスティック (7d2e0005) へコマンドバイト列を書き込む
+    pub fn write_m2r_host_os(device_id: &str, payload: &[u8]) -> Result<(), String> {
+        let dev = BluetoothLEDevice::FromIdAsync(&HSTRING::from(device_id))
+            .map_err(|e| format!("BLE open failed: {e}"))?
+            .get()
+            .map_err(|e| format!("BLE open wait failed: {e}"))?;
+
+        let svc = find_service_prefer_cached(&dev, M2R_LAYER_SERVICE_GUID).map_err(|_| {
+            "M2R カスタムサービスが見つかりません。最新ファームウェアを書き込んで再ペアリングしてください。".to_string()
+        })?;
+
+        let ch = find_char_prefer_cached(&svc, M2R_HOST_OS_CHAR_GUID).map_err(|_| {
+            "ホスト OS 切替に未対応のファームウェアです。最新ファームウェア（右）を書き込んでください。".to_string()
         })?;
 
         write_char_bytes(&ch, payload)
@@ -860,6 +1084,13 @@ mod win_ble {
                 }
                 status.encoder_live_available =
                     find_char_prefer_cached(&svc, M2R_ENCODER_CHAR_GUID).is_ok();
+                if let Ok(ch) = find_char_prefer_cached(&svc, M2R_HOST_OS_CHAR_GUID) {
+                    if let Some(bytes) = read_char_bytes(&ch) {
+                        if let Some(ho) = parse_host_os_state(&bytes) {
+                            status.host_os = ho;
+                        }
+                    }
+                }
             }
         }
 
@@ -1035,6 +1266,7 @@ pub mod macos_ble {
             on_status: Option<BytesCbFn>,
             on_studio: Option<BytesCbFn>,
         );
+        fn m2r_ble_set_host_os_callback(on_host_os: Option<BytesCbFn>);
         fn m2r_ble_list_devices(err_out: *mut *mut c_char) -> *mut c_char;
         fn m2r_ble_poll_status(name_filter: *const c_char) -> *mut c_char;
         fn m2r_ble_subscribe_layer(
@@ -1072,6 +1304,7 @@ pub mod macos_ble {
 
     static LAYER_CB: OnceLock<Mutex<Option<BoxLayerCb>>> = OnceLock::new();
     static STATUS_CB: OnceLock<Mutex<Option<BoxStatusCb>>> = OnceLock::new();
+    static HOST_OS_CB: OnceLock<Mutex<Option<BoxStatusCb>>> = OnceLock::new();
     static STUDIO_TX: OnceLock<Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>> = OnceLock::new();
     static CALLBACKS_INIT: OnceLock<()> = OnceLock::new();
 
@@ -1081,6 +1314,10 @@ pub mod macos_ble {
 
     fn status_slot() -> &'static Mutex<Option<BoxStatusCb>> {
         STATUS_CB.get_or_init(|| Mutex::new(None))
+    }
+
+    fn host_os_slot() -> &'static Mutex<Option<BoxStatusCb>> {
+        HOST_OS_CB.get_or_init(|| Mutex::new(None))
     }
 
     fn studio_slot() -> &'static Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>> {
@@ -1107,6 +1344,18 @@ pub mod macos_ble {
         }
     }
 
+    extern "C" fn on_host_os_trampoline(data: *const u8, len: usize) {
+        if data.is_null() || len == 0 {
+            return;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(data, len).to_vec() };
+        if let Ok(guard) = host_os_slot().lock() {
+            if let Some(cb) = guard.as_ref() {
+                cb(bytes);
+            }
+        }
+    }
+
     extern "C" fn on_studio_trampoline(data: *const u8, len: usize) {
         if data.is_null() || len == 0 {
             return;
@@ -1126,6 +1375,7 @@ pub mod macos_ble {
                 Some(on_status_trampoline),
                 Some(on_studio_trampoline),
             );
+            m2r_ble_set_host_os_callback(Some(on_host_os_trampoline));
         });
     }
 
@@ -1166,6 +1416,8 @@ pub mod macos_ble {
         encoder_live_available: bool,
         #[serde(default)]
         status_bytes: Option<Vec<u8>>,
+        #[serde(default)]
+        host_os_bytes: Option<Vec<u8>>,
         #[serde(default)]
         last_error: Option<String>,
     }
@@ -1223,6 +1475,11 @@ pub mod macos_ble {
         if let Some(bytes) = raw.status_bytes {
             if let Some(tb) = parse_transport_bt_full(&bytes) {
                 status.transport_bt = tb;
+            }
+        }
+        if let Some(bytes) = raw.host_os_bytes {
+            if let Some(ho) = parse_host_os_state(&bytes) {
+                status.host_os = ho;
             }
         }
 
@@ -1327,6 +1584,25 @@ pub mod macos_ble {
         )
     }
 
+    pub fn read_m2r_host_os(device_id: &str) -> Result<HostOsState, String> {
+        let bytes = read_char_raw(
+            device_id,
+            M2R_LAYER_SERVICE_UUID_STR,
+            M2R_HOST_OS_CHAR_UUID_STR,
+        )?;
+        parse_host_os_state(&bytes)
+            .ok_or_else(|| "ホスト OS 設定データの形式が不正です。".to_string())
+    }
+
+    pub fn write_m2r_host_os(device_id: &str, payload: &[u8]) -> Result<(), String> {
+        write_char_raw(
+            device_id,
+            M2R_LAYER_SERVICE_UUID_STR,
+            M2R_HOST_OS_CHAR_UUID_STR,
+            payload,
+        )
+    }
+
     pub fn subscribe_studio(
         device_id: &str,
         tx: mpsc::UnboundedSender<Vec<u8>>,
@@ -1353,12 +1629,14 @@ pub mod macos_ble {
         pub device_id: String,
         has_status_ch: bool,
         has_encoder_ch: bool,
+        has_host_os_ch: bool,
     }
 
     impl Drop for LayerSubscription {
         fn drop(&mut self) {
             *layer_slot().lock().unwrap() = None;
             *status_slot().lock().unwrap() = None;
+            *host_os_slot().lock().unwrap() = None;
             unsafe { m2r_ble_unsubscribe_layer() };
         }
     }
@@ -1372,6 +1650,10 @@ pub mod macos_ble {
             self.has_encoder_ch
         }
 
+        pub fn has_host_os(&self) -> bool {
+            self.has_host_os_ch
+        }
+
         pub fn read_transport_bt(&self) -> Option<TransportBtState> {
             let bytes = read_char_raw(
                 &self.device_id,
@@ -1380,6 +1662,14 @@ pub mod macos_ble {
             )
             .ok()?;
             parse_transport_bt_full(&bytes)
+        }
+
+        pub fn read_host_os(&self) -> Option<HostOsState> {
+            read_m2r_host_os(&self.device_id).ok()
+        }
+
+        pub fn write_host_os_cmd(&self, payload: &[u8]) -> Result<(), String> {
+            write_m2r_host_os(&self.device_id, payload)
         }
 
         pub fn send_control(&self, opcode: u8, arg: u8) -> Result<(), String> {
@@ -1394,18 +1684,21 @@ pub mod macos_ble {
             write_m2r_encoder(&self.device_id, payload)
         }
 
-        pub fn subscribe<F, G>(
+        pub fn subscribe<F, G, H>(
             device_id: &str,
             on_layer: F,
             on_status: G,
-        ) -> Result<(Self, u8, Option<TransportBtState>), String>
+            on_host_os: H,
+        ) -> Result<(Self, u8, Option<TransportBtState>, Option<HostOsState>), String>
         where
             F: Fn(u8) + Send + Sync + 'static,
             G: Fn(Vec<u8>) + Send + Sync + 'static,
+            H: Fn(Vec<u8>) + Send + Sync + 'static,
         {
             ensure_callbacks_registered();
             *layer_slot().lock().unwrap() = Some(Box::new(on_layer));
             *status_slot().lock().unwrap() = Some(Box::new(on_status));
+            *host_os_slot().lock().unwrap() = Some(Box::new(on_host_os));
 
             let c_dev = CString::new(device_id).map_err(|e| e.to_string())?;
             let mut initial_layer: u8 = 0;
@@ -1432,18 +1725,23 @@ pub mod macos_ble {
             if rc != 0 {
                 *layer_slot().lock().unwrap() = None;
                 *status_slot().lock().unwrap() = None;
+                *host_os_slot().lock().unwrap() = None;
                 return Err(err.unwrap_or_else(|| "Layer Notify 購読に失敗しました。".into()));
             }
 
             let initial_transport_bt = status_bytes.and_then(|b| parse_transport_bt_full(&b));
+            let initial_host_os = read_m2r_host_os(device_id).ok();
+            let has_host_os_ch = initial_host_os.is_some();
             Ok((
                 Self {
                     device_id: device_id.to_string(),
                     has_status_ch: has_status != 0,
                     has_encoder_ch: has_encoder != 0,
+                    has_host_os_ch,
                 },
                 initial_layer,
                 initial_transport_bt,
+                initial_host_os,
             ))
         }
     }
@@ -1523,6 +1821,38 @@ pub fn write_m2r_encoder(device_id: &str, payload: &[u8]) -> Result<(), String> 
     #[cfg(target_os = "macos")]
     {
         macos_ble::write_m2r_encoder(device_id, payload)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (device_id, payload);
+        Err("Unsupported platform".into())
+    }
+}
+
+pub fn read_m2r_host_os(device_id: &str) -> Result<HostOsState, String> {
+    #[cfg(windows)]
+    {
+        win_ble::read_m2r_host_os(device_id)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos_ble::read_m2r_host_os(device_id)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = device_id;
+        Err("Unsupported platform".into())
+    }
+}
+
+pub fn write_m2r_host_os(device_id: &str, payload: &[u8]) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        win_ble::write_m2r_host_os(device_id, payload)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos_ble::write_m2r_host_os(device_id, payload)
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -1618,5 +1948,37 @@ mod tests {
         assert_eq!(pkt_spd[0], M2R_ENC_CMD_SET_SPEEDS);
         assert_eq!(u16::from_le_bytes([pkt_spd[1], pkt_spd[2]]), 150);
         assert_eq!(u16::from_le_bytes([pkt_spd[3], pkt_spd[4]]), 420);
+    }
+
+    #[test]
+    fn host_os_payload_parse_and_encode_roundtrip() {
+        // version=1, active=macos(1), flags=mac_invert_scroll(1), usb=windows(1), count=5
+        let raw = vec![1, 1, 0x01, 1, 5, 1, 2, 0, 0, 0];
+        let parsed = parse_host_os_state(&raw).expect("valid host os payload");
+        assert!(parsed.available);
+        assert_eq!(parsed.active_os, "macos");
+        assert!(parsed.mac_invert_scroll);
+        assert_eq!(parsed.usb_os, "windows");
+        assert_eq!(
+            parsed.bt_os,
+            vec!["windows", "macos", "auto", "auto", "auto"]
+        );
+
+        assert_eq!(
+            encode_host_os_set_bt_slot(1, M2R_HOST_OS_SLOT_MACOS),
+            [M2R_HOST_OS_CMD_SET_BT_SLOT, 1, 2]
+        );
+        assert_eq!(
+            encode_host_os_set_usb(M2R_HOST_OS_SLOT_WINDOWS),
+            [M2R_HOST_OS_CMD_SET_USB, 1]
+        );
+        assert_eq!(
+            encode_host_os_set_flags(true),
+            [M2R_HOST_OS_CMD_SET_FLAGS, M2R_HOST_OS_FLAG_MAC_INVERT_SCROLL]
+        );
+        assert_eq!(
+            encode_host_os_set_flags(false),
+            [M2R_HOST_OS_CMD_SET_FLAGS, 0]
+        );
     }
 }

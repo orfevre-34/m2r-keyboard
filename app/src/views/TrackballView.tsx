@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, Save } from "lucide-react";
-import { formatBindingSummary } from "../data/m2rLayout";
+import {
+  buildOsKpBinding,
+  formatBindingSummary,
+  parseOsKpBinding,
+} from "../data/m2rLayout";
 import type {
+  HostOsState,
   KeymapLayer,
   TrackballConfig,
   TrackballGestureConfig,
@@ -10,9 +15,12 @@ import type {
 interface TrackballViewProps {
   config: TrackballConfig;
   layers: KeymapLayer[];
+  hostOs: HostOsState;
+  hostOsBusy: boolean;
   onChange: (next: TrackballConfig) => void;
   onSaveConfig: () => void;
   onOpenEncoder: () => void;
+  onSetMacInvertScroll: (enabled: boolean) => void;
   dirty: boolean;
 }
 
@@ -100,9 +108,12 @@ function toggleLayerInList(list: number[], layerIdx: number): number[] {
 export function TrackballView({
   config,
   layers,
+  hostOs,
+  hostOsBusy,
   onChange,
   onSaveConfig,
   onOpenEncoder,
+  onSetMacInvertScroll,
   dirty,
 }: TrackballViewProps) {
   const [splitAxis, setSplitAxis] = useState(config.cpiX !== config.cpiY);
@@ -520,6 +531,26 @@ export function TrackballView({
               />
             </div>
 
+            {hostOs.available && (
+              <div className="section-row">
+                <div className="row-label">
+                  <span className="row-title">macOS 時はスクロール方向を自動反転（本体ライブ設定）</span>
+                  <span className="row-desc">
+                    macOS モード接続時のみ上下左右スクロールを自動で逆にします（エンコーダーと連動・再ビルド不要）
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={hostOs.macInvertScroll}
+                  aria-label="macOS 時はスクロール方向を自動反転"
+                  className="toggle"
+                  disabled={hostOsBusy}
+                  onClick={() => onSetMacInvertScroll(!hostOs.macInvertScroll)}
+                />
+              </div>
+            )}
+
             <div className="section-row wrap-row">
               <div className="row-label">
                 <span className="row-title">左ロータリーエンコーダー設定</span>
@@ -619,22 +650,94 @@ export function TrackballView({
                         ["left", "← 左"],
                         ["right", "→ 右"],
                       ] as const
-                    ).map(([dir, lbl]) => (
-                      <label key={dir} className="gesture-dir-cell">
-                        <div className="gesture-dir-top">
-                          <span className="row-desc">{lbl}</span>
-                          <span className="gesture-dir-preview">
-                            {formatBindingSummary(g[dir])}
-                          </span>
+                    ).map(([dir, lbl]) => {
+                      const rawBind = g[dir];
+                      const osParsed = parseOsKpBinding(rawBind);
+                      return (
+                        <div key={dir} className="gesture-dir-cell">
+                          <div className="gesture-dir-top">
+                            <span className="row-desc">{lbl}</span>
+                            <div style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
+                              <span className="gesture-dir-preview" title={formatBindingSummary(rawBind)}>
+                                {formatBindingSummary(rawBind)}
+                              </span>
+                              {osParsed && (
+                                <button
+                                  type="button"
+                                  className={`gesture-os-split-btn${osParsed.isOsSplit ? " active" : ""}`}
+                                  title={
+                                    osParsed.isOsSplit
+                                      ? "クリックで Win / Mac 共通キー (&kp) に統合"
+                                      : "クリックで Win / Mac 別キー (&os_kp) に分割"
+                                  }
+                                  onClick={() => {
+                                    if (osParsed.isOsSplit) {
+                                      updateGesture(gIdx, { [dir]: `&kp ${osParsed.winKey}` });
+                                    } else {
+                                      updateGesture(gIdx, {
+                                        [dir]: `&os_kp ${osParsed.winKey} ${osParsed.macKey}`,
+                                      });
+                                    }
+                                  }}
+                                >
+                                  {osParsed.isOsSplit ? "OS別" : "共通"}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {osParsed?.isOsSplit ? (
+                            <>
+                              <div className="gesture-os-row">
+                                <span className="gesture-os-tag">Win</span>
+                                <input
+                                  className="input input-sm mono"
+                                  aria-label={`${g.id} ${lbl} Windows キー`}
+                                  value={osParsed.winKey}
+                                  onChange={(e) =>
+                                    updateGesture(gIdx, {
+                                      [dir]: `&os_kp ${e.target.value.trim() || "NONE"} ${osParsed.macKey}`,
+                                    })
+                                  }
+                                  placeholder="LC(T)"
+                                />
+                              </div>
+                              <div className="gesture-os-row">
+                                <span className="gesture-os-tag">Mac</span>
+                                <input
+                                  className="input input-sm mono"
+                                  aria-label={`${g.id} ${lbl} macOS キー`}
+                                  value={osParsed.macKey}
+                                  onChange={(e) =>
+                                    updateGesture(gIdx, {
+                                      [dir]: `&os_kp ${osParsed.winKey} ${e.target.value.trim() || "NONE"}`,
+                                    })
+                                  }
+                                  placeholder="LG(T)"
+                                />
+                              </div>
+                            </>
+                          ) : (
+                            <input
+                              className="input input-sm mono"
+                              aria-label={`${g.id} ${lbl} バインディング`}
+                              value={rawBind}
+                              onChange={(e) => updateGesture(gIdx, { [dir]: e.target.value })}
+                              onBlur={(e) => {
+                                // 手動で &os_kp で同キーを入れた場合も壊さずそのまま保持
+                                const p = parseOsKpBinding(e.target.value);
+                                if (p && !p.isOsSplit) {
+                                  const nextVal = buildOsKpBinding(p.winKey, p.macKey);
+                                  if (nextVal !== e.target.value) {
+                                    updateGesture(gIdx, { [dir]: nextVal });
+                                  }
+                                }
+                              }}
+                              placeholder="&kp LC(T) / &os_kp LC(T) LG(T)"
+                            />
+                          )}
                         </div>
-                        <input
-                          className="input input-sm mono"
-                          value={g[dir]}
-                          onChange={(e) => updateGesture(gIdx, { [dir]: e.target.value })}
-                          placeholder="&kp LC(T)"
-                        />
-                      </label>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               ))}

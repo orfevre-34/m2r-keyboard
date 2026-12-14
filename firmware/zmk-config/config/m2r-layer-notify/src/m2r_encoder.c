@@ -29,6 +29,8 @@
 #include <zmk/behavior.h>
 #include <zmk/behavior_queue.h>
 #include <zmk/event_manager.h>
+#include <zmk/events/ble_active_profile_changed.h>
+#include <zmk/events/endpoint_changed.h>
 #include <zmk/events/layer_state_changed.h>
 #include <zmk/events/position_state_changed.h>
 #include <zmk/keymap.h>
@@ -36,6 +38,7 @@
 #include <zmk/virtual_key_position.h>
 
 #include "m2r_encoder.h"
+#include "m2r_host_os.h"
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -75,9 +78,10 @@ static uint16_t default_scroll_fast = M2R_ENC_DEFAULT_SCROLL_FAST;
 static bool enc_dirty = false;
 static bool enc_settings_loaded = false;
 
-/* ウィンドウスイッチャー Alt 保持状態 */
+/* ウィンドウスイッチャー Alt/Cmd 保持状態 */
 static bool win_sw_alt_held = false;
 static uint8_t win_sw_layer = 0;
+static uint32_t win_sw_mod_key = LALT;
 static const char *win_sw_kp_dev = NULL;
 static struct k_work_delayable win_sw_timeout_work;
 
@@ -107,9 +111,11 @@ static uint16_t clamp_u16(uint16_t v, uint16_t lo, uint16_t hi) {
 static void release_win_switcher_alt(void) {
     k_mutex_lock(&enc_mutex, K_FOREVER);
     bool held = win_sw_alt_held;
+    uint32_t mod_key = win_sw_mod_key;
     const char *kp_dev = win_sw_kp_dev;
     win_sw_alt_held = false;
     win_sw_layer = 0;
+    win_sw_mod_key = LALT;
     k_mutex_unlock(&enc_mutex);
 
     if (!held || !kp_dev) {
@@ -128,7 +134,7 @@ static void release_win_switcher_alt(void) {
     };
     struct zmk_behavior_binding alt_bind = {
         .behavior_dev = kp_dev,
-        .param1 = LALT,
+        .param1 = mod_key,
         .param2 = 0,
     };
     zmk_behavior_queue_add(&rel_ev, alt_bind, false, 0);
@@ -221,16 +227,16 @@ SETTINGS_STATIC_HANDLER_DEFINE(m2r_enc, M2R_ENC_SETTINGS_KEY, NULL, m2r_enc_sett
                                NULL);
 #endif
 
-/* モードごとの CW / CCW プリセットキーコードを解決する */
-static bool resolve_preset_keycodes(uint8_t mode, uint32_t *cw, uint32_t *ccw) {
+/* モードとホスト OS に応じた CW / CCW プリセットキーコードを解決する */
+static bool resolve_preset_keycodes(uint8_t mode, bool is_mac, uint32_t *cw, uint32_t *ccw) {
     switch (mode) {
     case M2R_ENC_MODE_TAB_SWITCH:
         *cw = LC(TAB);
         *ccw = LC(LS(TAB));
         return true;
     case M2R_ENC_MODE_DESK_SWITCH:
-        *cw = LG(LC(RIGHT));
-        *ccw = LG(LC(LEFT));
+        *cw = is_mac ? LC(RIGHT) : LG(LC(RIGHT));
+        *ccw = is_mac ? LC(LEFT) : LG(LC(LEFT));
         return true;
     case M2R_ENC_MODE_VOLUME:
         *cw = C_VOL_UP;
@@ -249,16 +255,41 @@ static bool resolve_preset_keycodes(uint8_t mode, uint32_t *cw, uint32_t *ccw) {
         *ccw = PG_DN;
         return true;
     case M2R_ENC_MODE_ZOOM:
-        *cw = LC(PLUS);
-        *ccw = LC(MINUS);
+        *cw = is_mac ? LG(PLUS) : LC(PLUS);
+        *ccw = is_mac ? LG(MINUS) : LC(MINUS);
         return true;
     case M2R_ENC_MODE_UNDO_REDO:
-        *cw = LC(Y);
-        *ccw = LC(Z);
+        *cw = is_mac ? LG(LS(Z)) : LC(Y);
+        *ccw = is_mac ? LG(Z) : LC(Z);
         return true;
     default:
         return false;
     }
+}
+
+/* m2r.keymap 上の &m2r_enc_kp CW CCW が OS 依存プリセットと一致する場合はプリセットモードへ昇格 */
+static bool match_os_preset_pair(uint32_t cw, uint32_t ccw, uint8_t *out_mode, bool *out_invert) {
+    static const uint8_t candidates[] = {
+        M2R_ENC_MODE_DESK_SWITCH,
+        M2R_ENC_MODE_ZOOM,
+        M2R_ENC_MODE_UNDO_REDO,
+    };
+    for (size_t i = 0; i < ARRAY_SIZE(candidates); i++) {
+        uint32_t w_cw = 0;
+        uint32_t w_ccw = 0;
+        resolve_preset_keycodes(candidates[i], false, &w_cw, &w_ccw);
+        if (cw == w_cw && ccw == w_ccw) {
+            *out_mode = candidates[i];
+            *out_invert = false;
+            return true;
+        }
+        if (cw == w_ccw && ccw == w_cw) {
+            *out_mode = candidates[i];
+            *out_invert = true;
+            return true;
+        }
+    }
+    return false;
 }
 
 /* 共通エンコーダー実行エンジン */
@@ -284,8 +315,11 @@ static int execute_encoder_action(struct zmk_behavior_binding_event event, int t
     event.source = ZMK_POSITION_STATE_CHANGE_SOURCE_LOCAL;
 #endif
 
-    /* 1. 通常 / 高速スクロール */
+    /* 1. 通常 / 高速スクロール (macOS スクロール反転オプション連動) */
     if (mode == M2R_ENC_MODE_SCROLL || mode == M2R_ENC_MODE_SCROLL_FAST) {
+        if (m2r_host_os_mac_invert_scroll()) {
+            cw = !cw;
+        }
         k_mutex_lock(&enc_mutex, K_FOREVER);
         int16_t mag = (int16_t)(mode == M2R_ENC_MODE_SCROLL_FAST ? enc_state.scroll_fast
                                                                  : enc_state.scroll_normal);
@@ -304,27 +338,30 @@ static int execute_encoder_action(struct zmk_behavior_binding_event event, int t
         return ZMK_BEHAVIOR_OPAQUE;
     }
 
-    /* 2. Alt 保持型ウィンドウスイッチャー */
+    /* 2. Alt / Cmd 保持型ウィンドウスイッチャー (Windows=LALT, macOS=LGUI) */
     if (mode == M2R_ENC_MODE_WIN_SWITCH) {
-        bool need_alt_press = false;
+        bool need_mod_press = false;
+        uint32_t mod_key = m2r_host_os_is_macos() ? LGUI : LALT;
 
         k_mutex_lock(&enc_mutex, K_FOREVER);
         if (!win_sw_alt_held) {
             win_sw_alt_held = true;
             win_sw_layer = event.layer;
+            win_sw_mod_key = mod_key;
             win_sw_kp_dev = kp_dev;
-            need_alt_press = true;
+            need_mod_press = true;
         }
         uint8_t held_layer = win_sw_layer;
+        uint32_t active_mod = win_sw_mod_key;
         k_mutex_unlock(&enc_mutex);
 
-        if (need_alt_press) {
-            struct zmk_behavior_binding alt_bind = {
+        if (need_mod_press) {
+            struct zmk_behavior_binding mod_bind = {
                 .behavior_dev = kp_dev,
-                .param1 = LALT,
+                .param1 = active_mod,
                 .param2 = 0,
             };
-            zmk_behavior_queue_add(&event, alt_bind, true, M2R_ENC_WIN_SW_ALT_LEAD_MS);
+            zmk_behavior_queue_add(&event, mod_bind, true, M2R_ENC_WIN_SW_ALT_LEAD_MS);
         }
 
         struct zmk_behavior_binding step_bind = {
@@ -345,12 +382,13 @@ static int execute_encoder_action(struct zmk_behavior_binding_event event, int t
     }
 
     /* 3. キープレス系プリセット / カスタム CW・CCW */
+    bool is_mac = m2r_host_os_is_macos();
     uint32_t cw_code = 0;
     uint32_t ccw_code = 0;
     if (mode == M2R_ENC_MODE_CUSTOM_KP) {
         cw_code = custom_cw;
         ccw_code = custom_ccw;
-    } else if (!resolve_preset_keycodes(mode, &cw_code, &ccw_code)) {
+    } else if (!resolve_preset_keycodes(mode, is_mac, &cw_code, &ccw_code)) {
         return ZMK_BEHAVIOR_TRANSPARENT;
     }
 
@@ -522,9 +560,14 @@ int m2r_encoder_handle_write(const uint8_t *data, size_t len) {
     }
 }
 
-/* ---------- レイヤー変更リスナー (Alt 保持解放) ---------- */
+/* ---------- レイヤー変更 / 出力先変更リスナー (Alt/Cmd 保持解放) ---------- */
 
 static int m2r_enc_layer_event_cb(const zmk_event_t *eh) {
+    if (as_zmk_endpoint_changed(eh) || as_zmk_ble_active_profile_changed(eh)) {
+        release_win_switcher_alt();
+        return 0;
+    }
+
     if (!as_zmk_layer_state_changed(eh)) {
         return 0;
     }
@@ -542,6 +585,10 @@ static int m2r_enc_layer_event_cb(const zmk_event_t *eh) {
 
 ZMK_LISTENER(m2r_encoder_layer, m2r_enc_layer_event_cb);
 ZMK_SUBSCRIPTION(m2r_encoder_layer, zmk_layer_state_changed);
+ZMK_SUBSCRIPTION(m2r_encoder_layer, zmk_endpoint_changed);
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+ZMK_SUBSCRIPTION(m2r_encoder_layer, zmk_ble_active_profile_changed);
+#endif
 
 static int m2r_encoder_sys_init(void) {
     k_mutex_init(&enc_mutex);
@@ -689,6 +736,7 @@ static int m2r_encoder_var_process(struct zmk_behavior_binding *binding,
     bool eff_invert = false;
     uint32_t custom_cw = binding->param1;
     uint32_t custom_ccw = binding->param2;
+    (void)match_os_preset_pair(custom_cw, custom_ccw, &eff_mode, &eff_invert);
 
     if (event.layer < M2R_ENC_MAX_LAYERS) {
         k_mutex_lock(&enc_mutex, K_FOREVER);

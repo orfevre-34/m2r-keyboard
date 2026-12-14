@@ -5,6 +5,7 @@ import {
   ArrowUpDown,
   Download,
   Keyboard,
+  Laptop,
   Radio,
   RotateCcw,
   Save,
@@ -20,6 +21,7 @@ import {
 import type {
   EncoderConfig,
   EncoderLiveState,
+  HostOsState,
   KeymapLayer,
   KeymapMacro,
 } from "../types";
@@ -30,6 +32,8 @@ interface EncoderViewProps {
   layers: KeymapLayer[];
   macros: KeymapMacro[];
   encoder: EncoderConfig;
+  hostOs: HostOsState;
+  hostOsBusy: boolean;
   liveAvailable: boolean;
   liveState: EncoderLiveState | null;
   liveBusy: boolean;
@@ -39,6 +43,7 @@ interface EncoderViewProps {
   onSaveConfig: () => void;
   onJumpToPushKey: (layerIdx: number) => void;
   onJumpToFirmware: () => void;
+  onSetMacInvertScroll: (enabled: boolean) => void;
   onLivePull: () => void;
   onLivePushLayer: (layerIdx: number, sensorBindings: string) => void;
   onLivePushSpeeds: (scrollNormal: number, scrollFast: number) => void;
@@ -52,6 +57,8 @@ export function EncoderView({
   layers,
   macros,
   encoder,
+  hostOs,
+  hostOsBusy,
   liveAvailable,
   liveState,
   liveBusy,
@@ -61,6 +68,7 @@ export function EncoderView({
   onSaveConfig,
   onJumpToPushKey,
   onJumpToFirmware,
+  onSetMacInvertScroll,
   onLivePull,
   onLivePushLayer,
   onLivePushSpeeds,
@@ -81,11 +89,13 @@ export function EncoderView({
     };
   }, []);
 
+  const activeOs: "windows" | "macos" =
+    hostOs.available && hostOs.activeOs === "macos" ? "macos" : "windows";
   const safeIdx = Math.min(selectedLayer, Math.max(0, layers.length - 1));
   const layer = layers[safeIdx];
   const rawSensor = layer?.sensorBindings ?? "&scroll_up_down";
   const parsed = parseSensorBinding(rawSensor);
-  const desc = describeSensorBinding(rawSensor);
+  const desc = describeSensorBinding(rawSensor, activeOs);
   const modeDef = ENCODER_MODE_DEFS.find((d) => d.id === parsed.mode);
 
   const pushBinding = layer?.bindings[ENCODER_PUSH_KEY_INDEX] ?? "&trans";
@@ -162,6 +172,12 @@ export function EncoderView({
               <span className="badge badge-ok">
                 <Radio size={13} strokeWidth={1.75} /> BLE ライブ有効
               </span>
+              {hostOs.available && (
+                <span className={`badge ${activeOs === "macos" ? "badge-accent" : ""}`}>
+                  <Laptop size={13} strokeWidth={1.75} />
+                  {activeOs === "macos" ? "macOS モード" : "Windows モード"}
+                </span>
+              )}
               {liveState?.dirty && (
                 <span className="badge badge-warn">本体未保存 (RAM 反映中)</span>
               )}
@@ -246,7 +262,7 @@ export function EncoderView({
           <div className="enc-layer-table" role="listbox" aria-label="レイヤー別エンコーダー設定">
             {layers.map((l, idx) => {
               const lp = parseSensorBinding(l.sensorBindings);
-              const ld = describeSensorBinding(l.sensorBindings);
+              const ld = describeSensorBinding(l.sensorBindings, activeOs);
               const isSelected = idx === safeIdx;
               const isWinSw = lp.mode === 3;
               const rowLive = liveState?.layers[idx];
@@ -272,7 +288,11 @@ export function EncoderView({
                     <div className="enc-layer-text">
                       <span className="enc-layer-title">
                         {l.displayName}
-                        {isWinSw && <span className="enc-tag-accent">Alt+Tab</span>}
+                        {isWinSw && (
+                          <span className="enc-tag-accent">
+                            {activeOs === "macos" ? "Cmd+Tab" : "Alt+Tab"}
+                          </span>
+                        )}
                         {isLiveOverridden && <span className="enc-tag-live">LIVE</span>}
                       </span>
                       <span className="enc-layer-sub">
@@ -449,14 +469,18 @@ export function EncoderView({
             {/* ウィンドウスイッチャー専用ガイド */}
             {parsed.mode === 3 && (
               <div className="enc-switcher-guide">
-                <span className="row-title">Alt 保持型ウィンドウスイッチャー動作</span>
+                <span className="row-title">
+                  {activeOs === "macos"
+                    ? "Cmd 保持型アプリスイッチャー動作（macOS モード）"
+                    : "Alt 保持型ウィンドウスイッチャー動作（Windows / macOS 自動切替）"}
+                </span>
                 <p className="row-desc" style={{ margin: 0 }}>
-                  Layer {safeIdx}（{layer.displayName}）を押したままホイールを上下に回すと{" "}
-                  <strong>Alt</strong> を押下状態に保ったまま{" "}
-                  <strong>Tab / Shift+Tab</strong>{" "}
-                  でウィンドウを巡回し、レイヤーキーを離した瞬間に選択中のウィンドウへ確定します。ホイールを回さずに記号キーだけ打った場合は Alt は押されません。
+                  Layer {safeIdx}（{layer.displayName}）を押したままホイールを上下に回すと、Windows
+                  では <strong>Alt</strong>、macOS では <strong>Cmd</strong>{" "}
+                  を押下状態に保ったまま <strong>Tab / Shift+Tab</strong>{" "}
+                  でウィンドウを巡回し、レイヤーキーを離した瞬間に確定します。ホイールを回さずに記号キーだけ打った場合は修飾キーは押されません。
                   {safeIdx === 0 &&
-                    "（Base レイヤー設定時は回転停止 1.2 秒後に自動で Alt を解放します）"}
+                    "（Base レイヤー設定時は回転停止 1.2 秒後に自動で解放します）"}
                 </p>
               </div>
             )}
@@ -621,6 +645,26 @@ export function EncoderView({
             </div>
           </div>
         </div>
+
+        {hostOs.available && (
+          <div className="section-row" style={{ marginTop: 14, paddingBottom: 0, borderBottom: "none" }}>
+            <div className="row-label">
+              <span className="row-title">macOS 時はスクロール方向を自動反転（本体ライブ設定）</span>
+              <span className="row-desc">
+                macOS 接続時のみエンコーダーとトラックボール両方のスクロール方向を自動で逆にします
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={hostOs.macInvertScroll}
+              aria-label="macOS 時はスクロール方向を自動反転"
+              className="toggle"
+              disabled={hostOsBusy}
+              onClick={() => onSetMacInvertScroll(!hostOs.macInvertScroll)}
+            />
+          </div>
+        )}
       </div>
     </div>
   );
