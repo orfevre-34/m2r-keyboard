@@ -230,3 +230,25 @@ export interface AppUpdateInfo {
   installerSize: number | null;
   statusMessage: string;
 }
+
+export interface OsdProfileDot {
+  index: number;
+  paired: boolean;
+  connected: boolean;
+  active: boolean;
+}
+
+export interface OsdNotice {
+  seq: number;
+  kind: "usb" | "ble" | "bt-profile" | string;
+  title: string;
+  subtitle: string;
+  osLabel: string | null;
+  stateKind: "usb" | "connected" | "paired" | "open" | string;
+  stateLabel: string;
+  selectedTransport: string;
+  activeProfile: number;
+  profiles: OsdProfileDot[];
+  theme: ThemeMode | string;
+  durationMs: number;
+}

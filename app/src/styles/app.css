@@ -1642,11 +1642,14 @@ dialog.m2r-dialog p {
   .slot-box,
   .swatch-btn,
   .led-bulb,
-  .toggle,
-  .toggle::after,
-  .hud-key {
-    transition: none;
-  }
+    .toggle,
+    .toggle::after,
+    .hud-key,
+    .osd-card,
+    .osd-icon-box {
+      transition: none;
+      animation: none;
+    }
 }
 
 /* ---------- Transparent Keymap HUD Overlay ---------- */
@@ -2202,4 +2205,251 @@ body.hud-root #root {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+
+/* ---------- Transient Transport / BT Switch OSD HUD ---------- */
+
+html.osd-root,
+body.osd-root,
+body.osd-root #root {
+  background: transparent !important;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.osd-stage {
+  height: 100%;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 12px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+@keyframes osd-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes osd-icon-pop {
+  0% {
+    transform: scale(0.88);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.osd-card {
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 14px 10px;
+  border-radius: 14px;
+  background: light-dark(rgba(250, 251, 253, 0.92), rgba(16, 19, 26, 0.9));
+  backdrop-filter: blur(20px) saturate(150%);
+  border: 1px solid light-dark(rgba(17, 19, 24, 0.14), rgba(255, 255, 255, 0.14));
+  box-shadow: light-dark(
+    0 10px 26px rgba(17, 19, 24, 0.14),
+    0 12px 30px rgba(0, 0, 0, 0.55)
+  );
+  animation: osd-enter 160ms var(--ease-out) both;
+  transition: opacity 210ms ease-in, transform 210ms ease-in;
+}
+
+.osd-card.leaving {
+  opacity: 0;
+  transform: translateY(4px) scale(0.985);
+}
+
+.osd-main-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.osd-icon-box {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+  animation: osd-icon-pop 160ms var(--ease-out) both;
+}
+
+.osd-icon-box.tone-usb {
+  background: light-dark(rgba(37, 99, 235, 0.12), rgba(96, 165, 250, 0.18));
+  border-color: light-dark(rgba(37, 99, 235, 0.25), rgba(96, 165, 250, 0.32));
+  color: var(--accent);
+}
+
+.osd-icon-box.tone-connected {
+  background: light-dark(rgba(13, 148, 136, 0.12), rgba(52, 211, 153, 0.16));
+  border-color: light-dark(rgba(13, 148, 136, 0.28), rgba(52, 211, 153, 0.3));
+  color: light-dark(#0d9488, #34d399);
+}
+
+.osd-icon-box.tone-paired {
+  background: light-dark(rgba(37, 99, 235, 0.1), rgba(96, 165, 250, 0.15));
+  border-color: light-dark(rgba(37, 99, 235, 0.22), rgba(96, 165, 250, 0.28));
+  color: var(--accent);
+}
+
+.osd-icon-box.tone-open {
+  background: light-dark(rgba(100, 116, 139, 0.12), rgba(148, 163, 184, 0.14));
+  border-color: light-dark(rgba(100, 116, 139, 0.24), rgba(148, 163, 184, 0.24));
+  color: var(--ink-secondary);
+}
+
+.osd-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.osd-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.osd-title {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.osd-os-tag {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  background: light-dark(rgba(17, 19, 24, 0.06), rgba(255, 255, 255, 0.08));
+  border: 1px solid light-dark(rgba(17, 19, 24, 0.1), rgba(255, 255, 255, 0.1));
+}
+
+.osd-subtitle {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.osd-foot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 7px;
+  border-top: 1px solid light-dark(rgba(17, 19, 24, 0.08), rgba(255, 255, 255, 0.09));
+}
+
+.osd-slot-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.osd-slot-chip {
+  width: 19px;
+  height: 17px;
+  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  background: transparent;
+  border: 1px solid light-dark(rgba(17, 19, 24, 0.1), rgba(255, 255, 255, 0.1));
+}
+
+.osd-slot-chip.paired {
+  color: var(--ink-secondary);
+  background: light-dark(rgba(17, 19, 24, 0.05), rgba(255, 255, 255, 0.07));
+  border-color: light-dark(rgba(17, 19, 24, 0.16), rgba(255, 255, 255, 0.16));
+}
+
+.osd-slot-chip.connected {
+  color: light-dark(#0d9488, #34d399);
+  background: light-dark(rgba(13, 148, 136, 0.1), rgba(52, 211, 153, 0.12));
+  border-color: light-dark(rgba(13, 148, 136, 0.28), rgba(52, 211, 153, 0.3));
+}
+
+.osd-slot-chip.active-ble {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.osd-slot-chip.active-standby {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.osd-state-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.osd-state-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ink-muted);
+}
+
+.osd-state-chip.tone-usb {
+  color: var(--accent);
+}
+
+.osd-state-chip.tone-usb .osd-state-dot {
+  background: var(--accent);
+}
+
+.osd-state-chip.tone-connected {
+  color: light-dark(#0d9488, #34d399);
+}
+
+.osd-state-chip.tone-connected .osd-state-dot {
+  background: light-dark(#0d9488, #34d399);
+}
+
+.osd-state-chip.tone-paired {
+  color: var(--accent);
+}
+
+.osd-state-chip.tone-paired .osd-state-dot {
+  background: var(--accent);
 }

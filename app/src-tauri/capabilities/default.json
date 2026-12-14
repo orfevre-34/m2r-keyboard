@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for M2R Console main window",
-  "windows": ["main", "hud"],
+  "windows": ["main", "hud", "osd"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging"

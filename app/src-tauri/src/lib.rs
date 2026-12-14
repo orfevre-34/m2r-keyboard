@@ -6,11 +6,16 @@ mod updater;
 mod widget;
 mod zmk_config;
 
-use ble::{BatteryHistoryPoint, BleDeviceInfo, EncoderLiveState, KeyboardStatus};
+use ble::{
+    BatteryHistoryPoint, BleDeviceInfo, EncoderLiveState, HostOsState, KeyboardStatus,
+    TransportBtState,
+};
 use flasher::{Uf2Artifact, Uf2DriveInfo};
+use serde::Serialize;
 use settings::{load_settings, save_settings, set_autostart, AppSettings};
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use studio::{StudioBinding, StudioSnapshot};
 use updater::AppUpdateInfo;
@@ -26,6 +31,38 @@ use zmk_config::{KeymapLayer, ZmkConfigBundle};
 
 const MAX_HISTORY: usize = 120;
 const TRAY_ID: &str = "main-tray";
+const OSD_DEFAULT_DURATION_MS: u64 = 2000;
+const OSD_FADE_OUT_MS: u64 = 260;
+
+/// 一過性ステータス HUD (OSD) 内の BT スロット表示ドット情報
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OsdProfileDot {
+    pub index: u8,
+    pub paired: bool,
+    pub connected: bool,
+    pub active: bool,
+}
+
+/// 出力モード (USB/BLE) や BT 接続先切替時に一瞬表示する OSD 通知ペイロード
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OsdNotice {
+    pub seq: u64,
+    /// "usb" | "ble" | "bt-profile"
+    pub kind: String,
+    pub title: String,
+    pub subtitle: String,
+    pub os_label: Option<String>,
+    /// "usb" | "connected" | "paired" | "open"
+    pub state_kind: String,
+    pub state_label: String,
+    pub selected_transport: String,
+    pub active_profile: u8,
+    pub profiles: Vec<OsdProfileDot>,
+    pub theme: String,
+    pub duration_ms: u64,
+}
 
 /// OS のタスクバー／メニューバー向けのトレイアイコンを返す
 /// macOS は `icon_as_template(true)` 用にボール穴あきシルエットを返し、
@@ -56,6 +93,8 @@ struct AppState {
     layer_sub: tokio::sync::Mutex<Option<ble::LayerSubscription>>,
     active_layer: Mutex<u8>,
     building: Mutex<bool>,
+    osd_seq: AtomicU64,
+    active_osd: Mutex<Option<OsdNotice>>,
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -195,6 +234,378 @@ fn get_active_layer(state: State<'_, Arc<AppState>>) -> u8 {
 }
 
 #[tauri::command]
+fn get_active_osd(state: State<'_, Arc<AppState>>) -> Option<OsdNotice> {
+    state.active_osd.lock().unwrap().clone()
+}
+
+/// ホスト OS 設定から切替先に対応する表示用 OS ラベルを解決する
+fn resolve_osd_os_label(
+    tb: &TransportBtState,
+    host_os: &HostOsState,
+) -> Option<String> {
+    if !host_os.available {
+        return None;
+    }
+    let effective_transport = if tb.selected_transport == "none" {
+        tb.preferred_transport.as_str()
+    } else {
+        tb.selected_transport.as_str()
+    };
+    let slot_os = if effective_transport == "usb" {
+        host_os.usb_os.as_str()
+    } else {
+        host_os
+            .bt_os
+            .get(tb.active_profile as usize)
+            .map(|s| s.as_str())
+            .unwrap_or("auto")
+    };
+    match slot_os {
+        "macos" => Some("macOS".to_string()),
+        "windows" => Some("Windows".to_string()),
+        _ => None,
+    }
+}
+
+/// 出力モード (USB/BLE) または BT 接続先プロファイルの変化を検知して OSD 通知を生成する。
+/// 初回接続直後 (`!prev.available`) や変化なしの場合は `None` を返す。
+fn detect_transport_bt_osd(
+    prev: &TransportBtState,
+    next: &TransportBtState,
+    host_os: &HostOsState,
+    settings: &AppSettings,
+) -> Option<OsdNotice> {
+    if !prev.available || !next.available {
+        return None;
+    }
+
+    let transport_changed = prev.selected_transport != next.selected_transport
+        || prev.preferred_transport != next.preferred_transport;
+    let profile_changed = prev.active_profile != next.active_profile;
+    if !transport_changed && !profile_changed {
+        return None;
+    }
+
+    let profile_idx = next.active_profile;
+    let memo = settings
+        .bt_profile_labels
+        .get(&profile_idx.to_string())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+
+    let slot = next.profiles.get(profile_idx as usize);
+    let (slot_state_kind, slot_state_label) = match slot {
+        Some(s) if s.connected => ("connected", "接続中"),
+        Some(s) if s.paired => ("paired", "待機中"),
+        _ => ("open", "未ペアリング"),
+    };
+
+    let (kind, title, subtitle, state_kind, state_label) = if transport_changed {
+        match next.selected_transport.as_str() {
+            "usb" => (
+                "usb".to_string(),
+                "USB 出力".to_string(),
+                "有線モードに切替".to_string(),
+                "usb".to_string(),
+                "有線".to_string(),
+            ),
+            "ble" if next.preferred_transport == "usb" => {
+                let sub = match memo {
+                    Some(m) => format!("BLE #{profile_idx} ({m}) で継続"),
+                    None => format!("BLE #{profile_idx} で継続"),
+                };
+                (
+                    "usb".to_string(),
+                    "USB 優先（未接続）".to_string(),
+                    sub,
+                    "paired".to_string(),
+                    "USB未接続".to_string(),
+                )
+            }
+            "ble" => {
+                let (t, sub) = match memo {
+                    Some(m) => (
+                        format!("Bluetooth · {m}"),
+                        format!("BT #{profile_idx} へ切替"),
+                    ),
+                    None => (
+                        format!("Bluetooth · BT #{profile_idx}"),
+                        "ワイヤレスモードに切替".to_string(),
+                    ),
+                };
+                (
+                    "ble".to_string(),
+                    t,
+                    sub,
+                    slot_state_kind.to_string(),
+                    slot_state_label.to_string(),
+                )
+            }
+            _ => {
+                if next.preferred_transport == "usb" {
+                    (
+                        "usb".to_string(),
+                        "USB 出力".to_string(),
+                        "USB 未接続".to_string(),
+                        "open".to_string(),
+                        "未接続".to_string(),
+                    )
+                } else {
+                    let (t, sub) = match memo {
+                        Some(m) => (
+                            format!("Bluetooth · {m}"),
+                            format!("BT #{profile_idx} · 接続待機中"),
+                        ),
+                        None => (
+                            format!("Bluetooth · BT #{profile_idx}"),
+                            "接続待機中".to_string(),
+                        ),
+                    };
+                    (
+                        "ble".to_string(),
+                        t,
+                        sub,
+                        "open".to_string(),
+                        "未接続".to_string(),
+                    )
+                }
+            }
+        }
+    } else {
+        // BT 接続先プロファイル切替
+        let title = match memo {
+            Some(m) => format!("BT #{profile_idx} · {m}"),
+            None => format!("BT #{profile_idx}"),
+        };
+        let subtitle = if next.selected_transport == "usb" {
+            "USB 出力中（BT 待機先を変更）".to_string()
+        } else {
+            match slot {
+                Some(s) if s.connected => "Bluetooth 接続先を切替".to_string(),
+                Some(s) if s.paired => "登録済みホストへ接続中".to_string(),
+                _ => "空きスロット（ペアリング待機）".to_string(),
+            }
+        };
+        (
+            "bt-profile".to_string(),
+            title,
+            subtitle,
+            slot_state_kind.to_string(),
+            slot_state_label.to_string(),
+        )
+    };
+
+    let profiles = next
+        .profiles
+        .iter()
+        .map(|p| OsdProfileDot {
+            index: p.index,
+            paired: p.paired,
+            connected: p.connected,
+            active: p.active || p.index == profile_idx,
+        })
+        .collect();
+
+    Some(OsdNotice {
+        seq: 0,
+        kind,
+        title,
+        subtitle,
+        os_label: resolve_osd_os_label(next, host_os),
+        state_kind,
+        state_label,
+        selected_transport: next.selected_transport.clone(),
+        active_profile: profile_idx,
+        profiles,
+        theme: settings.theme.clone(),
+        duration_ms: OSD_DEFAULT_DURATION_MS,
+    })
+}
+
+/// OSD ウィンドウをクリック透過・フォーカス非奪取の状態に設定する
+fn configure_osd_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("osd") {
+        let _ = win.set_ignore_cursor_events(true);
+        let _ = win.set_always_on_top(true);
+        #[cfg(windows)]
+        if let Ok(hwnd) = win.hwnd() {
+            unsafe {
+                use windows::Win32::Foundation::HWND;
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
+                    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_NOACTIVATE,
+                    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+                };
+                let h = HWND(hwnd.0);
+                let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+                let desired = ex
+                    | (WS_EX_NOACTIVATE.0 as isize)
+                    | (WS_EX_TRANSPARENT.0 as isize)
+                    | (WS_EX_TOOLWINDOW.0 as isize)
+                    | (WS_EX_TOPMOST.0 as isize);
+                if desired != ex {
+                    SetWindowLongPtrW(h, GWL_EXSTYLE, desired);
+                    let _ = SetWindowPos(
+                        h,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// OSD ウィンドウを現在作業中のモニタ下部中央へ配置する
+fn position_osd_window(win: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    {
+        if let Ok(hwnd) = win.hwnd() {
+            unsafe {
+                use windows::Win32::Foundation::{HWND, RECT};
+                use windows::Win32::Graphics::Gdi::{
+                    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+                };
+                use windows::Win32::UI::HiDpi::GetDpiForWindow;
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    GetForegroundWindow, GetWindowRect, SetWindowPos, HWND_TOPMOST,
+                    SWP_NOACTIVATE, SWP_NOSIZE,
+                };
+                let h = HWND(hwnd.0);
+                let fg = GetForegroundWindow();
+                let target_hwnd = if !fg.0.is_null() && fg != h { fg } else { h };
+                let mon = MonitorFromWindow(target_hwnd, MONITOR_DEFAULTTONEAREST);
+                let mut mi = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if GetMonitorInfoW(mon, &mut mi).as_bool() {
+                    let mut wrect = RECT::default();
+                    if GetWindowRect(h, &mut wrect).is_ok() {
+                        let win_w = (wrect.right - wrect.left).max(1);
+                        let win_h = (wrect.bottom - wrect.top).max(1);
+                        let dpi = GetDpiForWindow(h).max(96) as f32;
+                        let margin_bottom = (54.0 * (dpi / 96.0)).round() as i32;
+                        let work = mi.rcWork;
+                        let x = work.left + ((work.right - work.left) - win_w) / 2;
+                        let y = (work.bottom - win_h - margin_bottom).max(work.top + 16);
+                        let _ = SetWindowPos(
+                            h,
+                            Some(HWND_TOPMOST),
+                            x,
+                            y,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOACTIVATE,
+                        );
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    if let Ok(Some(mon)) = win.primary_monitor() {
+        let work = mon.work_area();
+        let scale = mon.scale_factor();
+        let win_size = win
+            .outer_size()
+            .unwrap_or(tauri::PhysicalSize::new(
+                (360.0 * scale).round() as u32,
+                (116.0 * scale).round() as u32,
+            ));
+        let margin_bottom = (54.0 * scale).round() as i32;
+        let x = work.position.x + ((work.size.width as i32) - (win_size.width as i32)) / 2;
+        let y = (work.position.y + (work.size.height as i32)
+            - (win_size.height as i32)
+            - margin_bottom)
+            .max(work.position.y + 16);
+        let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)));
+    }
+}
+
+fn hide_osd_window(app: &AppHandle) {
+    let app_ui = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = app_ui.get_webview_window("osd") {
+            let _ = win.hide();
+            #[cfg(windows)]
+            if let Ok(hwnd) = win.hwnd() {
+                unsafe {
+                    use windows::Win32::Foundation::HWND;
+                    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+                    let _ = ShowWindow(HWND(hwnd.0), SW_HIDE);
+                }
+            }
+        }
+    });
+}
+
+/// 切替フィードバック用の軽量 OSD をフォーカス非奪取で一瞬表示し、一定時間後に自動非表示にする
+fn show_osd_notice(app: &AppHandle, state: &Arc<AppState>, mut notice: OsdNotice) {
+    let seq = state.osd_seq.fetch_add(1, Ordering::SeqCst) + 1;
+    notice.seq = seq;
+    let total_wait_ms = notice.duration_ms.saturating_add(OSD_FADE_OUT_MS);
+
+    {
+        *state.active_osd.lock().unwrap() = Some(notice.clone());
+    }
+
+    let _ = app.emit("osd-notice", &notice);
+
+    let app_ui = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        configure_osd_window(&app_ui);
+        if let Some(win) = app_ui.get_webview_window("osd") {
+            position_osd_window(&win);
+            #[cfg(windows)]
+            {
+                if let Ok(hwnd) = win.hwnd() {
+                    unsafe {
+                        use windows::Win32::Foundation::HWND;
+                        use windows::Win32::UI::WindowsAndMessaging::{
+                            SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
+                            SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNA,
+                        };
+                        let h = HWND(hwnd.0);
+                        let _ = SetWindowPos(
+                            h,
+                            Some(HWND_TOPMOST),
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                        );
+                        let _ = ShowWindow(h, SW_SHOWNA);
+                    }
+                } else {
+                    let _ = win.show();
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = win.show();
+            }
+        }
+    });
+
+    let app_hide = app.clone();
+    let state_hide = state.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(total_wait_ms)).await;
+        if state_hide.osd_seq.load(Ordering::SeqCst) == seq {
+            *state_hide.active_osd.lock().unwrap() = None;
+            hide_osd_window(&app_hide);
+        }
+    });
+}
+
+#[tauri::command]
 fn broadcast_keymap_preview(app: AppHandle, layers: Vec<KeymapLayer>) {
     let _ = app.emit("keymap-updated", &layers);
 }
@@ -267,12 +678,24 @@ async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, statu
                     let _ = app_layer.emit("active-layer", layer_idx);
                 },
                 move |bytes| {
-                    let (updated, need_full_read) = {
+                    let cfg = state_status.settings.lock().unwrap().clone();
+                    let (updated, need_full_read, osd_notice) = {
                         let mut st = state_status.status.lock().unwrap();
-                        ble::apply_transport_bt_notify(&mut st.transport_bt, &bytes)
+                        let prev_tb = st.transport_bt.clone();
+                        let (updated, need_full_read) =
+                            ble::apply_transport_bt_notify(&mut st.transport_bt, &bytes);
+                        let notice = if updated {
+                            detect_transport_bt_osd(&prev_tb, &st.transport_bt, &st.host_os, &cfg)
+                        } else {
+                            None
+                        };
+                        (updated, need_full_read, notice)
                     };
                     if updated {
                         sync_widget_and_emit(&app_status, &state_status);
+                        if let Some(notice) = osd_notice {
+                            show_osd_notice(&app_status, &state_status, notice);
+                        }
                         if need_full_read {
                             let a = app_status.clone();
                             let s = state_status.clone();
@@ -472,8 +895,10 @@ async fn poll_once(app: AppHandle, state: Arc<AppState>) -> KeyboardStatus {
     ensure_layer_subscription(&app, &state, &mut status).await;
     maybe_auto_sync_host_os(&state, &mut status).await;
 
-    {
+    let cfg = state.settings.lock().unwrap().clone();
+    let osd_notice = {
         let mut st_guard = state.status.lock().unwrap();
+        let mut notice = None;
         // 同一デバイスが接続維持中の一時的な GATT 読み取り失敗で既存 BT / OS 状態を消さない
         if status.connected && st_guard.connected && st_guard.device_id == status.device_id {
             if !status.transport_bt.available && st_guard.transport_bt.available {
@@ -482,9 +907,16 @@ async fn poll_once(app: AppHandle, state: Arc<AppState>) -> KeyboardStatus {
             if !status.host_os.available && st_guard.host_os.available {
                 status.host_os = st_guard.host_os.clone();
             }
+            notice = detect_transport_bt_osd(
+                &st_guard.transport_bt,
+                &status.transport_bt,
+                &status.host_os,
+                &cfg,
+            );
         }
         *st_guard = status.clone();
-    }
+        notice
+    };
 
     if status.left_battery.is_some() || status.right_battery.is_some() {
         let mut hist = state.history.lock().unwrap();
@@ -499,6 +931,9 @@ async fn poll_once(app: AppHandle, state: Arc<AppState>) -> KeyboardStatus {
     }
 
     sync_widget_and_emit(&app, &state);
+    if let Some(notice) = osd_notice {
+        show_osd_notice(&app, &state, notice);
+    }
     status
 }
 
@@ -1126,12 +1561,15 @@ pub fn run() {
         layer_sub: tokio::sync::Mutex::new(None),
         active_layer: Mutex::new(0),
         building: Mutex::new(false),
+        osd_seq: AtomicU64::new(0),
+        active_osd: Mutex::new(None),
     });
 
     let app = tauri::Builder::default()
         .manage(app_state.clone())
         .setup(move |app| {
             let handle = app.handle().clone();
+            configure_osd_window(&handle);
 
             // システムトレイ / macOS メニューバー構築
             let item_open = MenuItem::with_id(app, "open", "M2R Console を開く", true, None::<&str>)?;
@@ -1244,7 +1682,7 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "hud" {
+                if window.label() == "hud" || window.label() == "osd" {
                     api.prevent_close();
                     hide_main_window_raw(window);
                     return;
@@ -1264,6 +1702,7 @@ pub fn run() {
             toggle_hud,
             hide_hud,
             get_active_layer,
+            get_active_osd,
             broadcast_keymap_preview,
             get_keyboard_status,
             get_battery_history,
@@ -1310,4 +1749,110 @@ pub fn run() {
             let _ = (app_handle, event);
         }
     });
+}
+
+#[cfg(test)]
+mod osd_tests {
+    use super::*;
+    use crate::ble::BtProfileSlot;
+
+    fn sample_profiles(active: u8) -> Vec<BtProfileSlot> {
+        (0..5u8)
+            .map(|i| BtProfileSlot {
+                index: i,
+                paired: i <= 1,
+                connected: i == 0,
+                active: i == active,
+                addr_type: 1,
+                address: if i <= 1 {
+                    format!("AA:BB:CC:DD:EE:0{i}")
+                } else {
+                    String::new()
+                },
+            })
+            .collect()
+    }
+
+    fn sample_tb(selected: &str, preferred: &str, active: u8) -> TransportBtState {
+        TransportBtState {
+            available: true,
+            selected_transport: selected.to_string(),
+            preferred_transport: preferred.to_string(),
+            active_profile: active,
+            profiles: sample_profiles(active),
+        }
+    }
+
+    fn sample_host_os() -> HostOsState {
+        HostOsState {
+            available: true,
+            active_os: "windows".to_string(),
+            mac_invert_scroll: true,
+            usb_os: "windows".to_string(),
+            bt_os: vec![
+                "windows".into(),
+                "macos".into(),
+                "auto".into(),
+                "auto".into(),
+                "auto".into(),
+            ],
+        }
+    }
+
+    #[test]
+    fn osd_ignores_initial_load_and_unchanged_state() {
+        let cfg = AppSettings::default();
+        let ho = sample_host_os();
+        let unavail = TransportBtState::default();
+        let ble0 = sample_tb("ble", "ble", 0);
+
+        assert!(detect_transport_bt_osd(&unavail, &ble0, &ho, &cfg).is_none());
+        assert!(detect_transport_bt_osd(&ble0, &ble0, &ho, &cfg).is_none());
+    }
+
+    #[test]
+    fn osd_detects_usb_and_ble_transport_toggle() {
+        let mut cfg = AppSettings::default();
+        cfg.bt_profile_labels.insert("0".into(), "Work Win".into());
+        let ho = sample_host_os();
+        let ble0 = sample_tb("ble", "ble", 0);
+        let usb0 = sample_tb("usb", "usb", 0);
+
+        let to_usb = detect_transport_bt_osd(&ble0, &usb0, &ho, &cfg).expect("usb notice");
+        assert_eq!(to_usb.kind, "usb");
+        assert_eq!(to_usb.title, "USB 出力");
+        assert_eq!(to_usb.os_label.as_deref(), Some("Windows"));
+
+        let to_ble = detect_transport_bt_osd(&usb0, &ble0, &ho, &cfg).expect("ble notice");
+        assert_eq!(to_ble.kind, "ble");
+        assert_eq!(to_ble.title, "Bluetooth · Work Win");
+        assert_eq!(to_ble.subtitle, "BT #0 へ切替");
+        assert_eq!(to_ble.state_kind, "connected");
+        assert_eq!(to_ble.os_label.as_deref(), Some("Windows"));
+    }
+
+    #[test]
+    fn osd_detects_bt_profile_switch_with_memo_and_usb_hint() {
+        let mut cfg = AppSettings::default();
+        cfg.bt_profile_labels.insert("1".into(), "MacBook".into());
+        let ho = sample_host_os();
+
+        let ble0 = sample_tb("ble", "ble", 0);
+        let ble1 = sample_tb("ble", "ble", 1);
+        let switched = detect_transport_bt_osd(&ble0, &ble1, &ho, &cfg).expect("bt1 notice");
+        assert_eq!(switched.kind, "bt-profile");
+        assert_eq!(switched.title, "BT #1 · MacBook");
+        assert_eq!(switched.state_kind, "paired");
+        assert_eq!(switched.os_label.as_deref(), Some("macOS"));
+        assert_eq!(switched.profiles.len(), 5);
+        assert!(switched.profiles[1].active);
+
+        // USB 出力中に BT スロットだけ変えた場合
+        let usb0 = sample_tb("usb", "usb", 0);
+        let usb1 = sample_tb("usb", "usb", 1);
+        let switched_in_usb =
+            detect_transport_bt_osd(&usb0, &usb1, &ho, &cfg).expect("usb-mode bt switch");
+        assert_eq!(switched_in_usb.kind, "bt-profile");
+        assert_eq!(switched_in_usb.subtitle, "USB 出力中（BT 待機先を変更）");
+    }
 }
