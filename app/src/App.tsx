@@ -11,10 +11,10 @@ import {
   Keyboard,
   LayoutPanelTop,
   Layers,
+  Lightbulb,
   Monitor,
   Moon,
   RotateCcw,
-  Sparkles,
   Sun,
   Terminal,
   Usb,
@@ -119,7 +119,7 @@ function applyDocumentTheme(theme: ThemeMode) {
 
 function batFillColor(pct: number | null): string {
   if (pct === null) return "var(--ink-muted)";
-  if (pct >= 80) return "var(--status-green)";
+  if (pct >= 40) return "var(--status-green)";
   if (pct >= 20) return "var(--status-amber)";
   return "var(--status-red)";
 }
@@ -129,37 +129,37 @@ const IS_MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.userAge
 const TAB_META: Record<NavTab, { title: string; sub: string }> = {
   keymap: {
     title: "キーマップ",
-    sub: "M2R 43 キー物理レイアウト・ZMK Studio リアルタイム反映 & zmk-config 同期",
+    sub: "43 キー配列・ZMK Studio ライブ反映と zmk-config 同期",
   },
   macro: {
     title: "マクロ",
-    sub: "文字列の自動入力・ショートカット連続実行マクロの作成と管理",
+    sub: "定型文字列と連続ショートカットの作成・管理",
   },
   battery: {
     title: "バッテリー & 接続",
-    sub: "左右バッテリー残量・USB / Bluetooth 出力切替・BT 登録スロット (0〜4) 管理",
+    sub: "左右バッテリー残量・出力切替と Bluetooth スロット管理",
   },
   trackball: {
     title: "トラックボール",
-    sub: "PMW3610 感度・軸向き・オートマウス・ボールスクロール・4方向ジェスチャ設定",
+    sub: "PMW3610 感度・軸向き・スクロール・4方向ジェスチャ",
   },
   encoder: {
     title: "ロータリーエンコーダー",
-    sub: "CKW12 水平ホイールのレイヤー別動作・Alt+Tab ウィンドウスイッチャー・スクロール速度・BLE ライブ制御",
+    sub: "CKW12 水平ホイールのレイヤー別動作と BLE ライブ制御",
   },
   led: {
     title: "LED インジケータ",
-    sub: "XIAO nRF52840 オンボード RGB LED の起動時残量カラー設定",
+    sub: "XIAO nRF52840 起動時バッテリー LED カラー設定",
   },
   widget: {
     title: IS_MAC ? "メニューバー" : "タスクバーウィジェット",
     sub: IS_MAC
-      ? "macOS メニューバーのバッテリー表示スタイルと常駐・自動起動設定"
-      : "Windows タスクバー直接描画ウィジェットのスタイル・位置・配色",
+      ? "メニューバー表示スタイルと常駐・自動起動設定"
+      : "タスクバー表示スタイル・位置・常駐設定",
   },
   firmware: {
     title: "ビルド & 書込",
-    sub: "Docker ビルド・ZMK Studio 有効化・UF2 ワンクリック書き込み",
+    sub: "ファームウェアのビルド・UF2 書込とアプリ更新",
   },
 };
 
@@ -902,7 +902,7 @@ export function App() {
     { id: "battery", label: "バッテリー & 接続", icon: BatteryCharging },
     { id: "trackball", label: "トラックボール", icon: Disc },
     { id: "encoder", label: "エンコーダー", icon: ArrowUpDown },
-    { id: "led", label: "LED インジケータ", icon: Sparkles },
+    { id: "led", label: "LED インジケータ", icon: Lightbulb },
     { id: "widget", label: IS_MAC ? "メニューバー" : "タスクバー", icon: LayoutPanelTop },
     { id: "firmware", label: "ビルド & 書込", icon: Cpu },
   ];
@@ -914,7 +914,7 @@ export function App() {
       <aside className="sidebar" aria-label="ナビゲーション">
         <div className="brand-header">
           <h1 className="brand-title">
-            <M2rIcon className="brand-mark-img" width={26} height={26} />
+            <M2rIcon className="brand-mark-img" width={24} height={24} />
             M2R Console
           </h1>
           <span
@@ -972,7 +972,7 @@ export function App() {
                 aria-current={tab === item.id ? "page" : undefined}
                 onClick={() => setTab(item.id)}
               >
-                <Icon size={16} strokeWidth={1.75} />
+                <Icon size={16} strokeWidth={1.5} />
                 {item.label}
               </button>
             );
@@ -980,15 +980,15 @@ export function App() {
         </nav>
 
         {/* 3 状態テーマ切替（ライト既定 / システム / ダーク）+ 更新通知 */}
-        <div className="sidebar-footer" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <div className="sidebar-footer">
           {updateInfo?.hasUpdate && (
             <button
               type="button"
-              className="btn btn-sm btn-primary"
+              className="btn btn-sm btn-accent"
               style={{ width: "100%", justifyContent: "center" }}
               onClick={() => setTab("firmware")}
             >
-              <Download size={13} strokeWidth={1.75} />
+              <Download size={14} strokeWidth={1.5} />
               v{updateInfo.latestVersion} 更新あり
             </button>
           )}
@@ -1007,7 +1007,7 @@ export function App() {
                 aria-pressed={settings.theme === mode}
                 onClick={() => handleUpdateSettings({ theme: mode })}
               >
-                <Icon size={13} strokeWidth={1.75} />
+                <Icon size={14} strokeWidth={1.5} />
                 {label}
               </button>
             ))}
@@ -1024,13 +1024,16 @@ export function App() {
           <div className="topbar-actions">
             {dirty && (
               <>
-                <span className="badge badge-warn">未保存の変更あり</span>
+                <span className="status-chip">
+                  <span className="status-dot warn" aria-hidden="true" />
+                  未保存
+                </span>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="btn btn-sm btn-ghost"
                   onClick={handleResetConfig}
                 >
-                  <RotateCcw size={14} strokeWidth={1.75} /> 変更をリセット
+                  <RotateCcw size={14} strokeWidth={1.5} /> リセット
                 </button>
               </>
             )}
@@ -1039,44 +1042,49 @@ export function App() {
               className="btn btn-sm"
               onClick={() => invoke("toggle_hud").catch(() => {})}
             >
-              <Layers size={14} strokeWidth={1.75} /> 透過 HUD
+              <Layers size={14} strokeWidth={1.5} /> 透過 HUD
             </button>
-            {status.transportBt.available && (
-              <button
-                type="button"
-                className={`badge ${
-                  status.transportBt.selectedTransport === "usb"
-                    ? "badge-accent"
-                    : status.transportBt.selectedTransport === "ble"
-                    ? "badge-ok"
-                    : ""
-                }`}
-                style={{ cursor: "pointer" }}
-                title="クリックして出力モード・Bluetooth 登録一覧を開く"
-                onClick={() => setTab("battery")}
-              >
-                {status.transportBt.selectedTransport === "usb" ? (
-                  <>
-                    <Usb size={13} strokeWidth={1.75} /> USB
-                    {status.hostOs.available
-                      ? ` · ${status.hostOs.activeOs === "macos" ? "Mac" : "Win"}`
-                      : ""}
-                  </>
-                ) : status.transportBt.selectedTransport === "ble" ? (
-                  <>
-                    <Bluetooth size={13} strokeWidth={1.75} /> BLE #{status.transportBt.activeProfile}
-                    {status.hostOs.available
-                      ? ` · ${status.hostOs.activeOs === "macos" ? "Mac" : "Win"}`
-                      : ""}
-                  </>
-                ) : (
-                  "未出力"
-                )}
-              </button>
-            )}
-            <span className={`badge ${status.connected ? "badge-ok" : ""}`}>
-              {status.found ? status.deviceName : "未接続"}
-            </span>
+            <div className="topbar-status-group">
+              {status.transportBt.available && (
+                <button
+                  type="button"
+                  className="status-chip"
+                  title="出力モードと Bluetooth 登録一覧を開く"
+                  onClick={() => setTab("battery")}
+                >
+                  {status.transportBt.selectedTransport === "usb" ? (
+                    <>
+                      <Usb size={14} strokeWidth={1.5} />
+                      <span>
+                        USB
+                        {status.hostOs.available
+                          ? ` · ${status.hostOs.activeOs === "macos" ? "Mac" : "Win"}`
+                          : ""}
+                      </span>
+                    </>
+                  ) : status.transportBt.selectedTransport === "ble" ? (
+                    <>
+                      <Bluetooth size={14} strokeWidth={1.5} />
+                      <span>
+                        BLE #{status.transportBt.activeProfile}
+                        {status.hostOs.available
+                          ? ` · ${status.hostOs.activeOs === "macos" ? "Mac" : "Win"}`
+                          : ""}
+                      </span>
+                    </>
+                  ) : (
+                    <span>未出力</span>
+                  )}
+                </button>
+              )}
+              <span className="status-chip">
+                <span
+                  className={`status-dot${status.connected ? " online" : ""}`}
+                  aria-hidden="true"
+                />
+                {status.found ? status.deviceName : "未接続"}
+              </span>
+            </div>
           </div>
         </header>
 

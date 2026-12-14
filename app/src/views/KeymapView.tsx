@@ -241,20 +241,21 @@ export function KeymapView({
               type="button"
               role="tab"
               aria-selected={idx === safeIdx}
-              className={`btn btn-sm${idx === safeIdx ? " btn-primary" : ""}`}
+              className={`tab-btn${idx === safeIdx ? " active" : ""}`}
               onClick={() => setActiveLayer(idx)}
             >
-              {idx}: {l.displayName}
+              <span className="tab-idx">{idx}</span>
+              <span>{l.displayName}</span>
             </button>
           ))}
           <button
             type="button"
-            className="btn btn-sm btn-icon"
+            className="btn btn-sm btn-ghost btn-icon"
             onClick={addLayer}
             title="レイヤー追加"
             aria-label="レイヤー追加"
           >
-            <Plus size={14} strokeWidth={1.75} />
+            <Plus size={14} strokeWidth={1.5} />
           </button>
           {layers.length > 1 && (
             <button
@@ -264,7 +265,7 @@ export function KeymapView({
               title="選択中のレイヤーを削除"
               aria-label="選択中のレイヤーを削除"
             >
-              <Trash2 size={14} strokeWidth={1.75} />
+              <Trash2 size={14} strokeWidth={1.5} />
             </button>
           )}
         </div>
@@ -272,11 +273,11 @@ export function KeymapView({
         <div className="km-actions">
           {studio?.connected ? (
             <>
-              <span className={`badge ${studio.unlocked ? "badge-ok" : "badge-warn"}`}>
+              <span className="status-chip">
                 {studio.unlocked ? (
-                  <LockOpen size={13} strokeWidth={1.75} />
+                  <LockOpen size={14} strokeWidth={1.5} />
                 ) : (
-                  <Lock size={13} strokeWidth={1.75} />
+                  <Lock size={14} strokeWidth={1.5} />
                 )}
                 {studio.unlocked ? "Studio ライブ" : "ロック中 (Q+P)"}
               </span>
@@ -287,7 +288,7 @@ export function KeymapView({
                   onClick={onStudioRefresh}
                   disabled={studioBusy}
                 >
-                  <RotateCcw size={14} strokeWidth={1.75} /> 再確認
+                  <RotateCcw size={14} strokeWidth={1.5} /> 再確認
                 </button>
               )}
               {studio.unlocked && (
@@ -299,7 +300,7 @@ export function KeymapView({
                     disabled={studioBusy}
                     title="キーボード本体に保存されているキーマップを読み込みます"
                   >
-                    <Download size={14} strokeWidth={1.75} /> 本体から読込
+                    <Download size={14} strokeWidth={1.5} /> 本体から読込
                   </button>
                   <button
                     type="button"
@@ -307,7 +308,7 @@ export function KeymapView({
                     onClick={onStudioDiscard}
                     disabled={studioBusy}
                   >
-                    <RotateCcw size={14} strokeWidth={1.75} /> 破棄
+                    <RotateCcw size={14} strokeWidth={1.5} /> 破棄
                   </button>
                   <button
                     type="button"
@@ -315,7 +316,7 @@ export function KeymapView({
                     onClick={onStudioSave}
                     disabled={studioBusy}
                   >
-                    <Save size={14} strokeWidth={1.75} /> 本体へ保存
+                    <Save size={14} strokeWidth={1.5} /> 本体へ保存
                   </button>
                 </>
               )}
@@ -330,7 +331,7 @@ export function KeymapView({
                   disabled={btBusy}
                   title="ZMK Studio (BLE) は BLE 出力モード時のみ応答します"
                 >
-                  <Bluetooth size={14} strokeWidth={1.75} />
+                  <Bluetooth size={14} strokeWidth={1.5} />
                   BLE へ切替
                 </button>
               )}
@@ -340,7 +341,7 @@ export function KeymapView({
                 onClick={onStudioConnect}
                 disabled={studioBusy}
               >
-                <Radio size={14} strokeWidth={1.75} />
+                <Radio size={14} strokeWidth={1.5} />
                 {studioAvailable ? "Studio 接続" : "Studio を試す"}
               </button>
             </>
@@ -351,7 +352,7 @@ export function KeymapView({
             className={`btn btn-sm${dirty ? " btn-primary" : ""}`}
             onClick={onSaveConfig}
           >
-            <Save size={14} strokeWidth={1.75} /> 保存
+            <Save size={14} strokeWidth={1.5} /> 保存
           </button>
         </div>
       </div>
@@ -375,8 +376,8 @@ export function KeymapView({
         <div className="picker-dock">
           <div className="picker-head">
             <div className="picker-head-meta">
-              <span className="badge badge-accent mono">
-                {keyMeta.side === "L" ? "左" : "右"} R{keyMeta.row}C{keyMeta.col}
+              <span className="keycap keycap-accent">
+                {keyMeta.side}·R{keyMeta.row}C{keyMeta.col}
                 {keyMeta.isEncoder ? " ENC" : ""}
               </span>
               <span className="picker-binding-readout" title={currentBinding}>
@@ -414,11 +415,11 @@ export function KeymapView({
             <div
               className={`picker-search-wrap${inspectorTab === "custom" ? " hidden-slot" : ""}`}
             >
-              <Search size={14} strokeWidth={1.75} className="picker-search-icon" />
+              <Search size={14} strokeWidth={1.5} className="picker-search-icon" />
               <input
                 className="input input-sm picker-search-input"
                 aria-label="キー検索"
-                placeholder="キーを検索"
+                placeholder="検索"
                 tabIndex={inspectorTab === "custom" ? -1 : 0}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -456,7 +457,7 @@ export function KeymapView({
                           setHold({ kind: "none" });
                         }}
                       >
-                        <X size={14} strokeWidth={1.75} />
+                        <X size={14} strokeWidth={1.5} />
                       </button>
                     )}
                   </div>
@@ -488,7 +489,7 @@ export function KeymapView({
                           setTap(null);
                         }}
                       >
-                        <X size={14} strokeWidth={1.75} />
+                        <X size={14} strokeWidth={1.5} />
                       </button>
                     )}
                   </div>
@@ -580,7 +581,7 @@ export function KeymapView({
                       <button
                         key={c.id}
                         type="button"
-                        className={`btn btn-sm${currentCat.id === c.id ? " btn-primary" : " btn-ghost"}`}
+                        className={`tab-btn${currentCat.id === c.id ? " active" : ""}`}
                         onClick={() => setActiveCat(c.id)}
                       >
                         {c.name}
@@ -592,9 +593,9 @@ export function KeymapView({
                 <div className="picker-grid">
                   {paletteItems.length === 0 && currentCat.id === "macro" && !q ? (
                     <div className="inline-field">
-                      <span className="row-desc">登録済みマクロがありません。</span>
+                      <span className="row-desc">登録済みマクロがありません</span>
                       <button type="button" className="btn btn-sm" onClick={onOpenMacros}>
-                        マクロを作成する
+                        マクロを作成
                       </button>
                     </div>
                   ) : (

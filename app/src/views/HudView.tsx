@@ -274,7 +274,7 @@ export function HudView() {
             M2R
           </span>
           <span className="hud-layer-pill" data-tauri-drag-region>
-            <Layers size={13} strokeWidth={1.75} />
+            <Layers size={14} strokeWidth={1.5} />
             {safeIdx}: {currentLayer?.displayName ?? "Base"}
           </span>
           {encoderDesc && (
@@ -283,13 +283,13 @@ export function HudView() {
               data-tauri-drag-region
               title={`↑ 上回し: ${encoderDesc.cwLabel} / ↓ 下回し: ${encoderDesc.ccwLabel}`}
             >
-              <ArrowUpDown size={11} strokeWidth={2} />
+              <ArrowUpDown size={12} strokeWidth={1.5} />
               {encoderDesc.shortLabel}
             </span>
           )}
           {bleLive && (
             <span className="hud-ble-pill" data-tauri-drag-region>
-              <Radio size={11} strokeWidth={2} /> BLE 連動中
+              <Radio size={12} strokeWidth={1.5} /> BLE 連動中
             </span>
           )}
         </div>
@@ -313,7 +313,7 @@ export function HudView() {
             aria-label="HUD を閉じる"
             onClick={() => invoke("hide_hud").catch(() => {})}
           >
-            <X size={14} strokeWidth={1.75} />
+            <X size={14} strokeWidth={1.5} />
           </button>
         </div>
       </div>
@@ -343,7 +343,7 @@ export function HudView() {
             <span className="row-title">キーマップを読み込めませんでした</span>
             <span className="row-desc">{loadError}</span>
             <button type="button" className="btn btn-sm btn-primary" onClick={loadLatest}>
-              <RefreshCw size={13} strokeWidth={1.75} /> 再読み込み
+              <RefreshCw size={14} strokeWidth={1.5} /> 再読み込み
             </button>
           </div>
         ) : (

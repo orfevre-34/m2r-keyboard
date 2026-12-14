@@ -28,52 +28,30 @@ interface BatteryViewProps {
 
 function barColor(pct: number | null): string {
   if (pct === null) return "var(--ink-muted)";
-  if (pct >= 80) return "var(--status-green)";
+  if (pct >= 40) return "var(--status-green)";
   if (pct >= 20) return "var(--status-amber)";
   return "var(--status-red)";
 }
 
-function Sparkline({
-  points,
-  pick,
-  color,
-}: {
-  points: BatteryHistoryPoint[];
-  pick: (p: BatteryHistoryPoint) => number | null;
-  color: string;
-}) {
-  const vals = points.map(pick).filter((v): v is number => v !== null);
-  if (vals.length < 2) {
-    return (
-      <div className="sparkline-slot">
-        <span className="row-desc">計測履歴を収集中</span>
-      </div>
-    );
+/** 履歴の先頭と最新を比較し、比較基準つきの変化テキストを返す */
+function formatBatteryDelta(
+  points: BatteryHistoryPoint[],
+  pick: (p: BatteryHistoryPoint) => number | null
+): string {
+  const valid = points
+    .map((p) => ({ ts: p.timestampSec, val: pick(p) }))
+    .filter((p): p is { ts: number; val: number } => p.val !== null);
+  if (valid.length < 2) {
+    return "履歴を収集中";
   }
-  const w = 220;
-  const h = 38;
-  const coords = vals
-    .map((v, i) => {
-      const x = (i / (vals.length - 1)) * w;
-      const y = h - (v / 100) * (h - 6) - 3;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(" ");
-
-  return (
-    <div className="sparkline-slot">
-      <svg className="sparkline-svg" viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
-        <polyline
-          fill="none"
-          stroke={color}
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          points={coords}
-        />
-      </svg>
-    </div>
-  );
+  const first = valid[0];
+  const last = valid[valid.length - 1];
+  const diff = last.val - first.val;
+  const elapsedMin = Math.max(1, Math.round((last.ts - first.ts) / 60));
+  const span =
+    elapsedMin >= 60 ? `${Math.round(elapsedMin / 60)}時間前比` : `${elapsedMin}分前比`;
+  if (diff === 0) return `${span} 変化なし`;
+  return `${span} ${diff > 0 ? `+${diff}%` : `${diff}%`}`;
 }
 
 export function BatteryView({
@@ -126,7 +104,7 @@ export function BatteryView({
         {/* 左ハーフ */}
         <div className="stage">
           <div className="bat-stat-head">
-            <span className="row-title">左（Peripheral / エンコーダ）</span>
+            <span className="row-title">左 · Peripheral / エンコーダ</span>
             <span className="bat-stat-pct">
               {status.leftBattery !== null ? `${status.leftBattery}%` : "--"}
             </span>
@@ -140,13 +118,16 @@ export function BatteryView({
               }}
             />
           </div>
-          <Sparkline points={history} pick={(p) => p.left} color={barColor(status.leftBattery)} />
+          <div className="bat-stat-meta">
+            <span className="mono">{formatBatteryDelta(history, (p) => p.left)}</span>
+            <span className="mono">更新 {updatedStr}</span>
+          </div>
         </div>
 
         {/* 右ハーフ */}
         <div className="stage">
           <div className="bat-stat-head">
-            <span className="row-title">右（Central / トラックボール）</span>
+            <span className="row-title">右 · Central / トラックボール</span>
             <span className="bat-stat-pct">
               {status.rightBattery !== null ? `${status.rightBattery}%` : "--"}
             </span>
@@ -160,7 +141,10 @@ export function BatteryView({
               }}
             />
           </div>
-          <Sparkline points={history} pick={(p) => p.right} color={barColor(status.rightBattery)} />
+          <div className="bat-stat-meta">
+            <span className="mono">{formatBatteryDelta(history, (p) => p.right)}</span>
+            <span className="mono">更新 {updatedStr}</span>
+          </div>
         </div>
       </div>
 
@@ -171,38 +155,17 @@ export function BatteryView({
             <span className="row-title">出力モード (USB / Bluetooth)</span>
             <span className="row-desc">
               {tb.available
-                ? `現在: ${outputLabel}（ZMK Studio の BLE 接続は Bluetooth モード時のみ有効）`
+                ? `現在: ${outputLabel}（ZMK Studio の BLE 接続は Bluetooth 時のみ有効）`
                 : "出力モードと BT スロット管理を使うには最新の右ファームウェアを書き込んでください"}
             </span>
           </div>
           <div className="row-control">
             {tb.available && (
               <>
-                <span
-                  className={`badge ${
-                    tb.selectedTransport === "usb"
-                      ? "badge-accent"
-                      : tb.selectedTransport === "ble"
-                      ? "badge-ok"
-                      : ""
-                  }`}
-                >
-                  {tb.selectedTransport === "usb" ? (
-                    <>
-                      <Usb size={13} strokeWidth={1.75} /> USB
-                    </>
-                  ) : tb.selectedTransport === "ble" ? (
-                    <>
-                      <Bluetooth size={13} strokeWidth={1.75} /> BLE #{tb.activeProfile}
-                    </>
-                  ) : (
-                    "未出力"
-                  )}
-                </span>
                 {ho.available && (
-                  <span className={`badge ${ho.activeOs === "macos" ? "badge-accent" : ""}`}>
-                    <Laptop size={13} strokeWidth={1.75} />
-                    {ho.activeOs === "macos" ? "macOS モード" : "Windows モード"}
+                  <span className="status-chip">
+                    <Laptop size={14} strokeWidth={1.5} />
+                    {ho.activeOs === "macos" ? "macOS" : "Windows"}
                   </span>
                 )}
                 <div className="segment" role="group" aria-label="出力モード切替">
@@ -212,7 +175,7 @@ export function BatteryView({
                     disabled={btBusy}
                     onClick={() => onSetOutputTransport("usb")}
                   >
-                    <Usb size={13} strokeWidth={1.75} /> USB
+                    <Usb size={14} strokeWidth={1.5} /> USB
                   </button>
                   <button
                     type="button"
@@ -220,7 +183,7 @@ export function BatteryView({
                     disabled={btBusy}
                     onClick={() => onSetOutputTransport("ble")}
                   >
-                    <Bluetooth size={13} strokeWidth={1.75} /> BLE
+                    <Bluetooth size={14} strokeWidth={1.5} /> BLE
                   </button>
                 </div>
               </>
@@ -306,10 +269,10 @@ export function BatteryView({
             <div className="section-row wrap-row">
               <div className="row-label">
                 <span className="row-title">
-                  キーボード本体の Bluetooth 登録一覧 ({pairedCount} / {tb.profiles.length} スロット使用中)
+                  Bluetooth 登録スロット ({pairedCount} / {tb.profiles.length})
                 </span>
                 <span className="row-desc">
-                  各スロットごとに OS（Windows / macOS）を記憶しておくと、接続先切替時にエンコーダーやボールジェスチャーが自動で切り替わります
+                  スロットごとの OS 設定に応じて、接続切替時にエンコーダーやジェスチャーが自動で切り替わります
                 </span>
               </div>
               <div className="row-control">
@@ -327,7 +290,7 @@ export function BatteryView({
                     }
                   }}
                 >
-                  <Trash2 size={14} strokeWidth={1.75} /> 全削除 (BT_CLR_ALL)
+                  <Trash2 size={14} strokeWidth={1.5} /> 全削除
                 </button>
               </div>
             </div>
@@ -338,21 +301,19 @@ export function BatteryView({
               return (
                 <div key={slot.index} className="section-row wrap-row">
                   <div className="row-label">
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                      <span className="badge mono">BT #{slot.index}</span>
-                      {slot.connected ? (
-                        <span className="badge badge-ok">接続中</span>
-                      ) : slot.paired ? (
-                        <span className="badge badge-accent">登録済</span>
-                      ) : (
-                        <span className="badge">空き</span>
-                      )}
-                      {slot.active && <span className="badge badge-warn">選択中</span>}
-                      {ho.available && slotOs === "auto" && (
-                        <span className="badge" title="未設定（既定は Windows。接続時に自動学習可能）">
-                          OS未設定
-                        </span>
-                      )}
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <span className={`keycap${slot.active ? " keycap-accent" : ""}`}>
+                        BT #{slot.index}
+                      </span>
+                      <span className="status-chip" style={{ height: 22, padding: "0 4px" }}>
+                        <span
+                          className={`status-dot${
+                            slot.connected ? " online" : slot.active ? " accent" : ""
+                          }`}
+                          aria-hidden="true"
+                        />
+                        {slot.connected ? "接続中" : slot.paired ? "登録済" : "空き"}
+                      </span>
                       <span className="row-desc mono">
                         {slot.paired ? slot.address : "未ペアリング"}
                       </span>
@@ -382,8 +343,8 @@ export function BatteryView({
                     <input
                       className="input input-sm"
                       style={{ width: 132 }}
-                      aria-label={`BT #${slot.index} メモ名`}
-                      placeholder="メモ名 (例: MacBook)"
+                      aria-label={`BT #${slot.index} デバイス名`}
+                      placeholder="デバイス名"
                       value={memo}
                       onChange={(e) => updateProfileLabel(slot.index, e.target.value)}
                     />
@@ -397,7 +358,7 @@ export function BatteryView({
                     </button>
                     <button
                       type="button"
-                      className="btn btn-sm"
+                      className="btn btn-sm btn-ghost"
                       disabled={btBusy || !slot.paired}
                       onClick={() => {
                         const warn = slot.connected
@@ -408,7 +369,7 @@ export function BatteryView({
                         }
                       }}
                     >
-                      <Trash2 size={13} strokeWidth={1.75} /> 削除
+                      <Trash2 size={14} strokeWidth={1.5} /> 削除
                     </button>
                   </div>
                 </div>
@@ -430,12 +391,15 @@ export function BatteryView({
             </span>
           </div>
           <div className="row-control">
-            <span className={`badge ${status.connected ? "badge-ok" : ""}`}>
-              <Bluetooth size={13} strokeWidth={1.75} />
+            <span className="status-chip">
+              <span
+                className={`status-dot${status.connected ? " online" : ""}`}
+                aria-hidden="true"
+              />
               {status.connected ? "接続中" : "未接続"}
             </span>
             <button type="button" className="btn btn-sm" onClick={onRefresh} disabled={refreshing}>
-              <RefreshCw size={14} strokeWidth={1.75} /> 今すぐ更新
+              <RefreshCw size={14} strokeWidth={1.5} /> 今すぐ更新
             </button>
           </div>
         </div>

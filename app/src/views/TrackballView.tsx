@@ -419,15 +419,17 @@ export function TrackballView({
           </svg>
 
           <div className="stat-pair" style={{ gap: 8 }}>
-            <div className="badge badge-accent" style={{ justifyContent: "center" }}>
+            <div className="badge" style={{ justifyContent: "center" }}>
+              <span className="status-dot accent" aria-hidden="true" />
               上転がし → {dirLabel(upX, upY)} ({upEffCpi})
             </div>
-            <div className="badge badge-ok" style={{ justifyContent: "center" }}>
+            <div className="badge" style={{ justifyContent: "center" }}>
+              <span className="status-dot online" aria-hidden="true" />
               右転がし → {dirLabel(rightX, rightY)} ({rightEffCpi})
             </div>
           </div>
           <p className="row-desc" style={{ margin: 0 }}>
-            ※ トラックボール・スクロール・ジェスチャの変更は、保存後に「ビルド &amp; 書込」から再ビルドして反映されます。
+            保存後、「ビルド &amp; 書込」で再ビルドすると実機へ反映されます
           </p>
         </div>
       </div>
@@ -559,7 +561,7 @@ export function TrackballView({
                 </span>
               </div>
               <button type="button" className="btn btn-sm" onClick={onOpenEncoder}>
-                エンコーダー設定を開く <ArrowRight size={13} strokeWidth={1.75} />
+                エンコーダー設定を開く <ArrowRight size={14} strokeWidth={1.5} />
               </button>
             </div>
           </div>
@@ -586,7 +588,7 @@ export function TrackballView({
                     <span className="row-title">
                       {GESTURE_TITLES[g.id] ?? g.id}
                     </span>
-                    <span className="badge mono">{g.processorId}</span>
+                    <span className="keycap">{g.processorId}</span>
                   </div>
 
                   <div className="layer-chip-grid" role="group" aria-label={`${g.id} の発動レイヤー`}>
@@ -750,7 +752,7 @@ export function TrackballView({
               className={`btn btn-sm${dirty ? " btn-primary" : ""}`}
               onClick={onSaveConfig}
             >
-              <Save size={14} strokeWidth={1.75} /> overlay / keymap へ保存
+              <Save size={14} strokeWidth={1.5} /> overlay / keymap へ保存
             </button>
           </div>
         </div>

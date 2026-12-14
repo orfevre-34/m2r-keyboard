@@ -98,9 +98,9 @@ export function OsdView() {
         <div className="osd-main-row">
           <div key={`icon-${notice.seq}`} className={`osd-icon-box tone-${notice.stateKind}`}>
             {isUsb ? (
-              <Usb size={18} strokeWidth={2} aria-hidden="true" />
+              <Usb size={16} strokeWidth={1.5} aria-hidden="true" />
             ) : (
-              <Bluetooth size={18} strokeWidth={2} aria-hidden="true" />
+              <Bluetooth size={16} strokeWidth={1.5} aria-hidden="true" />
             )}
           </div>
 

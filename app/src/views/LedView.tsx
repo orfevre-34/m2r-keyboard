@@ -145,7 +145,7 @@ export function LedView({ config, onChange, onSaveConfig, dirty }: LedViewProps)
             className={`btn btn-sm${dirty ? " btn-primary" : ""}`}
             onClick={onSaveConfig}
           >
-            <Save size={14} strokeWidth={1.75} /> 左右の .conf へ保存
+            <Save size={14} strokeWidth={1.5} /> 左右の .conf へ保存
           </button>
         </div>
       </div>
@@ -159,7 +159,7 @@ export function LedView({ config, onChange, onSaveConfig, dirty }: LedViewProps)
 
         <div className="xiao-board">
           <div>
-            <div style={{ color: "#e2e8f0", fontWeight: 600 }}>XIAO</div>
+            <div style={{ color: "#ededed", fontWeight: 500 }}>XIAO</div>
             <div>nRF52840</div>
             <div>Plus</div>
           </div>
@@ -167,7 +167,7 @@ export function LedView({ config, onChange, onSaveConfig, dirty }: LedViewProps)
             <div
               className="led-bulb"
               style={{
-                background: preview.id === 0 ? "#2b3240" : preview.hex,
+                background: preview.id === 0 ? "#27272a" : preview.hex,
                 boxShadow: preview.id === 0 ? "none" : `0 0 18px 4px ${preview.glow}`,
               }}
             />
@@ -180,7 +180,7 @@ export function LedView({ config, onChange, onSaveConfig, dirty }: LedViewProps)
             <label htmlFor="sim-pct" className="row-title">
               テスト残量
             </label>
-            <span className="mono" style={{ fontWeight: 600, fontSize: 12.5 }}>
+            <span className="mono" style={{ fontWeight: 500, fontSize: 12 }}>
               {simPct}% → {preview.name}
             </span>
           </div>
@@ -195,10 +195,10 @@ export function LedView({ config, onChange, onSaveConfig, dirty }: LedViewProps)
         </div>
 
         <p className="row-desc" style={{ margin: 0 }}>
-          ※ 黄色は赤+緑の混色です。裸 LED で見分けにくい場合は青・シアン等の単色系が明瞭です。
+          黄色は赤+緑の混色のため、裸 LED では青・シアン等の単色系が明瞭です
         </p>
         <p className="row-desc" style={{ margin: "auto 0 0" }}>
-          ※ 変更は左右のファームウェア再ビルド・書き込み後に実機へ反映されます。
+          変更は左右のファームウェア再ビルド・書き込み後に実機へ反映されます
         </p>
       </div>
     </div>

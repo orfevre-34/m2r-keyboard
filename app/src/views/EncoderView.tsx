@@ -169,17 +169,18 @@ export function EncoderView({
         <div className="row-control" style={{ gap: 8 }}>
           {liveAvailable ? (
             <>
-              <span className="badge badge-ok">
-                <Radio size={13} strokeWidth={1.75} /> BLE ライブ有効
+              <span className="status-chip">
+                <span className="status-dot online" aria-hidden="true" />
+                BLE ライブ有効
               </span>
               {hostOs.available && (
-                <span className={`badge ${activeOs === "macos" ? "badge-accent" : ""}`}>
-                  <Laptop size={13} strokeWidth={1.75} />
-                  {activeOs === "macos" ? "macOS モード" : "Windows モード"}
+                <span className="status-chip">
+                  <Laptop size={14} strokeWidth={1.5} />
+                  {activeOs === "macos" ? "macOS" : "Windows"}
                 </span>
               )}
               {liveState?.dirty && (
-                <span className="badge badge-warn">本体未保存 (RAM 反映中)</span>
+                <span className="badge badge-warn">本体未保存 (RAM)</span>
               )}
               <label className="enc-live-toggle">
                 <input
@@ -191,7 +192,10 @@ export function EncoderView({
               </label>
             </>
           ) : (
-            <span className="badge">オフライン / keymap 編集モード</span>
+            <span className="status-chip">
+              <Radio size={14} strokeWidth={1.5} />
+              オフライン編集
+            </span>
           )}
         </div>
 
@@ -205,7 +209,7 @@ export function EncoderView({
                 disabled={liveBusy}
                 title="キーボード本体の現在設定を画面へ読み込みます"
               >
-                <Download size={14} strokeWidth={1.75} /> 本体から読込
+                <Download size={14} strokeWidth={1.5} /> 本体から読込
               </button>
               <button
                 type="button"
@@ -214,7 +218,7 @@ export function EncoderView({
                 disabled={liveBusy}
                 title="本体側のライブ上書きをクリアして m2r.keymap の既定動作へ戻します"
               >
-                <RotateCcw size={14} strokeWidth={1.75} /> 既定へリセット
+                <RotateCcw size={14} strokeWidth={1.5} /> リセット
               </button>
               <button
                 type="button"
@@ -223,7 +227,7 @@ export function EncoderView({
                 disabled={liveBusy}
                 title="全レイヤーの現在の設定をキーボード本体の不揮発メモリ (NVS) へ保存します"
               >
-                <Save size={14} strokeWidth={1.75} /> 本体へ保存
+                <Save size={14} strokeWidth={1.5} /> 本体へ保存
               </button>
             </>
           )}
@@ -232,7 +236,7 @@ export function EncoderView({
             className={`btn btn-sm${dirty && !liveAvailable ? " btn-primary" : ""}`}
             onClick={onSaveConfig}
           >
-            <Save size={14} strokeWidth={1.75} /> keymap へ保存
+            <Save size={14} strokeWidth={1.5} /> keymap へ保存
           </button>
         </div>
       </div>
@@ -249,7 +253,7 @@ export function EncoderView({
       )}
 
       {/* 中段: 左に全レイヤー一覧、右に CKW12 水平ホイールプレビュー & 詳細編集 */}
-      <div className="two-col">
+      <div className="two-col-enc">
         {/* 左: 全レイヤー一覧 */}
         <div className="stage stage-col">
           <div className="row-label" style={{ flex: "none" }}>
@@ -264,7 +268,6 @@ export function EncoderView({
               const lp = parseSensorBinding(l.sensorBindings);
               const ld = describeSensorBinding(l.sensorBindings, activeOs);
               const isSelected = idx === safeIdx;
-              const isWinSw = lp.mode === 3;
               const rowLive = liveState?.layers[idx];
               const isLiveOverridden = rowLive !== undefined && rowLive.mode !== 0;
 
@@ -287,13 +290,14 @@ export function EncoderView({
                     <span className="enc-layer-badge mono">{idx}</span>
                     <div className="enc-layer-text">
                       <span className="enc-layer-title">
-                        {l.displayName}
-                        {isWinSw && (
-                          <span className="enc-tag-accent">
-                            {activeOs === "macos" ? "Cmd+Tab" : "Alt+Tab"}
-                          </span>
+                        <span>{l.displayName}</span>
+                        {isLiveOverridden && (
+                          <span
+                            className="status-dot online"
+                            title="本体ライブ上書き中"
+                            aria-label="本体ライブ上書き中"
+                          />
                         )}
-                        {isLiveOverridden && <span className="enc-tag-live">LIVE</span>}
                       </span>
                       <span className="enc-layer-sub">
                         ↑ {ld.cwLabel} / ↓ {ld.ccwLabel}
@@ -322,7 +326,7 @@ export function EncoderView({
                     </select>
                     <button
                       type="button"
-                      className={`btn btn-sm btn-icon${lp.invert ? " btn-primary" : ""}`}
+                      className={`btn btn-sm btn-icon${lp.invert ? " btn-accent" : ""}`}
                       disabled={lp.mode === 12}
                       title="上下方向を反転 (↑ ↔ ↓)"
                       aria-label={`Layer ${idx} の回転方向を反転`}
@@ -332,7 +336,7 @@ export function EncoderView({
                         handleToggleInvert(idx);
                       }}
                     >
-                      <ArrowUpDown size={13} strokeWidth={1.75} />
+                      <ArrowUpDown size={14} strokeWidth={1.5} />
                     </button>
                   </div>
                 </div>
@@ -351,7 +355,12 @@ export function EncoderView({
                 </span>
                 <span className="row-desc">{modeDef?.desc ?? "カスタム ZMK バインディング"}</span>
               </div>
-              {hasLiveOverride && <span className="badge badge-ok">本体ライブ上書き中</span>}
+              {hasLiveOverride && (
+                <span className="status-chip" style={{ height: 24 }}>
+                  <span className="status-dot online" aria-hidden="true" />
+                  ライブ反映中
+                </span>
+              )}
             </div>
 
             {/* CKW12 水平ロータリーホイール SVG プレビュー（1U ハウジング + 縦ローラー + プッシュ） */}
@@ -435,14 +444,14 @@ export function EncoderView({
               <div className="enc-wheel-callouts">
                 <div className="enc-wheel-row up">
                   <span className="enc-dir-tag">
-                    <ArrowUp size={12} strokeWidth={2.2} /> 上回し（奥へ）
+                    <ArrowUp size={14} strokeWidth={1.5} /> 上回し（奥へ）
                   </span>
                   <strong className="enc-dir-action">{desc.cwLabel}</strong>
                 </div>
 
                 <div className="enc-wheel-row push">
                   <div className="enc-push-inline">
-                    <span className="enc-dir-tag">押し込み（プッシュ）</span>
+                    <span className="enc-dir-tag">押し込み</span>
                     <strong className="enc-dir-action">
                       {formatBindingSummary(effectivePushBinding, macros)}
                       {pushInherited ? " (Base 継承)" : ""}
@@ -453,13 +462,13 @@ export function EncoderView({
                     className="btn btn-sm"
                     onClick={() => onJumpToPushKey(safeIdx)}
                   >
-                    <Keyboard size={13} strokeWidth={1.75} /> 編集
+                    <Keyboard size={14} strokeWidth={1.5} /> 編集
                   </button>
                 </div>
 
                 <div className="enc-wheel-row down">
                   <span className="enc-dir-tag">
-                    <ArrowDown size={12} strokeWidth={2.2} /> 下回し（手前へ）
+                    <ArrowDown size={14} strokeWidth={1.5} /> 下回し（手前へ）
                   </span>
                   <strong className="enc-dir-action">{desc.ccwLabel}</strong>
                 </div>
@@ -570,7 +579,7 @@ export function EncoderView({
             )}
 
             {/* 生 ZMK sensor-bindings 式 */}
-            <div className="section-row wrap-row">
+            <div className="section-row stack-row">
               <label htmlFor="enc-raw-binding" className="row-label">
                 <span className="row-title">ZMK sensor-bindings 式</span>
                 <span className="row-desc">
@@ -580,7 +589,7 @@ export function EncoderView({
               <input
                 id="enc-raw-binding"
                 className="input input-sm mono"
-                style={{ minWidth: 220, flex: "1 1 220px" }}
+                style={{ width: "100%" }}
                 value={rawSensor}
                 onChange={(e) => applyLayerSensor(safeIdx, e.target.value)}
               />

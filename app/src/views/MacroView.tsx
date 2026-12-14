@@ -146,7 +146,7 @@ export function MacroView({
             </span>
           </div>
           <button type="button" className="btn btn-sm btn-primary" onClick={() => createMacro()}>
-            <Plus size={14} strokeWidth={1.75} /> 新規作成
+            <Plus size={14} strokeWidth={1.5} /> 新規作成
           </button>
         </div>
 
@@ -168,7 +168,7 @@ export function MacroView({
                   })
                 }
               >
-                <Plus size={13} strokeWidth={1.75} /> 文字列入力サンプルを作る
+                <Plus size={14} strokeWidth={1.5} /> 文字列入力サンプルを作る
               </button>
               <button
                 type="button"
@@ -180,7 +180,7 @@ export function MacroView({
                   })
                 }
               >
-                <Plus size={13} strokeWidth={1.75} /> ショートカット列サンプルを作る
+                <Plus size={14} strokeWidth={1.5} /> ショートカット列サンプルを作る
               </button>
             </div>
           </div>
@@ -206,7 +206,7 @@ export function MacroView({
                   <div className="macro-item-main">
                     <div className="macro-item-head">
                       <span className="row-title">{m.displayName || m.id}</span>
-                      <span className="badge mono">&amp;{m.id}</span>
+                      <span className="keycap">&amp;{m.id}</span>
                     </div>
                     <span className="macro-item-preview">{macroPreview(m)}</span>
                   </div>
@@ -220,7 +220,7 @@ export function MacroView({
                       deleteMacro(m.id);
                     }}
                   >
-                    <Trash2 size={14} strokeWidth={1.75} />
+                    <Trash2 size={14} strokeWidth={1.5} />
                   </button>
                 </div>
               );
@@ -230,14 +230,14 @@ export function MacroView({
 
         <div className="stage-footer-actions">
           <button type="button" className="btn btn-sm" onClick={onJumpToKeymap}>
-            キーマップで割り当てる <ArrowRight size={14} strokeWidth={1.75} />
+            キーマップで割り当てる <ArrowRight size={14} strokeWidth={1.5} />
           </button>
           <button
             type="button"
             className={`btn btn-sm${dirty ? " btn-primary" : ""}`}
             onClick={onSaveConfig}
           >
-            <Save size={14} strokeWidth={1.75} /> m2r.keymap へ保存
+            <Save size={14} strokeWidth={1.5} /> m2r.keymap へ保存
           </button>
         </div>
       </div>
@@ -266,7 +266,7 @@ export function MacroView({
                   placeholder="例: メールアドレス"
                 />
               </div>
-              <span className="badge badge-accent mono">&amp;{selected.id}</span>
+              <span className="keycap keycap-accent">&amp;{selected.id}</span>
             </div>
 
             <div className="segment" role="tablist" aria-label="マクロ編集モード">
@@ -378,7 +378,7 @@ export function MacroView({
                           aria-label={`${formatBindingSummary(step)} を削除`}
                           onClick={() => removeStep(i)}
                         >
-                          <X size={11} strokeWidth={2} />
+                          <X size={12} strokeWidth={1.5} />
                         </button>
                       </span>
                     ))
@@ -464,7 +464,7 @@ export function MacroView({
             </div>
 
             <p className="row-desc" style={{ margin: 0 }}>
-              ※ 保存後、「ビルド &amp; 書込」から右側（m2r_right.uf2）を再ビルドして書き込むとキーボードへ反映されます。
+              保存後に「ビルド &amp; 書込」から右側（m2r_right.uf2）を再ビルドして実機へ反映します
             </p>
           </>
         )}

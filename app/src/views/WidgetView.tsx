@@ -92,7 +92,11 @@ export function WidgetView({ settings, status, onUpdateSettings }: WidgetViewPro
                 : "通常時はタスクバーに透過して溶け込み、ホバー時のみ極薄の面が浮かびます"}
             </span>
           </div>
-          <span className={`badge ${settings.widgetEnabled ? "badge-ok" : ""}`}>
+          <span className="status-chip">
+            <span
+              className={`status-dot${settings.widgetEnabled ? " online" : ""}`}
+              aria-hidden="true"
+            />
             {settings.widgetEnabled ? (IS_MAC ? "メニューバー表示中" : "タスクバー表示中") : "非表示"}
           </span>
         </div>

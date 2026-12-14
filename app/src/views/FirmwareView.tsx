@@ -118,7 +118,7 @@ export function FirmwareView({
                 </span>
               </div>
               <div className="inline-field" style={{ flex: "1 1 220px", maxWidth: 260 }}>
-                <FolderOpen size={14} strokeWidth={1.75} style={{ color: "var(--ink-muted)", flexShrink: 0 }} />
+                <FolderOpen size={14} strokeWidth={1.5} style={{ color: "var(--ink-muted)", flexShrink: 0 }} />
                 <input
                   id="zmk-path"
                   className="input input-sm mono"
@@ -137,7 +137,7 @@ export function FirmwareView({
                 disabled={building}
                 onClick={() => onBuild(["m2r_left", "m2r_right"])}
               >
-                <Hammer size={14} strokeWidth={1.75} /> 左右ビルド
+                <Hammer size={14} strokeWidth={1.5} /> 左右ビルド
               </button>
               <button
                 type="button"
@@ -167,7 +167,7 @@ export function FirmwareView({
 
             {dirty && (
               <button type="button" className="btn btn-sm btn-primary" onClick={onSaveConfig}>
-                <Save size={14} strokeWidth={1.75} /> 設定を保存
+                <Save size={14} strokeWidth={1.5} /> 設定を保存
               </button>
             )}
           </div>
@@ -181,13 +181,13 @@ export function FirmwareView({
               <span className="row-desc">リセット 2 回押しで認識された XIAO-BOOT へ転送</span>
             </div>
             <button type="button" className="btn btn-sm" onClick={onRefreshDrives}>
-              <RefreshCw size={14} strokeWidth={1.75} /> 再検出
+              <RefreshCw size={14} strokeWidth={1.5} /> 再検出
             </button>
           </div>
 
           {drives.length === 0 ? (
             <div className="notice-inline">
-              <Usb size={14} strokeWidth={1.75} style={{ flexShrink: 0 }} />
+              <Usb size={14} strokeWidth={1.5} style={{ flexShrink: 0 }} />
               <span>ブートローダードライブ未検出（XIAO のリセットを 2 回押してください）</span>
             </div>
           ) : (
@@ -205,7 +205,7 @@ export function FirmwareView({
                 }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span className="badge badge-ok mono">{d.driveRoot}</span>
+                  <span className="keycap">{d.driveRoot}</span>
                   <span className="row-desc">{d.model || d.boardId}</span>
                 </div>
                 <div className="row-control">
@@ -221,7 +221,7 @@ export function FirmwareView({
                         disabled={flashing}
                         onClick={() => requestFlash(a.name, d.driveRoot)}
                       >
-                        <Cpu size={14} strokeWidth={1.75} /> {a.name} を書込
+                        <Cpu size={14} strokeWidth={1.5} /> {a.name} を書込
                       </button>
                     ))}
                 </div>
@@ -264,8 +264,8 @@ export function FirmwareView({
               disabled={checkingUpdate || installingUpdate}
               onClick={onCheckUpdate}
             >
-              <RefreshCw size={14} strokeWidth={1.75} />
-              {checkingUpdate ? "確認中..." : "更新を確認"}
+              <RefreshCw size={14} strokeWidth={1.5} />
+              {checkingUpdate ? "確認中" : "更新を確認"}
             </button>
             {updateInfo?.releaseUrl && (
               <button
@@ -273,19 +273,19 @@ export function FirmwareView({
                 className="btn btn-sm"
                 onClick={() => onOpenReleasePage(updateInfo.releaseUrl!)}
               >
-                <ExternalLink size={14} strokeWidth={1.75} /> Release
+                <ExternalLink size={14} strokeWidth={1.5} /> Release
               </button>
             )}
             {updateInfo?.hasUpdate && updateInfo.installerUrl && (
               <button
                 type="button"
-                className="btn btn-sm btn-primary"
+                className="btn btn-sm btn-accent"
                 disabled={installingUpdate || checkingUpdate}
                 onClick={onInstallUpdate}
               >
-                <Download size={14} strokeWidth={1.75} />
+                <Download size={14} strokeWidth={1.5} />
                 {installingUpdate
-                  ? "ダウンロード & 更新中..."
+                  ? "ダウンロード・更新中"
                   : `v${updateInfo.latestVersion} へアップデート`}
               </button>
             )}
