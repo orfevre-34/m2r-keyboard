@@ -26,13 +26,13 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configure git safe directory
         run: git config --global --add safe.directory '*'
 
       - name: Cache west workspace
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: /tmp/zmk-ws
           key: zmk-west-${{ hashFiles('firmware/zmk-config/config/west.yml') }}
@@ -60,7 +60,7 @@ jobs:
           cp "/tmp/zmk-build/${{ matrix.shield }}/zephyr/zmk.uf2" "$GITHUB_WORKSPACE/out/${{ matrix.shield }}.uf2"
 
       - name: Upload firmware artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.shield }}
           path: out/${{ matrix.shield }}.uf2
@@ -75,15 +75,15 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           version: 10
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -129,7 +129,7 @@ jobs:
         run: pnpm tauri build
 
       - name: Upload installer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-m2r-console-windows
           path: app/src-tauri/target/release/bundle/nsis/*.exe
@@ -141,15 +141,15 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           version: 10
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -195,7 +195,7 @@ jobs:
         run: pnpm tauri build
 
       - name: Upload DMG artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-m2r-console-macos
           path: app/src-tauri/target/release/bundle/dmg/*.dmg
@@ -209,7 +209,7 @@ jobs:
 
     steps:
       - name: Download all release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
