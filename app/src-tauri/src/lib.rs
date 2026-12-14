@@ -27,12 +27,22 @@ use zmk_config::{KeymapLayer, ZmkConfigBundle};
 const MAX_HISTORY: usize = 120;
 const TRAY_ID: &str = "main-tray";
 
-/// OS のタスクバーテーマ（ライト／ダーク）に応じたモノクロアウトラインのトレイアイコンを返す
+/// OS のタスクバー／メニューバー向けのトレイアイコンを返す
+/// macOS は `icon_as_template(true)` 用にボール穴あきシルエットを返し、
+/// Windows 等はライト／ダーク共通で視認性の高いマットスレートグレー版を返す
 fn tray_icon_for_theme(light_taskbar: bool) -> tauri::image::Image<'static> {
-    if light_taskbar {
-        tauri::include_image!("icons/tray-light.png")
-    } else {
-        tauri::include_image!("icons/tray-dark.png")
+    #[cfg(target_os = "macos")]
+    {
+        let _ = light_taskbar;
+        tauri::include_image!("icons/tray-template.png")
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if light_taskbar {
+            tauri::include_image!("icons/tray-light.png")
+        } else {
+            tauri::include_image!("icons/tray-dark.png")
+        }
     }
 }
 
