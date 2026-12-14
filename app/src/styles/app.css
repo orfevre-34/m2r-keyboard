@@ -944,18 +944,18 @@ button.status-chip:hover {
 }
 
 .kb-stage-card {
-  flex: 1;
-  min-height: 180px;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   padding: 12px 16px;
   background: light-dark(#f2f2f4, #161618);
   border-color: var(--border);
+  container-type: inline-size;
 }
 
 .kb-stage-box {
-  flex: 1;
-  min-height: 152px;
+  width: 100%;
+  height: clamp(176px, min(calc(100cqw * 535 / 1360), calc(100vh - 424px)), 348px);
   container-type: size;
   display: grid;
   place-items: center;
@@ -1106,15 +1106,15 @@ button.status-chip:hover {
   pointer-events: none;
 }
 
-/* ---------- 固定高キーインスペクタドック ---------- */
+/* ---------- 伸縮キーインスペクタドック（ウィンドウ拡大時に優先して広がる） ---------- */
 
 .picker-dock {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 12px 16px;
-  height: 232px;
-  flex-shrink: 0;
+  flex: 1 1 256px;
+  min-height: 224px;
   display: flex;
   flex-direction: column;
   gap: 8px;
