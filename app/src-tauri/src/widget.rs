@@ -117,6 +117,9 @@ mod win_widget {
     use windows::Win32::System::Registry::{
         RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD,
     };
+    use windows::Win32::UI::Accessibility::{
+        SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK,
+    };
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         RegisterHotKey, TrackMouseEvent, UnregisterHotKey, HOT_KEY_MODIFIERS, TME_LEAVE,
@@ -124,15 +127,17 @@ mod win_widget {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-        DestroyWindow, DispatchMessageW, FindWindowExW, FindWindowW, GetCursorPos,
-        GetForegroundWindow, GetMessageW, GetWindowRect, LoadCursorW, PostMessageW,
-        RegisterClassW, RegisterWindowMessageW, SetCursor, SetForegroundWindow, SetTimer,
-        SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, UpdateLayeredWindow,
-        CS_HREDRAW, CS_VREDRAW, HTCLIENT, HWND_TOPMOST, IDC_ARROW, MF_SEPARATOR, MF_STRING, MSG,
-        SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNA, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
-        TPM_RETURNCMD, TPM_TOPALIGN, ULW_ALPHA, WM_APP, WM_DESTROY, WM_LBUTTONUP, WM_MOUSEMOVE,
-        WM_RBUTTONUP,
-        WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        DestroyWindow, DispatchMessageW, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos,
+        GetForegroundWindow, GetMessageW, GetWindow, GetWindowRect, KillTimer, LoadCursorW,
+        PostMessageW, RegisterClassW, RegisterWindowMessageW, SetCursor, SetForegroundWindow,
+        SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, UpdateLayeredWindow,
+        CS_HREDRAW, CS_VREDRAW, EVENT_SYSTEM_CAPTUREEND, EVENT_SYSTEM_CAPTURESTART,
+        EVENT_SYSTEM_FOREGROUND, GW_HWNDPREV, HTCLIENT, HWND_TOPMOST, IDC_ARROW, MF_SEPARATOR,
+        MF_STRING, MSG, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+        SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNA, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
+        TPM_TOPALIGN, ULW_ALPHA, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+        WM_APP, WM_DESTROY, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
+        WM_WINDOWPOSCHANGING, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
         WS_EX_TOPMOST, WS_POPUP,
     };
 
@@ -141,7 +146,10 @@ mod win_widget {
     const HOTKEY_ID_HUD_F24: i32 = 1;
     const VK_F24: u32 = 0x87;
     const WM_WIDGET_UPDATE: u32 = WM_APP + 101;
+    const WM_WIDGET_RAISE: u32 = WM_APP + 102;
     const TIMER_REPOSITION: usize = 1;
+    const TIMER_ZORDER: usize = 2;
+    const TIMER_RAISE_FOLLOWUP: usize = 3;
     const MENU_OPEN: usize = 1001;
     const MENU_HUD: usize = 1005;
     const MENU_REFRESH: usize = 1002;
@@ -153,6 +161,7 @@ mod win_widget {
         hwnd: Mutex<isize>,
         hovered: Mutex<bool>,
         taskbar_created_msg: Mutex<u32>,
+        followup_remaining: Mutex<u8>,
         callback: Box<dyn Fn(WidgetAction) + Send + Sync>,
     }
 
@@ -359,6 +368,128 @@ mod win_widget {
         }
     }
 
+    /// 指定ウィンドウがタスクバー本体またはその関連ホストウィンドウかを判定する
+    unsafe fn is_taskbar_related_window(hwnd: HWND) -> bool {
+        if hwnd.0.is_null() {
+            return false;
+        }
+        let mut buf = [0u16; 96];
+        let len = GetClassNameW(hwnd, &mut buf);
+        if len <= 0 {
+            return false;
+        }
+        let cls = String::from_utf16_lossy(&buf[..len as usize]);
+        matches!(
+            cls.as_str(),
+            "Shell_TrayWnd"
+                | "Shell_SecondaryTrayWnd"
+                | "XamlExplorerHostIslandWindow"
+                | "NotifyIconOverflowWindow"
+                | "TopLevelWindowForOverflowXamlIsland"
+                | "MSTaskSwWClass"
+                | "MSTaskListWClass"
+                | "TrayNotifyWnd"
+        )
+    }
+
+    /// 全画面アプリがタスクバー領域まで覆っているか判定する
+    unsafe fn is_fullscreen_covering_taskbar(
+        taskbar: HWND,
+        widget_hwnd: HWND,
+        tb_rect: &RECT,
+    ) -> bool {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() || fg == taskbar || fg == widget_hwnd || is_taskbar_related_window(fg) {
+            return false;
+        }
+        let mut fg_rect = RECT::default();
+        if GetWindowRect(fg, &mut fg_rect).is_ok() {
+            return fg_rect.left <= tb_rect.left
+                && fg_rect.right >= tb_rect.right
+                && fg_rect.top <= 0
+                && fg_rect.bottom >= tb_rect.bottom;
+        }
+        false
+    }
+
+    /// GDI+ 再描画を行わず、最前面 Z オーダーだけを軽量に復元する
+    unsafe fn ensure_topmost(hwnd: HWND, shared: &SharedWidget) {
+        let enabled = shared.state.lock().unwrap().enabled;
+        if !enabled {
+            return;
+        }
+        let Ok(taskbar) = FindWindowW(w!("Shell_TrayWnd"), None) else {
+            return;
+        };
+        if taskbar.0.is_null() {
+            return;
+        }
+        let mut tb_rect = RECT::default();
+        if GetWindowRect(taskbar, &mut tb_rect).is_err() {
+            return;
+        }
+        if is_fullscreen_covering_taskbar(taskbar, hwnd, &tb_rect) {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            return;
+        }
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+    }
+
+    /// ウィジェットより手前にタスクバー系ウィンドウが来ていれば即座に最前面へ戻す
+    unsafe fn check_zorder_and_raise(hwnd: HWND, shared: &SharedWidget) {
+        if !shared.state.lock().unwrap().enabled {
+            return;
+        }
+        let mut cur = hwnd;
+        for _ in 0..12 {
+            let Ok(prev) = GetWindow(cur, GW_HWNDPREV) else {
+                break;
+            };
+            if prev.0.is_null() {
+                break;
+            }
+            if is_taskbar_related_window(prev) {
+                ensure_topmost(hwnd, shared);
+                return;
+            }
+            cur = prev;
+        }
+    }
+
+    /// タスクバークリック・フォーカス遷移を検知し、非同期で最前面復元を指示する WinEvent フック
+    unsafe extern "system" fn win_event_proc(
+        _hook: HWINEVENTHOOK,
+        _event: u32,
+        hwnd_ev: HWND,
+        _id_object: i32,
+        _id_child: i32,
+        _id_event_thread: u32,
+        _dwms_event_time: u32,
+    ) {
+        let Some(shared) = SHARED.get() else {
+            return;
+        };
+        let raw = *shared.hwnd.lock().unwrap();
+        if raw == 0 {
+            return;
+        }
+        let widget_hwnd = HWND(raw as *mut c_void);
+        if hwnd_ev == widget_hwnd {
+            return;
+        }
+        if is_taskbar_related_window(hwnd_ev) {
+            let _ = PostMessageW(Some(widget_hwnd), WM_WIDGET_RAISE, WPARAM(0), LPARAM(0));
+        }
+    }
+
     /// タスクバー内の位置・サイズを計算し、レイヤードビットマップを描画・更新する
     unsafe fn layout_and_paint(hwnd: HWND, shared: &SharedWidget) {
         let state = shared.state.lock().unwrap().clone();
@@ -383,19 +514,9 @@ mod win_widget {
         let tb_height = (tb_rect.bottom - tb_rect.top).max(32);
 
         // 全画面アプリ表示中はウィジェットを自動で隠す
-        let fg = GetForegroundWindow();
-        if !fg.0.is_null() && fg != taskbar && fg != hwnd {
-            let mut fg_rect = RECT::default();
-            if GetWindowRect(fg, &mut fg_rect).is_ok() {
-                if fg_rect.left <= tb_rect.left
-                    && fg_rect.right >= tb_rect.right
-                    && fg_rect.top <= 0
-                    && fg_rect.bottom >= tb_rect.bottom
-                {
-                    let _ = ShowWindow(hwnd, SW_HIDE);
-                    return;
-                }
-            }
+        if is_fullscreen_covering_taskbar(taskbar, hwnd, &tb_rect) {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            return;
         }
 
         let dpi = GetDpiForWindow(taskbar).max(96) as f32;
@@ -782,9 +903,42 @@ mod win_widget {
         }
 
         match msg {
-            WM_WIDGET_UPDATE | WM_TIMER => {
+            WM_WIDGET_UPDATE => {
                 layout_and_paint(hwnd, shared);
                 LRESULT(0)
+            }
+            WM_WIDGET_RAISE => {
+                ensure_topmost(hwnd, shared);
+                // Windows 11 XAML タスクバーが遅れて再前面化するケースにも追従する
+                *shared.followup_remaining.lock().unwrap() = 5;
+                let _ = SetTimer(Some(hwnd), TIMER_RAISE_FOLLOWUP, 25, None);
+                LRESULT(0)
+            }
+            WM_TIMER => {
+                match wparam.0 {
+                    TIMER_ZORDER => check_zorder_and_raise(hwnd, shared),
+                    TIMER_RAISE_FOLLOWUP => {
+                        ensure_topmost(hwnd, shared);
+                        let mut rem = shared.followup_remaining.lock().unwrap();
+                        if *rem <= 1 {
+                            *rem = 0;
+                            let _ = KillTimer(Some(hwnd), TIMER_RAISE_FOLLOWUP);
+                        } else {
+                            *rem -= 1;
+                        }
+                    }
+                    _ => layout_and_paint(hwnd, shared),
+                }
+                LRESULT(0)
+            }
+            WM_WINDOWPOSCHANGING => {
+                if shared.state.lock().unwrap().enabled && lparam.0 != 0 {
+                    let wp = &mut *(lparam.0 as *mut WINDOWPOS);
+                    if (wp.flags.0 & SWP_NOZORDER.0) == 0 && (wp.flags.0 & SWP_HIDEWINDOW.0) == 0 {
+                        wp.hwndInsertAfter = HWND_TOPMOST;
+                    }
+                }
+                DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             WM_SETCURSOR => {
                 if (lparam.0 & 0xFFFF) as u32 == HTCLIENT {
@@ -899,6 +1053,7 @@ mod win_widget {
             hwnd: Mutex::new(0),
             hovered: Mutex::new(false),
             taskbar_created_msg: Mutex::new(0),
+            followup_remaining: Mutex::new(0),
             callback: Box::new(callback),
         });
         let _ = SHARED.set(shared.clone());
@@ -947,6 +1102,27 @@ mod win_widget {
                 // 左エンコーダ押下 (F24) で透過キーマップ HUD をトグルするグローバルホットキー
                 let _ = RegisterHotKey(Some(hwnd), HOTKEY_ID_HUD_F24, HOT_KEY_MODIFIERS(0), VK_F24);
                 let _ = SetTimer(Some(hwnd), TIMER_REPOSITION, 2000, None);
+                let _ = SetTimer(Some(hwnd), TIMER_ZORDER, 150, None);
+
+                let hook_fg = SetWinEventHook(
+                    EVENT_SYSTEM_FOREGROUND,
+                    EVENT_SYSTEM_FOREGROUND,
+                    None,
+                    Some(win_event_proc),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                );
+                let hook_cap = SetWinEventHook(
+                    EVENT_SYSTEM_CAPTURESTART,
+                    EVENT_SYSTEM_CAPTUREEND,
+                    None,
+                    Some(win_event_proc),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                );
+
                 layout_and_paint(hwnd, &shared);
 
                 let mut msg = MSG::default();
@@ -955,6 +1131,15 @@ mod win_widget {
                     DispatchMessageW(&msg);
                 }
 
+                if !hook_fg.is_invalid() {
+                    let _ = UnhookWinEvent(hook_fg);
+                }
+                if !hook_cap.is_invalid() {
+                    let _ = UnhookWinEvent(hook_cap);
+                }
+                let _ = KillTimer(Some(hwnd), TIMER_REPOSITION);
+                let _ = KillTimer(Some(hwnd), TIMER_ZORDER);
+                let _ = KillTimer(Some(hwnd), TIMER_RAISE_FOLLOWUP);
                 let _ = UnregisterHotKey(Some(hwnd), HOTKEY_ID_HUD_F24);
                 let _ = DestroyWindow(hwnd);
             }

@@ -13,7 +13,7 @@ const ALLOWED_DOWNLOAD_PREFIX: &str =
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(windows)]
-const DETACHED_PROCESS: u32 = 0x0000_0008;
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -303,6 +303,7 @@ pub async fn download_installer(
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("一時フォルダの作成に失敗しました: {e}"))?;
     let dst = dir.join(&safe_name);
+    let _ = std::fs::remove_file(&dst);
     let dst_str = dst
         .to_str()
         .ok_or_else(|| "一時パスの変換に失敗しました。".to_string())?;
@@ -345,7 +346,127 @@ pub async fn download_installer(
         return Err("ダウンロードされたインストーラのサイズが不正です。".into());
     }
 
+    #[cfg(windows)]
+    {
+        use std::io::Read;
+        let mut head = [0u8; 2];
+        let ok_pe = std::fs::File::open(&dst)
+            .and_then(|mut f| f.read_exact(&mut head))
+            .is_ok()
+            && head == *b"MZ";
+        if !ok_pe {
+            let _ = std::fs::remove_file(&dst);
+            return Err("ダウンロードされたファイルが有効な Windows インストーラではありません。".into());
+        }
+    }
+
     Ok(dst)
+}
+
+#[cfg(any(windows, test))]
+fn build_windows_update_script(
+    pid: u32,
+    installer_path: &Path,
+    default_installed: &Path,
+    current_exe: &Path,
+    log_path: &Path,
+) -> String {
+    let esc = |p: &Path| p.to_string_lossy().replace('\'', "''");
+    // Windows PowerShell 5.1 で非 ASCII パスが文字化けしないよう UTF-8 BOM を先頭に付与する
+    format!(
+        "\u{FEFF}$ErrorActionPreference = 'Continue'
+$log = '{log}'
+function Write-Log([string]$msg) {{
+  try {{
+    Add-Content -Path $log -Value \"$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $msg\" -Encoding UTF8
+  }} catch {{}}
+}}
+Write-Log '=== M2R Console updater started (pid={pid}) ==='
+Write-Log 'installer={installer}'
+Write-Log 'current={current}'
+
+$targetPid = {pid}
+for ($i = 0; $i -lt 50; $i++) {{
+  if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) {{ break }}
+  Start-Sleep -Milliseconds 200
+}}
+
+# 親プロセスや別インスタンスが残っていると NSIS のファイル上書きが失敗するため確実に終了させる
+$remaining = Get-Process -Name 'm2r-console' -ErrorAction SilentlyContinue
+if ($remaining) {{
+  Write-Log ('Force stopping remaining m2r-console process(es): ' + (($remaining | Select-Object -ExpandProperty Id) -join ','))
+  $remaining | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 600
+}}
+
+$exitCode = -1
+try {{
+  $p = Start-Process -FilePath '{installer}' -ArgumentList @('/S', '/UPDATE') -Wait -PassThru
+  $exitCode = $p.ExitCode
+  Write-Log \"NSIS silent (/S /UPDATE) exitCode=$exitCode\"
+}} catch {{
+  Write-Log \"NSIS silent launch failed: $($_.Exception.Message)\"
+}}
+
+if ($exitCode -ne 0) {{
+  Get-Process -Name 'm2r-console' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 800
+  try {{
+    $p2 = Start-Process -FilePath '{installer}' -ArgumentList @('/P', '/UPDATE') -Wait -PassThru
+    $exitCode = $p2.ExitCode
+    Write-Log \"NSIS passive fallback (/P /UPDATE) exitCode=$exitCode\"
+  }} catch {{
+    Write-Log \"NSIS passive fallback failed: $($_.Exception.Message)\"
+  }}
+}}
+
+# NSIS が実際に書き込んだインストール先をレジストリから優先解決する
+$relaunch = ''
+try {{
+  $regDir = (Get-ItemProperty -Path 'HKCU:\\Software\\m2r\\M2R Console' -ErrorAction SilentlyContinue).'(default)'
+  if ($regDir) {{
+    $cand = Join-Path $regDir 'm2r-console.exe'
+    if (Test-Path $cand) {{ $relaunch = $cand }}
+  }}
+}} catch {{}}
+if (-not $relaunch -and (Test-Path '{installed}')) {{ $relaunch = '{installed}' }}
+if (-not $relaunch -and (Test-Path '{current}')) {{ $relaunch = '{current}' }}
+
+if ($relaunch) {{
+  $ver = ''
+  try {{ $ver = (Get-Item $relaunch).VersionInfo.FileVersion }} catch {{}}
+  Write-Log \"Relaunching: $relaunch (FileVersion=$ver)\"
+  Start-Process -FilePath $relaunch
+}} else {{
+  Write-Log 'No relaunch target found.'
+}}
+
+if ($exitCode -eq 0) {{
+  Remove-Item -Force '{installer}' -ErrorAction SilentlyContinue
+}}
+Write-Log '=== M2R Console updater finished ==='
+",
+        pid = pid,
+        log = esc(log_path),
+        installer = esc(installer_path),
+        installed = esc(default_installed),
+        current = esc(current_exe),
+    )
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn resolve_macos_target_app(current_exe: &Path) -> PathBuf {
+    let default_app = PathBuf::from("/Applications/M2R Console.app");
+    let exe_str = current_exe.to_string_lossy();
+    // App Translocation や DMG マウント領域など読み取り専用パスから起動している場合は /Applications を使う
+    if exe_str.contains("/AppTranslocation/") || exe_str.starts_with("/Volumes/") {
+        return default_app;
+    }
+    current_exe
+        .ancestors()
+        .find(|p| p.extension().and_then(|e| e.to_str()) == Some("app"))
+        .map(PathBuf::from)
+        .unwrap_or(default_app)
 }
 
 /// 現在のプロセス終了後に NSIS インストーラをサイレント実行し、更新後のアプリを自動再起動するヘルパーを起動する
@@ -362,35 +483,23 @@ pub fn spawn_silent_installer_and_relaunch(installer_path: &Path) -> Result<(), 
         .map(|d| d.join("M2R Console").join("m2r-console.exe"))
         .unwrap_or_else(|| current_exe.clone());
 
-    let esc = |p: &Path| p.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        r#"$ErrorActionPreference = 'SilentlyContinue'
-$targetPid = {pid}
-for ($i = 0; $i -lt 50; $i++) {{
-  if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) {{ break }}
-  Start-Sleep -Milliseconds 200
-}}
-Start-Process -FilePath '{installer}' -ArgumentList '/S' -Wait
-$relaunch = '{installed}'
-if (-not (Test-Path $relaunch)) {{ $relaunch = '{current}' }}
-if (Test-Path $relaunch) {{
-  Start-Process -FilePath $relaunch
-}}
-Remove-Item -Force '{installer}' -ErrorAction SilentlyContinue
-"#,
-        pid = pid,
-        installer = esc(installer_path),
-        installed = esc(&default_installed),
-        current = esc(&current_exe),
-    );
-
-    let script_path = installer_path
+    let parent_dir = installer_path
         .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join("apply-update.ps1");
+        .unwrap_or_else(|| Path::new("."));
+    let script_path = parent_dir.join("apply-update.ps1");
+    let log_path = parent_dir.join("update.log");
+
+    let script = build_windows_update_script(
+        pid,
+        installer_path,
+        &default_installed,
+        &current_exe,
+        &log_path,
+    );
     std::fs::write(&script_path, script)
         .map_err(|e| format!("更新スクリプトの作成に失敗しました: {e}"))?;
 
+    // CREATE_NO_WINDOW と DETACHED_PROCESS は相互排他のため、CREATE_NEW_PROCESS_GROUP を組み合わせる
     std::process::Command::new("powershell.exe")
         .args([
             "-NoProfile",
@@ -402,7 +511,7 @@ Remove-Item -Force '{installer}' -ErrorAction SilentlyContinue
             "-File",
         ])
         .arg(&script_path)
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
         .spawn()
         .map_err(|e| format!("アップデーターの起動に失敗しました: {e}"))?;
 
@@ -414,13 +523,7 @@ pub fn spawn_silent_installer_and_relaunch(installer_path: &Path) -> Result<(), 
     let pid = std::process::id();
     let current_exe = std::env::current_exe()
         .map_err(|e| format!("現在の実行ファイルパスを取得できません: {e}"))?;
-
-    // .app バンドル内から実行中ならそのパスを上書き対象にする（そうでなければ /Applications/M2R Console.app）
-    let target_app = current_exe
-        .ancestors()
-        .find(|p| p.extension().and_then(|e| e.to_str()) == Some("app"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/Applications/M2R Console.app"));
+    let target_app = resolve_macos_target_app(&current_exe);
 
     let script_path = installer_path
         .parent()
@@ -428,10 +531,14 @@ pub fn spawn_silent_installer_and_relaunch(installer_path: &Path) -> Result<(), 
         .join("apply-update.sh");
 
     let script = r#"#!/bin/sh
+LOG="/tmp/m2r-console-update.log"
+exec >>"$LOG" 2>&1
+echo "=== M2R Console updater started ($(date)) ==="
 PID="$1"
 DMG="$2"
 TARGET_APP="$3"
 MNT="$(mktemp -d /tmp/m2r-update-mnt.XXXXXX)"
+STAGE="$(mktemp -d /tmp/m2r-update-stage.XXXXXX)"
 
 i=0
 while [ "$i" -lt 50 ]; do
@@ -441,27 +548,52 @@ while [ "$i" -lt 50 ]; do
   sleep 0.2
   i=$((i + 1))
 done
+if kill -0 "$PID" 2>/dev/null; then
+  kill -9 "$PID" 2>/dev/null || true
+  sleep 0.3
+fi
 
-if hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MNT" >/dev/null 2>&1; then
+UPDATED=0
+if yes | hdiutil attach "$DMG" -nobrowse -readonly -noverify -mountpoint "$MNT" >/dev/null 2>&1; then
   SRC_APP="$(find "$MNT" -maxdepth 2 -name '*.app' -print -quit)"
+  echo "SRC_APP=$SRC_APP TARGET_APP=$TARGET_APP"
   if [ -n "$SRC_APP" ] && [ -d "$SRC_APP" ]; then
-    rm -rf "$TARGET_APP"
-    ditto "$SRC_APP" "$TARGET_APP"
-    xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
+    STAGED_APP="$STAGE/$(basename "$TARGET_APP")"
+    if ditto "$SRC_APP" "$STAGED_APP"; then
+      if rm -rf "$TARGET_APP" && mv "$STAGED_APP" "$TARGET_APP"; then
+        xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
+        UPDATED=1
+        echo "Updated successfully"
+      else
+        echo "Failed to replace $TARGET_APP"
+      fi
+    else
+      echo "Failed to stage app from DMG"
+    fi
+  else
+    echo "No .app bundle found in DMG"
   fi
   hdiutil detach "$MNT" -quiet 2>/dev/null || hdiutil detach "$MNT" -force -quiet 2>/dev/null || true
+else
+  echo "hdiutil attach failed for $DMG"
 fi
+rm -rf "$STAGE" 2>/dev/null || true
 rmdir "$MNT" 2>/dev/null || true
-rm -f "$DMG"
-if [ -d "$TARGET_APP" ]; then
-  open -a "$TARGET_APP"
+if [ "$UPDATED" -eq 1 ]; then
+  rm -f "$DMG"
 fi
+if [ -d "$TARGET_APP" ]; then
+  open -n "$TARGET_APP"
+fi
+echo "=== M2R Console updater finished (UPDATED=$UPDATED) ==="
 "#;
 
     std::fs::write(&script_path, script)
         .map_err(|e| format!("更新スクリプトの作成に失敗しました: {e}"))?;
 
-    std::process::Command::new("/bin/sh")
+    // 親プロセス終了時のシグナルで途中停止しないよう nohup 経由でデタッチ起動する
+    std::process::Command::new("/usr/bin/nohup")
+        .arg("/bin/sh")
         .arg(&script_path)
         .arg(pid.to_string())
         .arg(installer_path)
@@ -570,5 +702,43 @@ mod tests {
             );
             assert_eq!(info.installer_size, Some(3300000));
         }
+    }
+
+    #[test]
+    fn windows_update_script_has_bom_and_update_flags() {
+        let s = build_windows_update_script(
+            1234,
+            Path::new(r"C:\Temp\M2R.Console_0.5.5_x64-setup.exe"),
+            Path::new(r"C:\Users\テスト\AppData\Local\M2R Console\m2r-console.exe"),
+            Path::new(r"C:\Users\テスト\AppData\Local\M2R Console\m2r-console.exe"),
+            Path::new(r"C:\Temp\update.log"),
+        );
+        assert!(s.starts_with('\u{FEFF}'));
+        assert!(s.contains("@('/S', '/UPDATE')"));
+        assert!(s.contains("@('/P', '/UPDATE')"));
+        assert!(s.contains("Stop-Process -Force"));
+        assert!(s.contains(r"HKCU:\Software\m2r\M2R Console"));
+    }
+
+    #[test]
+    fn macos_target_app_falls_back_from_translocation_and_volumes() {
+        assert_eq!(
+            resolve_macos_target_app(Path::new(
+                "/private/var/folders/xx/yy/T/AppTranslocation/ABC/d/M2R Console.app/Contents/MacOS/m2r-console"
+            )),
+            PathBuf::from("/Applications/M2R Console.app")
+        );
+        assert_eq!(
+            resolve_macos_target_app(Path::new(
+                "/Volumes/M2R Console/M2R Console.app/Contents/MacOS/m2r-console"
+            )),
+            PathBuf::from("/Applications/M2R Console.app")
+        );
+        assert_eq!(
+            resolve_macos_target_app(Path::new(
+                "/Applications/M2R Console.app/Contents/MacOS/m2r-console"
+            )),
+            PathBuf::from("/Applications/M2R Console.app")
+        );
     }
 }
