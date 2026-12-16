@@ -12,6 +12,9 @@ use std::sync::{Arc, Mutex};
 #[allow(dead_code)]
 pub struct WidgetRenderState {
     pub enabled: bool,
+    pub auto_start: bool,
+    pub start_hidden: bool,
+    pub close_to_tray: bool,
     pub style: String,       // "pill" | "compact" | "bars"
     pub theme: String,       // "auto" | "light" | "dark"
     pub offset_x: i32,
@@ -25,6 +28,9 @@ impl WidgetRenderState {
     pub fn from_parts(settings: &AppSettings, status: &KeyboardStatus) -> Self {
         Self {
             enabled: settings.widget_enabled,
+            auto_start: settings.auto_start,
+            start_hidden: settings.start_hidden,
+            close_to_tray: settings.close_to_tray,
             style: settings.widget_style.clone(),
             theme: settings.widget_theme.clone(),
             offset_x: settings.widget_offset_x,
@@ -84,6 +90,10 @@ pub enum WidgetAction {
     ToggleMainWindow,
     ToggleHudWindow,
     RefreshNow,
+    OpenSettings,
+    ToggleAutoStart,
+    ToggleStartHidden,
+    ToggleCloseToTray,
     HideWidget,
     QuitApp,
 }
@@ -132,7 +142,7 @@ mod win_widget {
         PostMessageW, RegisterClassW, RegisterWindowMessageW, SetCursor, SetForegroundWindow,
         SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, UpdateLayeredWindow,
         CS_HREDRAW, CS_VREDRAW, EVENT_SYSTEM_CAPTUREEND, EVENT_SYSTEM_CAPTURESTART,
-        EVENT_SYSTEM_FOREGROUND, GW_HWNDPREV, HTCLIENT, HWND_TOPMOST, IDC_ARROW, MF_SEPARATOR,
+        EVENT_SYSTEM_FOREGROUND, GW_HWNDPREV, HTCLIENT, HWND_TOPMOST, IDC_ARROW, MF_CHECKED, MF_SEPARATOR,
         MF_STRING, MSG, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
         SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNA, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
         TPM_TOPALIGN, ULW_ALPHA, WINDOWPOS, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
@@ -150,6 +160,10 @@ mod win_widget {
     const TIMER_REPOSITION: usize = 1;
     const TIMER_ZORDER: usize = 2;
     const TIMER_RAISE_FOLLOWUP: usize = 3;
+    const MENU_SETTINGS: usize = 1006;
+    const MENU_AUTO_START: usize = 1007;
+    const MENU_START_HIDDEN: usize = 1008;
+    const MENU_CLOSE_TO_TRAY: usize = 1009;
     const MENU_OPEN: usize = 1001;
     const MENU_HUD: usize = 1005;
     const MENU_REFRESH: usize = 1002;
@@ -986,6 +1000,17 @@ mod win_widget {
                     let _ = AppendMenuW(menu, MF_STRING, MENU_HUD, w!("キーマップ HUD 表示 (ホイール押下)"));
                     let _ = AppendMenuW(menu, MF_STRING, MENU_REFRESH, w!("バッテリーを今すぐ更新"));
                     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+                    let state = shared.state.lock().unwrap().clone();
+                    let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("一般設定を開く"));
+                    for (id, label, checked) in [
+                        (MENU_AUTO_START, w!("ログイン時に自動起動"), state.auto_start),
+                        (MENU_START_HIDDEN, w!("起動時にウィンドウを非表示"), state.start_hidden),
+                        (MENU_CLOSE_TO_TRAY, w!("閉じた後も常駐"), state.close_to_tray),
+                    ] {
+                        let flags = if checked { MF_STRING | MF_CHECKED } else { MF_STRING };
+                        let _ = AppendMenuW(menu, flags, id, label);
+                    }
+                    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
                     let _ = AppendMenuW(menu, MF_STRING, MENU_HIDE, w!("ウィジェットを隠す"));
                     let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("終了"));
 
@@ -1032,6 +1057,10 @@ mod win_widget {
                         MENU_OPEN => (shared.callback)(WidgetAction::ToggleMainWindow),
                         MENU_HUD => (shared.callback)(WidgetAction::ToggleHudWindow),
                         MENU_REFRESH => (shared.callback)(WidgetAction::RefreshNow),
+                        MENU_SETTINGS => (shared.callback)(WidgetAction::OpenSettings),
+                        MENU_AUTO_START => (shared.callback)(WidgetAction::ToggleAutoStart),
+                        MENU_START_HIDDEN => (shared.callback)(WidgetAction::ToggleStartHidden),
+                        MENU_CLOSE_TO_TRAY => (shared.callback)(WidgetAction::ToggleCloseToTray),
                         MENU_HIDE => (shared.callback)(WidgetAction::HideWidget),
                         MENU_QUIT => (shared.callback)(WidgetAction::QuitApp),
                         _ => {}
@@ -1197,6 +1226,9 @@ mod tests {
     fn menubar_title_formats_styles_and_disabled_state() {
         let mut st = WidgetRenderState {
             enabled: true,
+            auto_start: false,
+            start_hidden: false,
+            close_to_tray: true,
             style: "pill".into(),
             theme: "auto".into(),
             offset_x: 10,

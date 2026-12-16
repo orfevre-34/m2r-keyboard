@@ -12,10 +12,8 @@ import {
   LayoutPanelTop,
   Layers,
   Lightbulb,
-  Monitor,
-  Moon,
   RotateCcw,
-  Sun,
+  Settings,
   Terminal,
   Usb,
 } from "lucide-react";
@@ -51,6 +49,7 @@ import { TrackballView } from "./views/TrackballView";
 import { EncoderView } from "./views/EncoderView";
 import { LedView } from "./views/LedView";
 import { WidgetView } from "./views/WidgetView";
+import { SettingsView } from "./views/SettingsView";
 import { FirmwareView } from "./views/FirmwareView";
 
 type NavTab =
@@ -61,6 +60,7 @@ type NavTab =
   | "encoder"
   | "led"
   | "widget"
+  | "settings"
   | "firmware";
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -75,6 +75,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   zmkConfigPath: "",
   closeToTray: true,
   autoStart: false,
+  startHidden: false,
   btProfileLabels: {},
   autoSyncHostOs: true,
 };
@@ -157,12 +158,16 @@ const TAB_META: Record<NavTab, { title: string; sub: string }> = {
   widget: {
     title: IS_MAC ? "メニューバー" : "タスクバーウィジェット",
     sub: IS_MAC
-      ? "メニューバー表示スタイルと常駐・自動起動設定"
-      : "タスクバー表示スタイル・位置・常駐設定",
+      ? "メニューバーの表示スタイル"
+      : "タスクバーの表示スタイルと位置",
+  },
+  settings: {
+    title: "一般設定",
+    sub: "起動と常駐・テーマ・アプリの更新",
   },
   firmware: {
     title: "ビルド & 書込",
-    sub: "ファームウェアのビルド・UF2 書込とアプリ更新",
+    sub: "ファームウェアのビルド・UF2 書込",
   },
 };
 
@@ -267,6 +272,14 @@ export function App() {
         .catch(() => {});
     })();
 
+    const unlistenOpen = listen("open-settings", () => setTab("settings"));
+    const unlistenSettings = listen<AppSettings>("settings-changed", ({ payload }) => {
+      setSettings(payload);
+      applyDocumentTheme(payload.theme);
+    });
+    const unlistenError = listen<string>("settings-error", ({ payload }) => {
+      notify(`設定の保存に失敗しました。${payload}`);
+    });
     const unlistenStatus = listen<KeyboardStatus>("keyboard-status", (ev) => {
       setStatus(ev.payload);
       invoke<BatteryHistoryPoint[]>("get_battery_history")
@@ -284,6 +297,9 @@ export function App() {
     });
 
     return () => {
+      unlistenOpen.then((f) => f());
+      unlistenSettings.then((f) => f());
+      unlistenError.then((f) => f());
       unlistenStatus.then((f) => f());
       unlistenBuild.then((f) => f());
     };
@@ -297,6 +313,8 @@ export function App() {
       const saved = await invoke<AppSettings>("update_settings", { newSettings: next });
       setSettings(saved);
     } catch (e) {
+      setSettings(settings);
+      applyDocumentTheme(settings.theme);
       notify(`設定の保存に失敗: ${String(e)}`);
     }
   };
@@ -1084,39 +1102,27 @@ export function App() {
           })}
         </nav>
 
-        {/* 3 状態テーマ切替（ライト既定 / システム / ダーク）+ 更新通知 */}
         <div className="sidebar-footer">
           {updateInfo?.hasUpdate && (
             <button
               type="button"
               className="btn btn-sm btn-accent"
               style={{ width: "100%", justifyContent: "center" }}
-              onClick={() => setTab("firmware")}
+              onClick={() => setTab("settings")}
             >
               <Download size={14} strokeWidth={1.5} />
               v{updateInfo.latestVersion} 更新あり
             </button>
           )}
-          <div className="segment" role="group" aria-label="テーマ切替">
-            {(
-              [
-                ["light", "ライト", Sun],
-                ["system", "自動", Monitor],
-                ["dark", "ダーク", Moon],
-              ] as [ThemeMode, string, typeof Sun][]
-            ).map(([mode, label, Icon]) => (
-              <button
-                key={mode}
-                type="button"
-                className={`segment-btn${settings.theme === mode ? " active" : ""}`}
-                aria-pressed={settings.theme === mode}
-                onClick={() => handleUpdateSettings({ theme: mode })}
-              >
-                <Icon size={14} strokeWidth={1.5} />
-                {label}
-              </button>
-            ))}
-          </div>
+          <button
+            type="button"
+            className={`nav-item${tab === "settings" ? " active" : ""}`}
+            aria-current={tab === "settings" ? "page" : undefined}
+            onClick={() => setTab("settings")}
+          >
+            <Settings size={16} strokeWidth={1.5} />
+            一般設定
+          </button>
         </div>
       </aside>
 
@@ -1379,6 +1385,20 @@ export function App() {
             />
           )}
 
+          {tab === "settings" && (
+            <SettingsView
+              settings={settings}
+              onUpdateSettings={handleUpdateSettings}
+              appVersion={appVersion}
+              updateInfo={updateInfo}
+              checkingUpdate={checkingUpdate}
+              installingUpdate={installingUpdate}
+              onCheckUpdate={handleCheckUpdate}
+              onInstallUpdate={handleInstallUpdate}
+              onOpenReleasePage={handleOpenReleasePage}
+            />
+          )}
+
           {tab === "firmware" && (
             <FirmwareView
               settings={settings}
@@ -1390,10 +1410,6 @@ export function App() {
               buildLogs={buildLogs}
               building={building}
               flashing={flashing}
-              appVersion={appVersion}
-              updateInfo={updateInfo}
-              checkingUpdate={checkingUpdate}
-              installingUpdate={installingUpdate}
               onToggleStudio={(studioEnabled) => {
                 if (!bundle) return;
                 setBundle({ ...bundle, studioEnabled });
@@ -1409,9 +1425,6 @@ export function App() {
               onBuild={handleBuild}
               onRefreshDrives={refreshDrivesAndArtifacts}
               onFlash={handleFlash}
-              onCheckUpdate={handleCheckUpdate}
-              onInstallUpdate={handleInstallUpdate}
-              onOpenReleasePage={handleOpenReleasePage}
             />
           )}
         </div>

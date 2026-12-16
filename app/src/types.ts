@@ -14,6 +14,7 @@ export interface AppSettings {
   zmkConfigPath: string;
   closeToTray: boolean;
   autoStart: boolean;
+  startHidden: boolean;
   btProfileLabels: Record<string, string>;
   autoSyncHostOs: boolean;
 }

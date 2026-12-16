@@ -1,15 +1,13 @@
 import { useRef, useState } from "react";
 import {
   Cpu,
-  Download,
-  ExternalLink,
   FolderOpen,
   Hammer,
   RefreshCw,
   Save,
   Usb,
 } from "lucide-react";
-import type { AppSettings, AppUpdateInfo, Uf2Artifact, Uf2DriveInfo } from "../types";
+import type { AppSettings, Uf2Artifact, Uf2DriveInfo } from "../types";
 
 interface FirmwareViewProps {
   settings: AppSettings;
@@ -21,10 +19,6 @@ interface FirmwareViewProps {
   buildLogs: { line: string; isError: boolean }[];
   building: boolean;
   flashing: boolean;
-  appVersion: string;
-  updateInfo: AppUpdateInfo | null;
-  checkingUpdate: boolean;
-  installingUpdate: boolean;
   onToggleStudio: (v: boolean) => void;
   onToggleSleep: (v: boolean) => void;
   onSaveConfig: () => void;
@@ -32,9 +26,6 @@ interface FirmwareViewProps {
   onBuild: (shields: string[]) => void;
   onRefreshDrives: () => void;
   onFlash: (uf2Name: string, driveRoot: string) => void;
-  onCheckUpdate: () => void;
-  onInstallUpdate: () => void;
-  onOpenReleasePage: (url: string) => void;
 }
 
 export function FirmwareView({
@@ -47,10 +38,6 @@ export function FirmwareView({
   buildLogs,
   building,
   flashing,
-  appVersion,
-  updateInfo,
-  checkingUpdate,
-  installingUpdate,
   onToggleStudio,
   onToggleSleep,
   onSaveConfig,
@@ -58,9 +45,6 @@ export function FirmwareView({
   onBuild,
   onRefreshDrives,
   onFlash,
-  onCheckUpdate,
-  onInstallUpdate,
-  onOpenReleasePage,
 }: FirmwareViewProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [pendingFlash, setPendingFlash] = useState<{ uf2: string; drive: string } | null>(null);
@@ -239,66 +223,6 @@ export function FirmwareView({
             ))}
           </div>
         </div>
-      </div>
-
-      {/* M2R Console アプリ更新 (GitHub Releases) */}
-      <div className="stage stage-col">
-        <div className="section-row wrap-row">
-          <div className="row-label">
-            <span className="row-title">
-              M2R Console アップデート{" "}
-              <span className="mono" style={{ fontWeight: 500, color: "var(--ink-muted)" }}>
-                v{appVersion}
-              </span>
-            </span>
-            <span className="row-desc">
-              {updateInfo
-                ? updateInfo.statusMessage
-                : "GitHub Releases (orfevre-34/m2r-keyboard) から最新版を確認して上書き更新します"}
-            </span>
-          </div>
-          <div className="row-control">
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={checkingUpdate || installingUpdate}
-              onClick={onCheckUpdate}
-            >
-              <RefreshCw size={14} strokeWidth={1.5} />
-              {checkingUpdate ? "確認中" : "更新を確認"}
-            </button>
-            {updateInfo?.releaseUrl && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => onOpenReleasePage(updateInfo.releaseUrl!)}
-              >
-                <ExternalLink size={14} strokeWidth={1.5} /> Release
-              </button>
-            )}
-            {updateInfo?.hasUpdate && updateInfo.installerUrl && (
-              <button
-                type="button"
-                className="btn btn-sm btn-accent"
-                disabled={installingUpdate || checkingUpdate}
-                onClick={onInstallUpdate}
-              >
-                <Download size={14} strokeWidth={1.5} />
-                {installingUpdate
-                  ? "ダウンロード・更新中"
-                  : `v${updateInfo.latestVersion} へアップデート`}
-              </button>
-            )}
-          </div>
-        </div>
-        {updateInfo?.hasUpdate && updateInfo.releaseNotes && (
-          <div
-            className="log-box"
-            style={{ maxHeight: 110, whiteSpace: "pre-wrap", fontSize: 12 }}
-          >
-            {updateInfo.releaseNotes}
-          </div>
-        )}
       </div>
 
       {/* ビルドログ出力 */}

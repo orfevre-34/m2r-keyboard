@@ -351,46 +351,6 @@ export function WidgetView({ settings, status, onUpdateSettings }: WidgetViewPro
             </div>
           </>
         )}
-
-        <div className="section-row">
-          <div className="row-label">
-            <span className="row-title">ウィンドウを閉じたときに常駐を続ける</span>
-            <span className="row-desc">
-              {IS_MAC
-                ? "ウィンドウを閉じてもメニューバーに常駐し、バッテリー監視を継続します"
-                : "× ボタンで非表示にし、タスクバーウィジェットとトレイを維持します"}
-            </span>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={settings.closeToTray}
-            aria-label="ウィンドウを閉じたときに常駐"
-            className="toggle"
-            onClick={() => onUpdateSettings({ closeToTray: !settings.closeToTray })}
-          />
-        </div>
-
-        <div className="section-row">
-          <div className="row-label">
-            <span className="row-title">
-              {IS_MAC ? "macOS ログイン時に自動起動する" : "Windows サインイン時に自動起動する"}
-            </span>
-            <span className="row-desc">
-              {IS_MAC
-                ? "ログイン時にメイン画面を開かず、メニューバーへ常駐起動します (LaunchAgents)"
-                : "ログイン時にメイン画面を開かず、タスクバーウィジェットとトレイに常駐起動します"}
-            </span>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={settings.autoStart}
-            aria-label={IS_MAC ? "macOS ログイン時に自動起動する" : "Windows サインイン時に自動起動する"}
-            className="toggle"
-            onClick={() => onUpdateSettings({ autoStart: !settings.autoStart })}
-          />
-        </div>
       </div>
     </>
   );

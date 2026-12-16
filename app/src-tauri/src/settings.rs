@@ -136,6 +136,7 @@ pub struct AppSettings {
     /// Windows サインイン時に自動起動するか（HKCU\...\Run）
     #[serde(default)]
     pub auto_start: bool,
+    pub start_hidden: bool,
     /// BT プロファイルスロット ("0".."4") に対するローカル表示メモ名
     #[serde(default)]
     pub bt_profile_labels: HashMap<String, String>,
@@ -160,6 +161,7 @@ impl Default for AppSettings {
                 .unwrap_or_default(),
             close_to_tray: true,
             auto_start: false,
+            start_hidden: false,
             bt_profile_labels: HashMap::new(),
             auto_sync_host_os: true,
         }
@@ -422,11 +424,21 @@ pub fn ensure_default_zmk_config() -> Option<PathBuf> {
     }
 }
 
+fn parse_settings(json: &str) -> serde_json::Result<AppSettings> {
+    let mut value: serde_json::Value = serde_json::from_str(json)?;
+    // 旧設定ではログイン時に自動起動する場合だけ非表示でした。
+    if let Some(fields) = value.as_object_mut() {
+        let hidden = fields.get("autoStart").and_then(|v| v.as_bool()).unwrap_or(false);
+        fields.entry("startHidden").or_insert(hidden.into());
+    }
+    serde_json::from_value(value)
+}
+
 pub fn load_settings() -> AppSettings {
     let path = settings_file_path();
     let mut cfg = fs::read_to_string(&path)
         .ok()
-        .and_then(|s| serde_json::from_str::<AppSettings>(&s).ok())
+        .and_then(|s| parse_settings(&s).ok())
         .unwrap_or_default();
 
     // zmk_config_path が未設定または build.ps1 が存在しない場合は %APPDATA%\m2r-console\zmk-config を使う
@@ -463,6 +475,17 @@ pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_visibility_migrates_and_can_be_changed_independently() {
+        let mut data = serde_json::to_value(AppSettings::default()).unwrap();
+        data.as_object_mut().unwrap().remove("startHidden");
+        assert!(!parse_settings(&data.to_string()).unwrap().start_hidden);
+        data["autoStart"] = true.into();
+        assert!(parse_settings(&data.to_string()).unwrap().start_hidden);
+        data["startHidden"] = false.into();
+        assert!(!parse_settings(&data.to_string()).unwrap().start_hidden);
+    }
 
     #[test]
     fn template_extraction_creates_files_and_preserves_existing() {

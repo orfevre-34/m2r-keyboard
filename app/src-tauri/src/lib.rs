@@ -97,6 +97,11 @@ struct AppState {
     active_osd: Mutex<Option<OsdNotice>>,
 }
 
+fn show_settings(app: &AppHandle) {
+    show_main_window(app);
+    let _ = app.emit_to("main", "open-settings", ());
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
@@ -950,13 +955,30 @@ fn update_settings(
     state: State<'_, Arc<AppState>>,
     new_settings: AppSettings,
 ) -> Result<AppSettings, String> {
-    set_autostart(new_settings.auto_start)?;
-    save_settings(&new_settings)?;
-    {
-        let mut guard = state.settings.lock().unwrap();
-        *guard = new_settings.clone();
+    apply_settings(&app, &state, |cfg| *cfg = new_settings)
+}
+
+fn apply_settings(
+    app: &AppHandle,
+    state: &AppState,
+    change: impl FnOnce(&mut AppSettings),
+) -> Result<AppSettings, String> {
+    let mut guard = state.settings.lock().unwrap();
+    let mut new_settings = guard.clone();
+    change(&mut new_settings);
+    let changed = guard.auto_start != new_settings.auto_start;
+    if changed {
+        set_autostart(new_settings.auto_start)?;
     }
-    sync_widget_and_emit(&app, &state);
+    if let Err(err) = save_settings(&new_settings) {
+        if changed {
+            set_autostart(guard.auto_start)?;
+        }
+        return Err(err);
+    }
+    *guard = new_settings.clone();
+    drop(guard);
+    sync_widget_and_emit(app, state);
     Ok(new_settings)
 }
 
@@ -1572,6 +1594,7 @@ fn acquire_single_instance(is_autostart: bool) -> Option<SingleInstanceGuard> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
     let is_autostart = std::env::args().any(|a| a == "--autostart");
     #[cfg(windows)]
     let _single_instance = match acquire_single_instance(is_autostart) {
@@ -1607,7 +1630,8 @@ pub fn run() {
             let item_refresh =
                 MenuItem::with_id(app, "refresh", "バッテリーを今すぐ更新", true, None::<&str>)?;
             let item_quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&item_open, &item_hud, &item_refresh, &item_quit])?;
+            let item_settings = MenuItem::with_id(app, "settings", "一般設定を開く", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&item_open, &item_settings, &item_hud, &item_refresh, &item_quit])?;
 
             let st_tray = app_state.clone();
             let initial_tray_light = is_taskbar_light();
@@ -1617,6 +1641,7 @@ pub fn run() {
                 .menu(&menu)
                 .on_menu_event(move |app, event| match event.id().as_ref() {
                     "open" => show_main_window(app),
+                    "settings" => show_settings(app),
                     "hud" => toggle_hud_window(app),
                     "refresh" => {
                         let a = app.clone();
@@ -1672,14 +1697,24 @@ pub fn run() {
                             let _ = poll_once(a, s).await;
                         });
                     }
-                    WidgetAction::HideWidget => {
-                        let mut cfg = st_widget.settings.lock().unwrap().clone();
-                        cfg.widget_enabled = false;
-                        let _ = save_settings(&cfg);
-                        *st_widget.settings.lock().unwrap() = cfg;
-                        sync_widget_and_emit(&h_widget, &st_widget);
-                    }
+                    WidgetAction::OpenSettings => show_settings(&h_widget),
                     WidgetAction::QuitApp => h_widget.exit(0),
+                    action => {
+                        let result = apply_settings(&h_widget, &st_widget, |cfg| match action {
+                            WidgetAction::ToggleAutoStart => cfg.auto_start = !cfg.auto_start,
+                            WidgetAction::ToggleStartHidden => cfg.start_hidden = !cfg.start_hidden,
+                            WidgetAction::ToggleCloseToTray => cfg.close_to_tray = !cfg.close_to_tray,
+                            WidgetAction::HideWidget => cfg.widget_enabled = false,
+                            _ => unreachable!(),
+                        });
+                        match result {
+                            Ok(cfg) => { let _ = h_widget.emit_to("main", "settings-changed", cfg); }
+                            Err(err) => {
+                                show_settings(&h_widget);
+                                let _ = h_widget.emit_to("main", "settings-error", err);
+                            }
+                        }
+                    }
                 },
             );
 
@@ -1702,8 +1737,7 @@ pub fn run() {
                 }
             });
 
-            // 通常起動時はメインウィンドウを表示（--autostart 時はトレイ・ウィジェット常駐のみ）
-            if !is_autostart {
+            if !initial_settings.start_hidden {
                 show_main_window(&handle);
             }
 
