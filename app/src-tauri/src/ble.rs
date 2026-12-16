@@ -62,6 +62,7 @@ pub struct EncoderLiveLayerState {
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct EncoderLiveState {
+    pub automouse: Option<(u8, bool)>,
     pub available: bool,
     pub dirty: bool,
     pub scroll_normal: u16,
@@ -418,6 +419,7 @@ pub fn parse_encoder_live_state(bytes: &[u8]) -> Option<EncoderLiveState> {
     }
 
     Some(EncoderLiveState {
+        automouse: (bytes[7] & 0x80 != 0).then_some((bytes[7] & 31, bytes[7] & 0x40 != 0)),
         available: true,
         dirty,
         scroll_normal,
@@ -1926,6 +1928,11 @@ mod tests {
         assert!(parsed.dirty);
         assert_eq!(parsed.scroll_normal, 120);
         assert_eq!(parsed.scroll_fast, 350);
+        assert_eq!(parsed.automouse, None);
+        raw[7] = 0x85;
+        assert_eq!(parse_encoder_live_state(&raw).unwrap().automouse, Some((5, false)));
+        raw[7] = 0xc5;
+        assert_eq!(parse_encoder_live_state(&raw).unwrap().automouse, Some((5, true)));
         assert_eq!(parsed.layers.len(), 2);
         assert_eq!(parsed.layers[0].mode, 3);
         assert!(!parsed.layers[0].invert);

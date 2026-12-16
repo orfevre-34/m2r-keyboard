@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Bluetooth,
   Download,
@@ -22,7 +22,7 @@ import {
   formatBindingSummary,
   labelForKeycode,
 } from "../data/m2rLayout";
-import type { KeymapLayer, KeymapMacro, StudioSnapshot } from "../types";
+import type { LayerEdit, KeymapLayer, KeymapMacro, StudioSnapshot } from "../types";
 
 type InspectorTab = "key" | "holdtap" | "custom";
 type HoldTapSlot = "hold" | "tap";
@@ -49,6 +49,8 @@ interface KeymapViewProps {
   onStudioRefresh: () => void;
   onStudioPull: () => void;
   onStudioSetKey: (layerIdx: number, keyPos: number, bindingCode: string, hidUsage?: number) => void;
+  onLayerEdit: (edit: LayerEdit, stripTap?: boolean) => Promise<boolean>;
+  mouseTarget: number | null;
   onStudioSave: () => void;
   onStudioDiscard: () => void;
   focusRequest?: { layer: number; key: number; seq: number } | null;
@@ -103,6 +105,8 @@ export function KeymapView({
   onStudioPull,
   onStudioSetKey,
   onStudioSave,
+  onLayerEdit,
+  mouseTarget,
   onStudioDiscard,
   focusRequest,
   dirty,
@@ -167,7 +171,30 @@ export function KeymapView({
     applyBinding(buildHoldTapCode(holdVal, nextTap));
   };
 
-  const addLayer = () => {
+  const live = !!studio?.unlocked && layers[0]?.studioId === 0;
+  const [drag, setDrag] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
+  const menu = useRef<HTMLDialogElement>(null);
+  const removal = useRef<HTMLDialogElement>(null);
+  const movable = live && !studioBusy;
+  const id = layer?.studioId;
+  const removable = live && id !== undefined && (id === 5 || id >= 9);
+  const taps = layers.flatMap((l, i) => i === safeIdx ? [] : l.bindings.flatMap(code => {
+    const match = code.trim().match(/^&lt\s+(\d+)\s+(.+)$/);
+    return match && Number(match[1]) === safeIdx ? [match[2]] : [];
+  }));
+
+  const move = async (from: number, to: number) => {
+    menu.current?.close();
+    if (!movable || from < 1 || to < 1 || to >= layers.length || from === to) return;
+    if (await onLayerEdit({ move: { from, to } })) setActiveLayer(to);
+  };
+
+  const addLayer = async () => {
+    if (studio?.connected) {
+      if (await onLayerEdit("add")) setActiveLayer(layers.length);
+      return;
+    }
     const idx = layers.length;
     const next: KeymapLayer = {
       id: `layer_${idx}`,
@@ -180,7 +207,11 @@ export function KeymapView({
   };
 
   const removeLayer = () => {
-    if (layers.length <= 1) return;
+    if (layers.length <= 1 || !safeIdx) return;
+    if (studio?.connected) {
+      removal.current?.showModal();
+      return;
+    }
     const next = layers.filter((_, i) => i !== safeIdx);
     onChangeLayers(next);
     setActiveLayer(Math.max(0, safeIdx - 1));
@@ -232,12 +263,65 @@ export function KeymapView({
 
   return (
     <>
+      <dialog ref={menu} className="layer-dialog" onClick={e => {
+        if (e.target === e.currentTarget) menu.current?.close();
+      }}>
+        <strong>{layer?.displayName} を移動</strong>
+        <p>右側のレイヤーほど優先されます。</p>
+        <button className="btn btn-sm" disabled={safeIdx <= 1} onClick={() => move(safeIdx, safeIdx - 1)}>← 左へ</button>
+        <button className="btn btn-sm" disabled={safeIdx >= layers.length - 1} onClick={() => move(safeIdx, safeIdx + 1)}>右へ →</button>
+        <button className="btn btn-sm" onClick={() => menu.current?.close()}>閉じる</button>
+      </dialog>
+      <dialog ref={removal} className="layer-dialog">
+        <strong>「{layer?.displayName}」を削除しますか？</strong>
+        {mouseTarget === id ? <p>先にトラックボール画面でオートマウスをオフにしてください。</p> :
+          <p>{taps.length ? taps.join("、") + " のタップ入力を残し、長押しによる切り替えを解除します。" : ""}
+            本体へ保存する前なら「破棄」で戻せます。再追加時には以前の設定が復元される場合があります。</p>}
+        <button className="btn btn-sm" autoFocus onClick={() => removal.current?.close()}>キャンセル</button>
+        <button className="btn btn-sm btn-primary" disabled={mouseTarget === id || studioBusy} onClick={async () => {
+          removal.current?.close();
+          if (await onLayerEdit({ remove: safeIdx }, true)) setActiveLayer(safeIdx - 1);
+        }}>{taps.length ? "長押しを解除して削除" : "削除"}</button>
+      </dialog>
       {/* 1 行固定ツールバー: 左に横スクロール可能なレイヤー切替、右に Studio / 保存アクション */}
       <div className="km-toolbar">
         <div className="km-layer-strip" role="tablist" aria-label="レイヤー一覧">
           {layers.map((l, idx) => (
             <button
-              key={l.id + idx}
+              key={l.studioId ?? l.id}
+              draggable={movable && idx > 0}
+              title={idx === 0 ? "先頭固定" : live ? "ドラッグまたは右クリックで移動（右側を優先）" : "Studio 接続後に移動できます"}
+              onContextMenu={e => {
+                if (!movable || !idx) return;
+                e.preventDefault();
+                setActiveLayer(idx);
+                menu.current?.showModal();
+              }}
+              onKeyDown={e => {
+                if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+                  e.preventDefault();
+                  void move(idx, idx + (e.key === "ArrowRight" ? 1 : -1));
+                }
+              }}
+              onDragStart={e => {
+                setDrag(idx);
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("text/plain", String(idx));
+              }}
+              onDragOver={e => {
+                if (!idx || drag === null) return;
+                e.preventDefault();
+                setOver(idx);
+                e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
+              }}
+              onDrop={e => {
+                e.preventDefault();
+                if (drag !== null) void move(drag, idx);
+                setDrag(null);
+                setOver(null);
+              }}
+              onDragEnd={() => { setDrag(null); setOver(null); }}
+              data-drop={over === idx && drag !== null && drag !== idx ? (drag < idx ? "right" : "left") : undefined}
               type="button"
               role="tab"
               aria-selected={idx === safeIdx}
@@ -252,7 +336,8 @@ export function KeymapView({
             type="button"
             className="btn btn-sm btn-ghost btn-icon"
             onClick={addLayer}
-            title="レイヤー追加"
+            disabled={studioBusy || ((!!studio?.connected || id !== undefined) && (!movable || !studio?.availableLayers))}
+            title={live ? "追加可能なレイヤー数 " + studio.availableLayers : "レイヤー追加"}
             aria-label="レイヤー追加"
           >
             <Plus size={14} strokeWidth={1.5} />
@@ -262,6 +347,7 @@ export function KeymapView({
               type="button"
               className="btn btn-sm btn-ghost btn-icon"
               onClick={removeLayer}
+              disabled={!safeIdx || studioBusy || ((!!studio?.connected || id !== undefined) && (!removable || !movable))}
               title="選択中のレイヤーを削除"
               aria-label="選択中のレイヤーを削除"
             >
@@ -279,7 +365,7 @@ export function KeymapView({
                 ) : (
                   <Lock size={14} strokeWidth={1.5} />
                 )}
-                {studio.unlocked ? "Studio ライブ" : "ロック中 (Q+P)"}
+                {studio.unlocked ? "空き " + studio.availableLayers + " 枚" : "ロック中 (Q+P)"}
               </span>
               {!studio.unlocked && (
                 <button
@@ -347,13 +433,13 @@ export function KeymapView({
             </>
           )}
 
-          <button
+          {id === undefined && <button
             type="button"
             className={`btn btn-sm${dirty ? " btn-primary" : ""}`}
             onClick={onSaveConfig}
           >
             <Save size={14} strokeWidth={1.5} /> 保存
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -522,7 +608,7 @@ export function KeymapView({
             ) : inspectorTab === "holdtap" && activeSlot === "hold" ? (
               <>
                 <div className="picker-grid">
-                  {Array.from({ length: Math.max(layers.length, 4) }, (_, idx) => {
+                  {Array.from({ length: live ? layers.length : Math.max(layers.length, 4) }, (_, idx) => {
                     const existing = layers[idx];
                     return (
                       <button
@@ -631,6 +717,8 @@ export function KeymapView({
               </label>
               <input
                 id="layer-name"
+                disabled={studioBusy || (id !== undefined && !live)}
+                title={live ? "UTF-8 で19バイトまで" : undefined}
                 className="input input-sm"
                 value={layer.displayName}
                 onChange={(e) => updateLayerName(e.target.value)}

@@ -135,10 +135,16 @@
         };
     };
 
+    zip_m2r_temp_layer: zip_m2r_temp_layer {
+        compatible = "m2r,input-processor-automouse";
+        processor = <&zip_temp_layer>;
+        #input-processor-cells = <2>;
+    };
+
     trackball_listener: trackball_listener {
         compatible = "zmk,input-listener";
         device = <&trackball>;
-        input-processors = <&zip_temp_layer 5 10000>, <&zip_x_scaler 2 3>, <&zip_y_scaler 11 12>;
+        input-processors = <&zip_m2r_temp_layer 5 10000>, <&zip_x_scaler 2 3>, <&zip_y_scaler 11 12>;
 
         /* Layer 3 (左親指右端ホールド) / Layer 6 (P ホールド): 上下左右スクロール */
         scroller {

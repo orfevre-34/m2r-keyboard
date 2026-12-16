@@ -1203,6 +1203,16 @@ async fn encoder_live_read(state: State<'_, Arc<AppState>>) -> Result<EncoderLiv
 }
 
 #[tauri::command]
+async fn set_automouse(state: State<'_, Arc<AppState>>, enabled: bool) -> Result<EncoderLiveState, String> {
+    write_encoder_payload(state.inner(), vec![5, enabled as u8]).await?;
+    let live = read_encoder_live_inner(state.inner()).await?;
+    if live.automouse.map(|(_, on)| on) != Some(enabled) {
+        return Err("オートマウスの保存を確認できません".into());
+    }
+    Ok(live)
+}
+
+#[tauri::command]
 async fn encoder_live_set_layer(
     state: State<'_, Arc<AppState>>,
     layer: u8,
@@ -1321,6 +1331,25 @@ async fn studio_set_binding(
     #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (state, layer_id, key_position, binding);
+        Err("Unsupported platform".into())
+    }
+}
+
+#[tauri::command]
+async fn studio_edit_layers(
+    state: State<'_, Arc<AppState>>,
+    ids: Vec<u32>,
+    edits: Vec<studio::LayerEdit>,
+) -> Result<(Vec<studio::StudioLayer>, u32), String> {
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let mut guard = state.studio.lock().await;
+        let session = guard.as_mut().ok_or("Studio に接続してください")?;
+        session.edit_layers(ids, edits).await
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (state, ids, edits);
         Err("Unsupported platform".into())
     }
 }
@@ -1716,6 +1745,7 @@ pub fn run() {
             set_usb_host_os,
             set_mac_invert_scroll,
             encoder_live_read,
+            set_automouse,
             encoder_live_set_layer,
             encoder_live_set_speeds,
             encoder_live_save,
@@ -1723,6 +1753,7 @@ pub fn run() {
             studio_connect,
             studio_refresh,
             studio_set_binding,
+            studio_edit_layers,
             studio_save,
             studio_discard,
             load_zmk_config,

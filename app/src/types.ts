@@ -57,6 +57,7 @@ export interface EncoderLiveLayerState {
 }
 
 export interface EncoderLiveState {
+  automouse: [number, boolean] | null;
   available: boolean;
   dirty: boolean;
   scrollNormal: number;
@@ -133,7 +134,10 @@ export interface KeymapMacro {
   bindings: string[];
 }
 
+export type LayerEdit = { move: { from: number; to: number } } | "add" | { remove: number };
+
 export interface KeymapLayer {
+  studioId?: number;
   id: string;
   displayName: string;
   bindings: string[];

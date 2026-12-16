@@ -25,6 +25,8 @@ pub struct KeymapMacro {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KeymapLayer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub studio_id: Option<u32>,
     pub id: String,
     pub display_name: String,
     /// 43 キー分の ZMK バインディング文字列 (例: "&kp Q", "&mo 1", "&mkp LCLK")
@@ -283,6 +285,7 @@ pub fn parse_keymap(content: &str) -> Vec<KeymapLayer> {
             .unwrap_or_else(|| "&inc_dec_kp C_VOL_UP C_VOL_DN".to_string());
 
         layers.push(KeymapLayer {
+            studio_id: None,
             id,
             display_name,
             bindings,
@@ -775,7 +778,7 @@ pub fn parse_trackball(overlay: &str) -> TrackballConfig {
         r"device\s*=\s*<&trackball>\s*;(?:\s*input-processors\s*=\s*([^;]+);)?",
     )
     .unwrap();
-    let re_temp = Regex::new(r"&zip_temp_layer\s+(\d+)\s+(\d+)").unwrap();
+    let re_temp = Regex::new(r"&zip_(?:m2r_)?temp_layer\s+(\d+)\s+(\d+)").unwrap();
     let re_x_scaler = Regex::new(r"&zip_x_scaler\s+(\d+)\s+(\d+)").unwrap();
     let re_y_scaler = Regex::new(r"&zip_y_scaler\s+(\d+)\s+(\d+)").unwrap();
     let re_layers = Regex::new(r"layers\s*=\s*<([^>]*)>\s*;").unwrap();
@@ -1013,12 +1016,13 @@ pub fn update_trackball_overlay(overlay: &str, cfg: &TrackballConfig) -> String 
         r"(device\s*=\s*<&trackball>\s*;)(?:\s*input-processors\s*=\s*([^;]+);)?",
     )
     .unwrap();
+    let temp = if text.contains("zip_m2r_temp_layer:") { "zip_m2r_temp_layer" } else { "zip_temp_layer" };
     text = listener
         .replace(&text, |caps: &regex::Captures| {
             let mut processors = Vec::new();
             if cfg.automouse_enabled {
                 processors.push(format!(
-                    "<&zip_temp_layer {} {}>",
+                    "<&{temp} {} {}>",
                     cfg.automouse_layer, cfg.automouse_timeout_ms
                 ));
             }
@@ -1030,7 +1034,7 @@ pub fn update_trackball_overlay(overlay: &str, cfg: &TrackballConfig) -> String 
             }
             if let Some(current) = caps.get(2) {
                 for entry in current.as_str().split(',').map(str::trim) {
-                    if !entry.contains("&zip_temp_layer")
+                    if !entry.contains("&zip_temp_layer") && !entry.contains("&zip_m2r_temp_layer")
                         && !entry.contains("&zip_x_scaler")
                         && !entry.contains("&zip_y_scaler")
                     {
@@ -1346,11 +1350,23 @@ mod tests {
     }
 
     #[test]
+    fn studio_spares_survive_local_save_without_becoming_active() {
+        let text = include_str!("../../../firmware/zmk-config/config/boards/shields/m2r/m2r.keymap");
+        let layers = parse_keymap(text);
+        assert_eq!(layers.len(), 9);
+        assert_eq!(layers[5].display_name, "Mouse");
+        let saved = update_keymap_preserving_preamble(text, &layers, &parse_encoder(text), &[], true);
+        assert_eq!(saved.matches("    M2R_SPARE(").count(), 7);
+        assert_eq!(parse_keymap(&saved).len(), 9);
+    }
+
+    #[test]
     fn keymap_render_and_parse_roundtrip() {
         let mut bindings = vec!["&kp A".to_string(); 43];
         bindings[0] = "&kp Q".to_string();
         bindings[15] = "&kp C_MUTE".to_string();
         let layers = vec![KeymapLayer {
+            studio_id: None,
             id: "base_layer".into(),
             display_name: "Base".into(),
             bindings: bindings.clone(),
@@ -1646,7 +1662,7 @@ mod tests {
         custom.automouse_enabled = true;
         custom.automouse_timeout_ms = 4000;
         let on = update_trackball_overlay(&off, &custom);
-        assert!(on.contains("<&zip_temp_layer 5 4000>, <&zip_y_scaler 2 3>;"));
+        assert!(on.contains("<&zip_m2r_temp_layer 5 4000>, <&zip_y_scaler 2 3>;"));
         assert_eq!(parse_trackball(&on).automouse_timeout_ms, 4000);
         assert_eq!(update_trackball_overlay(&on, &custom), on);
         for name in [

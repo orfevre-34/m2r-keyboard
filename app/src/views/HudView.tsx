@@ -25,7 +25,7 @@ const OPACITY_STORAGE_KEY = "m2r-hud-opacity";
 function extractTargetLayer(binding: string): number | null {
   const parts = binding.trim().split(/\s+/);
   if (
-    (parts[0] === "&lt" || parts[0] === "&mo" || parts[0] === "&to" || parts[0] === "&tog") &&
+    (parts[0] === "&lt" || parts[0] === "&mo" || parts[0] === "&to" || parts[0] === "&tog" || parts[0] === "&sl") &&
     parts[1] !== undefined
   ) {
     const n = Number(parts[1]);
@@ -66,7 +66,7 @@ const LAYER_HINTS: Record<number, string> = {
   0: "物理レイヤーキー / 上部タブ / 数字キー (0-8) / 青枠キーのクリックでレイヤー切替（Esc・左ホイール押下で閉じる）",
   1: "記号（右親指 Enter ホールド） — 各種記号・括弧 / 左エンコーダ回転で Alt+Tab ウィンドウスイッチャー（離して確定）",
   3: "ナビゲーション（左親指右端ホールド） — 矢印・タブ移動 / ボール操作でスクロール / 左エンコーダ高速スクロール",
-  5: "オートマウス（10秒 / 文字打鍵で即 Base 復帰） — J: 左クリック  K: 中クリック  L: 右クリック  M: 戻る  .: 進む",
+  5: "マウス操作 — J: 左クリック  K: 中クリック  L: 右クリック  M: 戻る  .: 進む",
   6: "スクロール（P ホールド） — ボール操作で上下左右スクロール（J/K/L クリック有効）",
   7: "タブジェスチャ（- ホールド / カーソル停止） — ← 前のタブ  → 次のタブ  ↑ 新規タブ  ↓ タブを閉じる",
   8: "仮想デスクトップ（O+P タップ=Alt+Tab / ホールド+ボール） — ←→ デスクトップ切替  ↑ タスクビュー  ↓ 最小化",
@@ -103,7 +103,7 @@ export function HudView() {
       if (meta) {
         meta.content = cfg.theme === "system" ? "light dark" : cfg.theme;
       }
-      setLayers(bundle.layers);
+      setLayers(prev => prev[0]?.studioId !== undefined ? prev : bundle.layers);
       setMacros(bundle.macros ?? []);
       setTrackball(bundle.trackball);
       setLoadError(null);
@@ -217,9 +217,10 @@ export function HudView() {
   const encoderDesc = currentLayer
     ? describeSensorBinding(currentLayer.sensorBindings)
     : null;
-  const isScrollLayer = trackball ? trackball.scrollLayers.includes(safeIdx) : safeIdx === 6;
-  const activeGesture = trackball?.gestures.find((g) => g.layers.includes(safeIdx)) ?? null;
-  const fallbackGuide = GESTURE_GUIDES[safeIdx];
+  const layerId = currentLayer?.studioId ?? safeIdx;
+  const isScrollLayer = trackball ? trackball.scrollLayers.includes(layerId) : layerId === 6;
+  const activeGesture = trackball?.gestures.find((g) => g.layers.includes(layerId)) ?? null;
+  const fallbackGuide = GESTURE_GUIDES[layerId];
   const gestureGuide: GestureGuide | undefined = activeGesture
     ? {
         title: fallbackGuide?.title ?? (currentLayer?.displayName || activeGesture.id),
@@ -257,7 +258,7 @@ export function HudView() {
   };
 
   const hintText =
-    LAYER_HINTS[safeIdx] ??
+    LAYER_HINTS[layerId] ??
     `Layer ${safeIdx} (${currentLayer?.displayName ?? ""}) 表示中 — タブまたは青キー再クリックで Base へ戻ります`;
 
   return (
@@ -420,7 +421,7 @@ export function HudView() {
                 top: `${(332 / CANVAS_H) * 100}%`,
                 width: `${(188 / CANVAS_W) * 100}%`,
                 height: `${(188 / CANVAS_H) * 100}%`,
-                opacity: isScrollLayer || gestureGuide || safeIdx === 5 ? 1 : 0.72,
+                opacity: isScrollLayer || gestureGuide || layerId === 5 ? 1 : 0.72,
               }}
             >
               {isScrollLayer ? "SCROLL" : gestureGuide ? "GEST" : "TB"}

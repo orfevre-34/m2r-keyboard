@@ -1,0 +1,7 @@
+description: M2R switchable temporary mouse layer
+compatible: "m2r,input-processor-automouse"
+include: ip_two_param.yaml
+properties:
+  processor:
+    type: phandle
+    required: true

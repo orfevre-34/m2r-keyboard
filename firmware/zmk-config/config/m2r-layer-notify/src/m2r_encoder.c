@@ -24,6 +24,7 @@
 #endif
 
 #include <drivers/behavior.h>
+#include <drivers/input_processor.h>
 #include <dt-bindings/zmk/keys.h>
 #include <dt-bindings/zmk/pointing.h>
 #include <zmk/behavior.h>
@@ -451,6 +452,47 @@ static int m2r_enc_common_accept_data(struct zmk_behavior_binding *binding,
 }
 #endif
 
+#define MOUSE_NODE DT_NODELABEL(zip_m2r_temp_layer)
+#define LISTENER DT_NODELABEL(trackball_listener)
+#if DT_NODE_HAS_STATUS(MOUSE_NODE, okay)
+static atomic_t mouse_disabled;
+
+static int mouse_load(const char *name, size_t len, settings_read_cb read_cb, void *arg) {
+    uint8_t disabled;
+    if (len != 1 || read_cb(arg, &disabled, 1) != 1 || disabled > 1) {
+        return -EINVAL;
+    }
+    atomic_set(&mouse_disabled, disabled);
+    return 0;
+}
+
+SETTINGS_STATIC_HANDLER_DEFINE(m2r_mouse, "m2r/mouse", NULL, mouse_load, NULL, NULL);
+
+static int mouse_event(const struct device *dev, struct input_event *event, uint32_t layer,
+                       uint32_t timeout, struct zmk_input_processor_state *state) {
+    if (atomic_get(&mouse_disabled)) {
+        return ZMK_INPUT_PROC_CONTINUE;
+    }
+    for (int i = 0; i < ZMK_KEYMAP_LAYERS_LEN; i++) {
+        if (zmk_keymap_layer_index_to_id(i) == layer) {
+            return zmk_input_processor_handle_event(DEVICE_DT_GET(DT_PHANDLE(MOUSE_NODE, processor)),
+                                                    event, layer, timeout, state);
+        }
+    }
+    return ZMK_INPUT_PROC_CONTINUE;
+}
+
+static struct zmk_input_processor_driver_api mouse_api = { .handle_event = mouse_event };
+DEVICE_DT_DEFINE(MOUSE_NODE, NULL, NULL, NULL, NULL, POST_KERNEL,
+                 CONFIG_KERNEL_INIT_PRIORITY_DEFAULT, &mouse_api);
+
+#if DT_PROP_HAS_IDX(LISTENER, input_processors, 0)
+#if DT_SAME_NODE(DT_PHANDLE_BY_IDX(LISTENER, input_processors, 0), MOUSE_NODE)
+#define MOUSE_TARGET DT_PHA_BY_IDX(LISTENER, input_processors, 0, param1)
+#endif
+#endif
+#endif
+
 /* ---------- BLE GATT シリアライズ / Write ハンドラ ---------- */
 
 size_t m2r_encoder_serialize_state(uint8_t *buf, size_t max_len) {
@@ -466,7 +508,11 @@ size_t m2r_encoder_serialize_state(uint8_t *buf, size_t max_len) {
     sys_put_le16(enc_state.scroll_normal, &buf[2]);
     sys_put_le16(enc_state.scroll_fast, &buf[4]);
     buf[6] = enc_dirty ? 0x01 : 0x00;
+#ifdef MOUSE_TARGET
+    buf[7] = 0x80 | (atomic_get(&mouse_disabled) ? 0 : 0x40) | MOUSE_TARGET;
+#else
     buf[7] = 0;
+#endif
 
     for (uint8_t i = 0; i < layer_count; i++) {
         uint8_t *slot = &buf[M2R_ENC_HEADER_SIZE + (size_t)i * M2R_ENC_LAYER_ENTRY_SIZE];
@@ -490,6 +536,15 @@ int m2r_encoder_handle_write(const uint8_t *data, size_t len) {
     uint8_t layer_count = clamped_layer_count();
 
     switch (cmd) {
+#ifdef MOUSE_TARGET
+    case 0x05: {
+        if (len != 2 || data[1] > 1) return -EINVAL;
+        uint8_t disabled = !data[1];
+        int err = settings_save_one("m2r/mouse", &disabled, sizeof(disabled));
+        if (!err) atomic_set(&mouse_disabled, disabled);
+        return err;
+    }
+#endif
     case M2R_ENC_CMD_SET_LAYER: {
         if (len < 12) {
             return -EINVAL;

@@ -14,6 +14,7 @@ import type {
 
 interface TrackballViewProps {
   config: TrackballConfig;
+  onLiveMouse?: (enabled: boolean) => void;
   layers: KeymapLayer[];
   hostOs: HostOsState;
   hostOsBusy: boolean;
@@ -107,6 +108,7 @@ function toggleLayerInList(list: number[], layerIdx: number): number[] {
 
 export function TrackballView({
   config,
+  onLiveMouse,
   layers,
   hostOs,
   hostOsBusy,
@@ -328,7 +330,7 @@ export function TrackballView({
             <div className="section-row">
               <div className="row-label">
                 <span className="row-title">オートマウスレイヤー</span>
-                <span className="row-desc">ボール操作中だけ指定レイヤーを一時有効化（zip_temp_layer）</span>
+                <span className="row-desc">{onLiveMouse ? "オン・オフは本体に即時保存します" : "ボール操作中だけ指定レイヤーを一時有効化"}</span>
               </div>
               <button
                 type="button"
@@ -336,7 +338,7 @@ export function TrackballView({
                 aria-checked={config.automouseEnabled}
                 aria-label="オートマウスレイヤー"
                 className="toggle"
-                onClick={() => onChange({ ...config, automouseEnabled: !config.automouseEnabled })}
+                onClick={() => onLiveMouse ? onLiveMouse(!config.automouseEnabled) : onChange({ ...config, automouseEnabled: !config.automouseEnabled })}
               />
             </div>
 
@@ -355,7 +357,7 @@ export function TrackballView({
                   onChange={(e) => onChange({ ...config, automouseLayer: Number(e.target.value) })}
                 >
                   {layers.map((l, idx) => (
-                    <option key={l.id + idx} value={idx}>
+                    <option key={l.id + idx} value={l.studioId ?? idx}>
                       Layer {idx}: {l.displayName}
                     </option>
                   ))}
@@ -449,7 +451,7 @@ export function TrackballView({
             </div>
             <div className="layer-chip-grid" role="group" aria-label="スクロール発動レイヤー">
               {layers.map((l, idx) => {
-                const active = config.scrollLayers.includes(idx);
+                const active = config.scrollLayers.includes(l.studioId ?? idx);
                 return (
                   <button
                     key={l.id + idx}
@@ -459,7 +461,7 @@ export function TrackballView({
                     onClick={() =>
                       onChange({
                         ...config,
-                        scrollLayers: toggleLayerInList(config.scrollLayers, idx),
+                        scrollLayers: toggleLayerInList(config.scrollLayers, l.studioId ?? idx),
                       })
                     }
                   >
@@ -593,7 +595,7 @@ export function TrackballView({
 
                   <div className="layer-chip-grid" role="group" aria-label={`${g.id} の発動レイヤー`}>
                     {layers.map((l, idx) => {
-                      const active = g.layers.includes(idx);
+                      const active = g.layers.includes(l.studioId ?? idx);
                       return (
                         <button
                           key={l.id + idx}
@@ -601,7 +603,7 @@ export function TrackballView({
                           className={`layer-chip${active ? " active" : ""}`}
                           aria-pressed={active}
                           onClick={() => {
-                            const nextLayers = toggleLayerInList(g.layers, idx);
+                            const nextLayers = toggleLayerInList(g.layers, l.studioId ?? idx);
                             if (nextLayers.length > 0) {
                               updateGesture(gIdx, { layers: nextLayers });
                             }

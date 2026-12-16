@@ -159,7 +159,7 @@ export function EncoderView({
     scheduleSpeedPush(nextNormal, nextFast);
   };
 
-  const liveLayerInfo = liveState?.layers[safeIdx];
+  const liveLayerInfo = liveState?.layers[layer?.studioId ?? safeIdx];
   const hasLiveOverride = liveLayerInfo !== undefined && liveLayerInfo.mode !== 0;
 
   return (
@@ -268,7 +268,7 @@ export function EncoderView({
               const lp = parseSensorBinding(l.sensorBindings);
               const ld = describeSensorBinding(l.sensorBindings, activeOs);
               const isSelected = idx === safeIdx;
-              const rowLive = liveState?.layers[idx];
+              const rowLive = liveState?.layers[l.studioId ?? idx];
               const isLiveOverridden = rowLive !== undefined && rowLive.mode !== 0;
 
               return (

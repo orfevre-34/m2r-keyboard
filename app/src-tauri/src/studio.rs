@@ -237,6 +237,59 @@ fn req_keymap_bool(req_id: u32, field: u32) -> Vec<u8> {
     encode_request(req_id, 5, &sub)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LayerEdit {
+    Move { from: usize, to: usize },
+    Add,
+    Remove(usize),
+    Rename { id: u32, name: String },
+}
+
+impl LayerEdit {
+    fn request(&self, ids: &[u32]) -> Result<(u32, Vec<u8>), String> {
+        let mut data = Vec::new();
+        let field = match self {
+            Self::Move { from, to } if *from > 0 && *to > 0 && *from < ids.len() && *to < ids.len() => {
+                write_varint_field(&mut data, 1, *from as u64);
+                write_varint_field(&mut data, 2, *to as u64);
+                8
+            }
+            Self::Add if ids.len() < 32 => 9,
+            Self::Remove(i) if *i > 0 && ids.get(*i).is_some_and(|id| *id == 5 || *id >= 9) => {
+                write_varint_field(&mut data, 1, *i as u64);
+                10
+            }
+            Self::Rename { id, name } if ids.contains(id) => {
+                if name.trim().is_empty() || name.len() >= 20 || name.contains('\0') {
+                    return Err("レイヤー名は UTF-8 で1〜19バイトにしてください".into());
+                }
+                write_varint_field(&mut data, 1, *id as u64);
+                write_bytes_field(&mut data, 2, name.as_bytes());
+                12
+            }
+            _ => return Err("レイヤー操作の対象が不正です".into()),
+        };
+        Ok((field, data))
+    }
+}
+
+fn check_layer_response(field: u32, response: &[u8]) -> Result<(), String> {
+    for (tag, value) in parse_fields(response)? {
+        if tag != field { continue; }
+        match value {
+            PbVal::Varint(0) if field == 12 => return Ok(()),
+            PbVal::Bytes(result) if field != 12 => {
+                if matches!(parse_fields(result)?.as_slice(), [(1, PbVal::Bytes(_))]) {
+                    return Ok(());
+                }
+            }
+            _ => {}
+        }
+    }
+    Err(format!("本体がレイヤー操作を受理しませんでした (RPC {field})"))
+}
+
 pub fn req_set_layer_binding(
     req_id: u32,
     layer_id: u32,
@@ -714,7 +767,18 @@ mod ble_studio {
                 }
             }
 
-            // 4. Keymap
+            let (layers, available_layers) = self.keymap().await?;
+            Ok(StudioSnapshot {
+                connected: true,
+                unlocked: true,
+                device_name,
+                available_layers,
+                behaviors,
+                layers,
+            })
+        }
+
+        async fn keymap(&mut self) -> Result<(Vec<StudioLayer>, u32), String> {
             let (_, km_bytes) = self.call(|id| req_keymap_bool(id, 1)).await?;
             let mut layers = Vec::new();
             let mut available_layers = 0u32;
@@ -732,14 +796,31 @@ mod ble_studio {
                 }
             }
 
-            Ok(StudioSnapshot {
-                connected: true,
-                unlocked: true,
-                device_name,
-                available_layers,
-                behaviors,
-                layers,
-            })
+            if layers.is_empty() { return Err("本体のレイヤーを取得できません".into()); }
+            Ok((layers, available_layers))
+        }
+
+        pub async fn edit_layers(&mut self, ids: Vec<u32>, edits: Vec<LayerEdit>)
+            -> Result<(Vec<StudioLayer>, u32), String> {
+            let (layers, available) = self.keymap().await?;
+            if !layers.iter().map(|l| l.id).eq(ids.iter().copied()) || ids.first() != Some(&0) {
+                return Err("本体のレイヤー構成が異なります。再読込してください".into());
+            }
+            if edits.len() > 1 && edits.iter().any(|e| !matches!(e, LayerEdit::Rename { .. })) {
+                return Err("構成変更は一度に1件までです".into());
+            }
+            if available == 0 && matches!(edits.first(), Some(LayerEdit::Add)) {
+                return Err("空きレイヤーがありません".into());
+            }
+            if edits.is_empty() { return Ok((layers, available)); }
+            let requests = edits.iter().map(|e| e.request(&ids)).collect::<Result<Vec<_>, _>>()?;
+            for (field, data) in requests {
+                let mut sub = Vec::new();
+                write_bytes_field(&mut sub, field, &data);
+                let (_, response) = self.call(|id| encode_request(id, 5, &sub)).await?;
+                check_layer_response(field, &response)?;
+            }
+            self.keymap().await
         }
 
         pub async fn set_binding(
@@ -763,10 +844,11 @@ mod ble_studio {
                             };
                             return Err(format!("キー設定エラー: {detail} (code={code})"));
                         }
+                        return Ok(());
                     }
                 }
             }
-            Ok(())
+            Err("キー変更の応答が不正です".into())
         }
 
         pub async fn save_changes(&mut self) -> Result<(), String> {
@@ -775,6 +857,7 @@ mod ble_studio {
                 if f == 4 {
                     if let PbVal::Bytes(s) = v {
                         for (sf, sv) in parse_fields(s)? {
+                            if matches!((sf, &sv), (1, PbVal::Varint(1))) { return Ok(()); }
                             if sf == 2 {
                                 if let PbVal::Varint(err) = sv {
                                     if err != 0 {
@@ -793,7 +876,7 @@ mod ble_studio {
                     }
                 }
             }
-            Ok(())
+            Err("本体保存の成功を確認できません".into())
         }
 
         pub async fn discard_changes(&mut self) -> Result<(), String> {
@@ -809,6 +892,22 @@ pub use ble_studio::StudioSession;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layer_edits_use_indices_for_moves_and_ids_for_names() {
+        let ids = [0, 5, 1];
+        assert_eq!(LayerEdit::Move { from: 1, to: 2 }.request(&ids).unwrap(), (8, vec![8, 1, 16, 2]));
+        assert!(LayerEdit::Move { from: 1, to: 0 }.request(&ids).is_err());
+        assert!(LayerEdit::Remove(1).request(&ids).is_ok());
+        assert!(LayerEdit::Remove(2).request(&ids).is_err());
+        let rename = |name: &str| LayerEdit::Rename { id: 5, name: name.into() }.request(&ids);
+        assert_eq!(rename("A").unwrap(), (12, vec![8, 5, 18, 1, 65]));
+        assert!(rename("あいうえおかき").is_err());
+        assert!(check_layer_response(8, &[66, 2, 10, 0]).is_ok());
+        assert!(check_layer_response(8, &[66, 2, 16, 1]).is_err());
+        assert!(check_layer_response(12, &[96, 0]).is_ok());
+        assert!(check_layer_response(12, &[]).is_err());
+    }
 
     #[test]
     fn framing_roundtrip_with_special_bytes() {

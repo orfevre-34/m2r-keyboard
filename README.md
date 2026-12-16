@@ -49,6 +49,15 @@ A Windows & macOS desktop companion app built with Tauri v2, React 19, and Rust 
 - **Keymap HUD**: Transparent always-on-top layer overlay driven by the custom `m2r-layer-notify` BLE service
 - **Firmware Build & Flash**: Trigger Docker builds and flash `.uf2` images directly to XIAO nRF52840 bootloaders
 
+### On-device layers (v0.6.0)
+
+Use the matching right-hand firmware and select BLE output. Console reads the Studio keymap on connection. The standard build has nine active layers and seven spare slots. The slots share flash storage with other settings.
+
+- Drag a tab, right-click it, or use Alt + Left/Right. Base stays first. Layers farther right take priority. Names accept up to 19 UTF-8 bytes.
+- Choose **本体へ保存** to persist the keymap, names and order, or **破棄** to revert. **本体から読込** reads the live state, including pending changes.
+- To remove Mouse, first switch off **オートマウスレイヤー** in the trackball view. The switch saves immediately and is independent of Studio discard. Select Mouse and click the trash icon. Confirming removes layer-tap holds while retaining taps, including the default I key. Reassign other references first.
+- Removing Mouse or an added layer frees a slot. Adding a layer can restore previous contents. Existing custom firmware sources retain their own layer counts and input processors.
+
 ### Prerequisites
 
 - Node.js 22+ & `pnpm`

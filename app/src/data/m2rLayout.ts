@@ -788,7 +788,7 @@ export function resolveStudioBinding(
   const resolveLayerId = (raw: string | undefined): number | undefined => {
     if (raw === undefined || !/^\d+$/.test(raw)) return undefined;
     const idx = Number(raw);
-    return studioLayers[idx]?.id ?? idx;
+    return studioLayers[idx]?.id;
   };
 
   if (head === "&kp" && parts.length >= 2) {
@@ -1087,6 +1087,16 @@ export function formatStudioBinding(
   return `&${name}`;
 }
 
+// 編集中の参照番号を固定 ID 経由で新しい表示順に変換します。
+export function remapLayerBinding(code: string, before: KeymapLayer[], after: KeymapLayer[]) {
+  return code.replace(/^(\s*&(?:mo|lt|tog|tg|to|sl)\s+)(\d+)\b/, (_, prefix, index) => {
+    const id = before[Number(index)]?.studioId;
+    const target = after.findIndex(l => l.studioId === id);
+    if (id === undefined || target < 0) throw new Error("参照中のレイヤーは削除できません");
+    return prefix + target;
+  });
+}
+
 /** ZMK Studio スナップショットから画面表示用の KeymapLayer[] を構築する */
 export function studioSnapshotToKeymapLayers(
   snapshot: StudioSnapshot,
@@ -1094,13 +1104,14 @@ export function studioSnapshotToKeymapLayers(
   macros: KeymapMacro[] = []
 ): KeymapLayer[] {
   return snapshot.layers.map((stLayer, idx) => {
-    const prev = existingLayers[idx];
+    const prev = existingLayers.find((l, i) => (l.studioId ?? i) === stLayer.id);
     const bindings = Array.from({ length: 43 }, (_, ki) => {
       const b = stLayer.bindings[ki];
       if (!b) return prev?.bindings[ki] ?? "&trans";
       return formatStudioBinding(b, snapshot.behaviors, snapshot.layers, macros);
     });
     return {
+      studioId: stLayer.id,
       id: prev?.id ?? `layer_${stLayer.id}`,
       displayName: stLayer.name?.trim() || prev?.displayName || `Layer ${idx}`,
       bindings,

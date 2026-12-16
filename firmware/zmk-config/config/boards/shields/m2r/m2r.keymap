@@ -257,3 +257,15 @@
         };
     };
 };
+
+// Studio で有効化する追加レイヤー。既定の9層とは別に定義します。
+#define M2R_SPARE(n) spare_##n { status = "disabled"; bindings = <&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans>; sensor-bindings = <&scroll_up_down>; };
+&{/keymap} {
+    M2R_SPARE(1)
+    M2R_SPARE(2)
+    M2R_SPARE(3)
+    M2R_SPARE(4)
+    M2R_SPARE(5)
+    M2R_SPARE(6)
+    M2R_SPARE(7)
+};

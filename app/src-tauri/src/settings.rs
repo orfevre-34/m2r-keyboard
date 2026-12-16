@@ -74,6 +74,10 @@ const ZMK_TEMPLATE_FILES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "config/m2r-layer-notify/dts/bindings/input_processors/m2r,input-processor-automouse.yaml",
+        include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/dts/bindings/input_processors/m2r,input-processor-automouse.yaml"),
+    ),
+    (
         "config/m2r-layer-notify/dts/bindings/input_processors/m2r,input-processor-os-scroll.yaml",
         include_str!(
             "../../../firmware/zmk-config/config/m2r-layer-notify/dts/bindings/input_processors/m2r,input-processor-os-scroll.yaml"

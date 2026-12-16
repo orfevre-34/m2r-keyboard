@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -29,6 +29,8 @@ import type {
   HostOsSlotValue,
   KeyboardStatus,
   StudioSnapshot,
+  StudioLayer,
+  LayerEdit,
   ThemeMode,
   Uf2Artifact,
   Uf2DriveInfo,
@@ -38,6 +40,7 @@ import { KeymapView } from "./views/KeymapView";
 import { MacroView } from "./views/MacroView";
 import {
   liveLayerToSensorBinding,
+  remapLayerBinding,
   resolveStudioBinding,
   sensorBindingToLivePayload,
   studioSnapshotToKeymapLayers,
@@ -174,6 +177,8 @@ export function App() {
   const [dirty, setDirty] = useState(false);
 
   const [studio, setStudio] = useState<StudioSnapshot | null>(null);
+  const [studioDirty, setStudioDirty] = useState(false);
+  const autoConnected = useRef("");
   const [studioBusy, setStudioBusy] = useState(false);
   const [encoderLive, setEncoderLive] = useState<EncoderLiveState | null>(null);
   const [encoderLiveBusy, setEncoderLiveBusy] = useState(false);
@@ -426,7 +431,16 @@ export function App() {
   const handleSaveConfig = async () => {
     if (!bundle) return;
     try {
-      await invoke("save_zmk_config", { bundle });
+      let local = bundle;
+      if (bundle.layers[0]?.studioId !== undefined) {
+        // ファームウェア定義は固定 ID 順です。Studio の表示順で上書きしません。
+        const original = await invoke<ZmkConfigBundle>("load_zmk_config");
+        local = { ...bundle, layers: original.layers.map((l, i) => ({
+          ...l, sensorBindings: bundle.layers.find(v => v.studioId === i)?.sensorBindings ?? l.sensorBindings,
+        })) };
+      }
+      await invoke("save_zmk_config", { bundle: local });
+      if (local !== bundle) await invoke("broadcast_keymap_preview", { layers: bundle.layers });
       setDirty(false);
       notify("zmk-config を保存しました");
     } catch (e) {
@@ -435,12 +449,14 @@ export function App() {
   };
 
   const handleResetConfig = async () => {
+    if (studioDirty) return handleStudioDiscard();
     try {
       const b = await invoke<ZmkConfigBundle>("load_zmk_config");
       setBundle(b);
+      if (studio?.unlocked) applyStudioSnapshotToBundle(studio);
       setBundleError(null);
       setDirty(false);
-      invoke("broadcast_keymap_preview", { layers: b.layers }).catch(() => {});
+      if (!studio?.unlocked) invoke("broadcast_keymap_preview", { layers: b.layers }).catch(() => {});
       notify("未保存の編集をリセットしました");
     } catch (e) {
       notify(`リセット失敗: ${String(e)}`);
@@ -461,6 +477,7 @@ export function App() {
   );
 
   const handleStudioConnect = async () => {
+    autoConnected.current = status.deviceId;
     setStudioBusy(true);
     try {
       const snap = await invoke<StudioSnapshot>("studio_connect", {
@@ -468,11 +485,11 @@ export function App() {
       });
       setStudio(snap);
       if (snap.unlocked) {
-        if (!dirty) {
+        if (!dirty && !studioDirty) {
           applyStudioSnapshotToBundle(snap);
           notify("ZMK Studio に接続し、キーボード本体からキーマップを読み込みました");
         } else {
-          notify("ZMK Studio に接続しました（未保存の編集を維持中。『本体へ保存』で反映できます）");
+          notify("PC の未保存の編集を維持しています。本体から読み込むとキーマップを置き換えます");
         }
       } else {
         notify("接続しました。キーボードで Q+P を同時押ししてロック解除してください（自動検知中）");
@@ -484,28 +501,31 @@ export function App() {
     }
   };
 
+  useEffect(() => {
+    if (!status.connected || status.transportBt.selectedTransport === "usb") {
+      autoConnected.current = "";
+      if (studio && !studioBusy) setStudio(null);
+      return;
+    }
+    if (!bundle || !status.studioAvailable || !status.deviceId || studioBusy || dirty ||
+        studioDirty || autoConnected.current === status.deviceId) return;
+    autoConnected.current = status.deviceId;
+    void handleStudioConnect();
+  }, [status.connected, status.deviceId, status.studioAvailable, status.transportBt.selectedTransport,
+      studioBusy, dirty, studioDirty, bundle, studio]);
+
   const handleStudioRefresh = useCallback(async () => {
     try {
       const snap = await invoke<StudioSnapshot>("studio_refresh");
-      let justUnlocked = false;
-      setStudio((prev) => {
-        if (prev && !prev.unlocked && snap.unlocked) {
-          justUnlocked = true;
-        }
-        return snap;
-      });
-      if (justUnlocked) {
-        if (!dirty) {
-          applyStudioSnapshotToBundle(snap);
-          notify("ロックが解除され、キーボード本体からキーマップを読み込みました");
-        } else {
-          notify("ZMK Studio のロックが解除されました（リアルタイム反映有効）");
-        }
+      setStudio(snap);
+      if (snap.unlocked && !dirty && !studioDirty) {
+        applyStudioSnapshotToBundle(snap);
+        notify("本体からキーマップを読み込みました");
       }
     } catch {
-      // ポーリング中の一時エラーは無視
+      // ロック中は次回のポーリングで再確認します。
     }
-  }, [applyStudioSnapshotToBundle, dirty, notify]);
+  }, [applyStudioSnapshotToBundle, dirty, studioDirty, notify]);
 
   const handleStudioPull = async () => {
     setStudioBusy(true);
@@ -514,7 +534,7 @@ export function App() {
       setStudio(snap);
       if (snap.unlocked) {
         applyStudioSnapshotToBundle(snap);
-        setDirty(false);
+        setStudioDirty(false);
         notify("キーボード本体のキーマップを画面へ読み込みました");
       } else {
         notify("ZMK Studio がロック中です");
@@ -541,8 +561,9 @@ export function App() {
     bindingCode: string,
     _hidUsage?: number
   ) => {
-    if (!studio?.connected || !studio.unlocked) return;
+    if (studioBusy || !studio?.connected || !studio.unlocked) return;
     const targetLayer = studio.layers[layerIdx];
+    if (bundle?.layers[layerIdx]?.studioId !== targetLayer?.id) return;
     if (!targetLayer) return;
 
     const resolved = resolveStudioBinding(
@@ -564,8 +585,8 @@ export function App() {
       });
       setStudio((prev) => {
         if (!prev) return prev;
-        const nextLayers = prev.layers.map((l, idx) => {
-          if (idx !== layerIdx) return l;
+        const nextLayers = prev.layers.map((l) => {
+          if (l.id !== targetLayer.id) return l;
           const nextBindings = [...l.bindings];
           nextBindings[keyPos] = resolved.binding;
           return { ...l, bindings: nextBindings };
@@ -578,11 +599,113 @@ export function App() {
     }
   };
 
+  const setLiveMouse = async (enabled: boolean) => {
+    if (encoderLiveBusy) return;
+    if (enabled && studio?.unlocked && !studio.layers.some(l => l.id === encoderLive?.automouse?.[0])) {
+      notify("先に対象レイヤーを追加してください");
+      return;
+    }
+    setEncoderLiveBusy(true);
+    try {
+      const live = await invoke<EncoderLiveState>("set_automouse", { enabled });
+      setEncoderLive(live);
+      notify("オートマウス設定を本体に保存しました");
+    } catch (e) {
+      notify(String(e));
+    } finally {
+      setEncoderLiveBusy(false);
+    }
+  };
+
+  const handleLayerEdit = async (edit: LayerEdit, stripTap = false) => {
+    if (!studio?.unlocked || !bundle || studioBusy) return false;
+    let before = bundle.layers;
+    if (before.some((l, i) => l.studioId !== studio.layers[i]?.id) || before.length !== studio.layers.length) {
+      notify("先に本体から読み込んでください");
+      return false;
+    }
+    setStudioBusy(true);
+    try {
+      if (typeof edit === "object" && "remove" in edit) {
+        const id = studio.layers[edit.remove].id;
+        const t = bundle.trackball;
+        const live = await invoke<EncoderLiveState>("encoder_live_read");
+        setEncoderLive(live);
+        if (id === 5 && !live.automouse) throw new Error("Mouse の削除には右手側のファームウェア更新が必要です");
+        const [target, enabled] = live.automouse ?? [t.automouseLayer, t.automouseEnabled];
+        if (enabled && target === id) throw new Error("トラックボール画面でオートマウスをオフにしてください");
+        if (t.scrollLayers.includes(id) || t.gestures.some(g => g.layers.includes(id))) {
+          throw new Error("スクロールまたはジェスチャー設定で使用中です");
+        }
+        const current = studioSnapshotToKeymapLayers(studio, before, bundle.macros);
+        const changes: { layerId: number; keyPosition: number; binding: StudioLayer["bindings"][number] }[] = [];
+        before = before.map((l, i) => i === edit.remove ? l : { ...l, bindings: l.bindings.map((code, k) => {
+          const ref = code.trim().match(/^&(lt|mo|to|tog|tg|sl)\s+(\d+)\b(?:\s+(.+))?/);
+          const original = current[i].bindings[k];
+          if (original !== code && Number(original.match(/^&(?:lt|mo|to|tog|tg|sl)\s+(\d+)/)?.[1]) === edit.remove) {
+            throw new Error("先にキー変更を本体へ保存してください");
+          }
+          if (!ref || Number(ref[2]) !== edit.remove) return code;
+          if (!stripTap || ref[1] !== "lt" || !ref[3]) {
+            throw new Error('「' + l.displayName + '」のキー #' + k + '（' + code + '）の割り当てを変更してください');
+          }
+          const tap = "&kp " + ref[3];
+          const result = resolveStudioBinding(tap, studio.behaviors, studio.layers, bundle.macros);
+          if (!result.ok) throw new Error(result.reason);
+          if (original === code && studio.layers[i].bindings[k].param2 !== result.binding.param1) {
+            throw new Error("タップのキーコードを保持できません。先にキー割り当てを変更してください");
+          }
+          changes.push({ layerId: studio.layers[i].id, keyPosition: k, binding: result.binding });
+          return tap;
+        }) });
+        if (changes.length) {
+          await invoke("studio_edit_layers", { ids: studio.layers.map(l => l.id), edits: [] });
+          setStudioDirty(true);
+          for (const change of changes) await invoke("studio_set_binding", change);
+        }
+      }
+      const [layers, availableLayers] = await invoke<[StudioLayer[], number]>("studio_edit_layers", {
+        ids: studio.layers.map(l => l.id), edits: [edit],
+      });
+      const snap = { ...studio, layers, availableLayers };
+      const after = studioSnapshotToKeymapLayers(snap, before, bundle.macros);
+      const next = after.map(l => {
+        const draft = before.find(old => old.studioId === l.studioId);
+        if (!draft) return l;
+        return { ...draft, bindings: draft.bindings.map(code => remapLayerBinding(code, before, after)) };
+      });
+      setStudio(snap);
+      setBundle({ ...bundle, layers: next });
+      setStudioDirty(true);
+      await invoke("broadcast_keymap_preview", { layers: next });
+      notify("本体に一時反映しました。「本体へ保存」で確定します");
+      return true;
+    } catch (e) {
+      notify(String(e) + "。操作が途中で失敗した場合は「破棄」で元に戻してください");
+      return false;
+    } finally {
+      setStudioBusy(false);
+    }
+  };
+
   const handleStudioSave = async () => {
     if (!studio?.connected || !studio.unlocked) return;
     setStudioBusy(true);
     try {
-      // Studio 接続前に編集したキーや未同期の差分をすべて本体 RAM へ送信してからフラッシュ保存する
+      if (!bundle || bundle.layers.length !== studio.layers.length ||
+          bundle.layers.some((l, i) => l.studioId !== studio.layers[i].id)) {
+        throw new Error("構成が一致しません。先に本体から読み込んでください");
+      }
+      const edits = bundle.layers.flatMap((l, i) => {
+        const name = l.displayName.trim();
+        if (name === studio.layers[i].name) return [];
+        if (!name || new TextEncoder().encode(name).length >= 20) {
+          throw new Error("レイヤー名は UTF-8 で1〜19バイトにしてください");
+        }
+        return [{ rename: { id: studio.layers[i].id, name } }];
+      });
+      await invoke("studio_edit_layers", { ids: studio.layers.map(l => l.id), edits });
+      const current = studioSnapshotToKeymapLayers(studio, bundle.layers, bundle.macros);
       let syncedCount = 0;
       const skippedCodes: string[] = [];
       if (bundle) {
@@ -593,6 +716,7 @@ export function App() {
           const keyCount = Math.min(uiLayer.bindings.length, stLayer.bindings.length);
           for (let ki = 0; ki < keyCount; ki++) {
             const code = uiLayer.bindings[ki];
+            if (code === current[li].bindings[ki]) continue;
             const resolved = resolveStudioBinding(
               code,
               studio.behaviors,
@@ -622,26 +746,17 @@ export function App() {
 
       await invoke("studio_save");
 
-      // 本体側の最新スナップショットを再取得し、ローカルの zmk-config も未保存なら同期保存する
-      const snap = await invoke<StudioSnapshot>("studio_refresh").catch(() => null);
-      if (snap) {
-        setStudio(snap);
+      const snap = await invoke<StudioSnapshot>("studio_refresh");
+      if (!snap.unlocked || snap.layers.length !== studio.layers.length || snap.layers.some((l, i) =>
+        l.id !== studio.layers[i].id || l.name !== bundle.layers[i].displayName.trim())) {
+        throw new Error("保存後のレイヤー構成を確認できません。本体から再読込してください");
       }
-
-      let configSaved = false;
-      if (bundle && dirty) {
-        try {
-          await invoke("save_zmk_config", { bundle });
-          setDirty(false);
-          configSaved = true;
-        } catch {
-          // 本体保存自体は成功しているため、zmk-config 側失敗はメッセージで補足するのみ
-        }
-      }
+      setStudio(snap);
+      if (!skippedCodes.length) setStudioDirty(false);
 
       const detailParts: string[] = [];
       if (syncedCount > 0) detailParts.push(`${syncedCount} キー反映`);
-      if (configSaved) detailParts.push("zmk-config 同期済み");
+
       if (skippedCodes.length > 0) {
         detailParts.push(`Studio 未対応 ${skippedCodes.length} 件スキップ`);
       }
@@ -662,7 +777,7 @@ export function App() {
       setStudio(snap);
       if (snap.unlocked) {
         applyStudioSnapshotToBundle(snap);
-        setDirty(false);
+        setStudioDirty(false);
       }
       notify("未保存の Studio 変更を破棄し、本体の状態に戻しました");
     } catch (e) {
@@ -678,7 +793,7 @@ export function App() {
     setBundle((prev) => {
       if (!prev) return prev;
       const nextLayers = prev.layers.map((l, idx) => {
-        const slot = live.layers[idx];
+        const slot = live.layers[l.studioId ?? idx];
         if (!slot || slot.mode === 0) return l;
         return {
           ...l,
@@ -739,7 +854,7 @@ export function App() {
     }
     try {
       const live = await invoke<EncoderLiveState>("encoder_live_set_layer", {
-        layer: layerIdx,
+        layer: bundle?.layers[layerIdx]?.studioId ?? layerIdx,
         mode: payload.mode,
         invert: payload.invert,
         cwKeycode: payload.cwKeycode,
@@ -777,7 +892,7 @@ export function App() {
             continue;
           }
           await invoke<EncoderLiveState>("encoder_live_set_layer", {
-            layer: i,
+            layer: bundle.layers[i].studioId ?? i,
             mode: payload.mode,
             invert: payload.invert,
             cwKeycode: payload.cwKeycode,
@@ -793,19 +908,7 @@ export function App() {
       const saved = await invoke<EncoderLiveState>("encoder_live_save");
       setEncoderLive(saved);
 
-      let configSaved = false;
-      if (bundle && dirty) {
-        try {
-          await invoke("save_zmk_config", { bundle });
-          setDirty(false);
-          configSaved = true;
-        } catch {
-          // 本体保存自体は成功しているため、zmk-config 側失敗は補足のみ
-        }
-      }
-
       const details: string[] = [];
-      if (configSaved) details.push("zmk-config 同期済み");
       if (skipped > 0) details.push(`ライブ未対応 ${skipped} レイヤー除外`);
       const suffix = details.length > 0 ? `（${details.join("・")}）` : "";
       notify(`エンコーダー設定をキーボード本体へ保存しました${suffix}`);
@@ -822,8 +925,10 @@ export function App() {
     try {
       const live = await invoke<EncoderLiveState>("encoder_live_reset");
       setEncoderLive(live);
-      await reloadBundle();
-      setDirty(false);
+      const original = await invoke<ZmkConfigBundle>("load_zmk_config");
+      setBundle(prev => prev && ({ ...prev, encoder: original.encoder, layers: prev.layers.map((l, i) => ({
+        ...l, sensorBindings: original.layers[l.studioId ?? i]?.sensorBindings ?? "&scroll_up_down",
+      })) }));
       notify("本体側のエンコーダー上書きをリセットし、keymap 既定へ戻しました");
     } catch (e) {
       notify(`リセットエラー: ${String(e)}`);
@@ -1022,7 +1127,7 @@ export function App() {
             <p className="page-sub">{meta.sub}</p>
           </div>
           <div className="topbar-actions">
-            {dirty && (
+            {(dirty || studioDirty) && (
               <>
                 <span className="status-chip">
                   <span className="status-dot warn" aria-hidden="true" />
@@ -1031,6 +1136,7 @@ export function App() {
                 <button
                   type="button"
                   className="btn btn-sm btn-ghost"
+                  disabled={studioBusy || (studioDirty && !studio)}
                   onClick={handleResetConfig}
                 >
                   <RotateCcw size={14} strokeWidth={1.5} /> リセット
@@ -1137,10 +1243,14 @@ export function App() {
                 status.transportBt.available ? status.transportBt.selectedTransport : null
               }
               btBusy={btBusy}
-              dirty={dirty}
+              dirty={dirty || studioDirty}
               onChangeLayers={(layers) => {
+                if (studioBusy || (!studio && bundle.layers[0]?.studioId !== undefined)) return;
                 setBundle({ ...bundle, layers });
-                setDirty(true);
+                if (bundle.layers[0]?.studioId !== undefined &&
+                    layers.every((l, i) => l.sensorBindings === bundle.layers[i]?.sensorBindings)) {
+                  setStudioDirty(true);
+                } else setDirty(true);
                 invoke("broadcast_keymap_preview", { layers }).catch(() => {});
               }}
               onOpenMacros={() => setTab("macro")}
@@ -1151,6 +1261,8 @@ export function App() {
               onStudioRefresh={handleStudioRefresh}
               onStudioPull={handleStudioPull}
               onStudioSetKey={handleStudioSetKey}
+              onLayerEdit={handleLayerEdit}
+              mouseTarget={encoderLive?.automouse?.[1] ? encoderLive.automouse[0] : null}
               onStudioSave={handleStudioSave}
               onStudioDiscard={handleStudioDiscard}
               focusRequest={keymapFocusReq}
@@ -1193,13 +1305,17 @@ export function App() {
 
           {tab === "trackball" && bundle && (
             <TrackballView
-              config={bundle.trackball}
+              config={encoderLive?.automouse ? {
+                ...bundle.trackball, automouseEnabled: encoderLive.automouse[1],
+              } : bundle.trackball}
+              onLiveMouse={encoderLive?.automouse ? setLiveMouse : undefined}
               layers={bundle.layers}
               hostOs={status.hostOs}
               hostOsBusy={btBusy}
               dirty={dirty}
               onChange={(trackball) => {
-                setBundle({ ...bundle, trackball });
+                setBundle({ ...bundle, trackball: encoderLive?.automouse
+                  ? { ...trackball, automouseEnabled: bundle.trackball.automouseEnabled } : trackball });
                 setDirty(true);
               }}
               onSaveConfig={handleSaveConfig}

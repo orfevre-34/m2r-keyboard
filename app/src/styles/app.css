@@ -922,6 +922,20 @@ button.status-chip:hover {
   flex-shrink: 0;
 }
 
+.layer-dialog {
+  max-width: 360px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: inherit;
+  background: var(--surface-raised);
+}
+.layer-dialog::backdrop { background: rgb(0 0 0 / 30%); }
+.layer-dialog .btn + .btn { margin-left: 8px; }
+.km-layer-strip [draggable=true] { cursor: grab; }
+.km-layer-strip [data-drop=left] { box-shadow: inset 3px 0 currentColor; }
+.km-layer-strip [data-drop=right] { box-shadow: inset -3px 0 currentColor; }
+
 .km-layer-strip {
   display: flex;
   align-items: center;
