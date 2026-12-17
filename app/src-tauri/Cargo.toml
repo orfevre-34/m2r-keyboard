@@ -1,6 +1,6 @@
 [package]
 name = "m2r-console"
-version = "0.8.0"
+version = "0.9.0"
 description = "M2R Split Keyboard Console & Taskbar Battery Widget"
 edition = "2021"
 

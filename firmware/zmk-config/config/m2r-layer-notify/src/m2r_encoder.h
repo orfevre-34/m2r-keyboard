@@ -14,9 +14,9 @@
 #define M2R_ENC_MAX_LAYERS 16
 #define M2R_ENC_HEADER_SIZE 8
 #define M2R_ENC_LAYER_ENTRY_SIZE 10
-/* 末尾にトラックボール感度の追加ペイロード (M2R_TB_READ_SIZE バイト) が付くことがあります */
+/* 末尾にトラックボールの追加ペイロード (感度 + 精密モード = M2R_TB_READ_TOTAL_SIZE バイト) が付くことがあります */
 #define M2R_ENC_READ_BUF_MAX \
-    (M2R_ENC_HEADER_SIZE + M2R_ENC_MAX_LAYERS * M2R_ENC_LAYER_ENTRY_SIZE + M2R_TB_READ_SIZE)
+    (M2R_ENC_HEADER_SIZE + M2R_ENC_MAX_LAYERS * M2R_ENC_LAYER_ENTRY_SIZE + M2R_TB_READ_TOTAL_SIZE)
 
 /* エンコーダー動作モード (BLE GATT プロトコルと共通) */
 enum m2r_enc_mode {
@@ -44,7 +44,7 @@ enum m2r_enc_mode {
 #define M2R_ENC_CMD_SET_SPEEDS 0x02
 #define M2R_ENC_CMD_SAVE 0x03
 #define M2R_ENC_CMD_RESET 0x04
-/* 0x05: オートマウス, 0x06〜0x08: トラックボール感度 (m2r_trackball.h) */
+/* 0x05: オートマウス, 0x06〜0x0A: トラックボール感度・精密モード・動き出しの速さ (m2r_trackball.h) */
 
 /* 現在の全エンコーダー設定をバイナリへシリアライズし、書き込みバイト数を返す */
 size_t m2r_encoder_serialize_state(uint8_t *buf, size_t max_len);

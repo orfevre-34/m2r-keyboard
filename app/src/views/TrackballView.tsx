@@ -6,11 +6,22 @@ import {
   parseOsKpBinding,
 } from "../data/m2rLayout";
 import type { TrackballValues } from "../trackballLiveSender";
+import {
+  IDLE_CAP_MS,
+  PRECISION_PERCENT_MAX,
+  PRECISION_PERCENT_MIN,
+  PRECISION_PERCENT_STEP,
+  precisionBlockReason,
+  sanitizePrecisionMask,
+  togglePrecisionLayer,
+  type PrecisionContext,
+} from "../trackballPrecision";
 import type {
   HostOsState,
   KeymapLayer,
   TrackballConfig,
   TrackballGestureConfig,
+  TrackballPrecision,
 } from "../types";
 
 /** 本体へ即時反映するとき (BLE ライブ変更に対応したファームウェア) の接続情報 */
@@ -20,6 +31,10 @@ export interface TrackballLiveControl {
   busy: boolean;
   onChange: (values: TrackballValues) => void;
   onReset: () => void;
+  /** 精密モード・動き出しの速さ。null は旧ファームウェア (欄を無効にする) */
+  precision: TrackballPrecision | null;
+  /** 変えた項目だけを渡す。倍率・レイヤーのどちらかを渡すと、両方を本体へ送る */
+  onPrecisionChange: (patch: Partial<TrackballPrecision>) => void;
 }
 
 interface TrackballViewProps {
@@ -189,6 +204,23 @@ export function TrackballView({
     }
   };
 
+  // 精密モード: 選べないレイヤー (0・オートマウス・スクロール・ジェスチャー) は無効表示にし、送るマスクからも外す
+  const precision = live?.precision ?? null;
+  const precisionCtx: PrecisionContext = {
+    automouseLayer: config.automouseLayer,
+    scrollLayers: config.scrollLayers,
+    gestureLayers: config.gestures.map((g) => g.layers),
+  };
+  const precisionMask = precision ? sanitizePrecisionMask(precision.layerMask, precisionCtx) : 0;
+  const precisionOff = !live || !precision || live.busy;
+  // スクロール・ジェスチャー・オートマウスのレイヤーを変えたら、新たに選べなくなったレイヤーを
+  // 精密モードから外して本体へ送る (表示だけでなく、本体のマスクも直す)
+  const dropBlockedPrecision = (next: Partial<PrecisionContext>) => {
+    if (!live || !precision) return;
+    const cleaned = sanitizePrecisionMask(precision.layerMask, { ...precisionCtx, ...next });
+    if (cleaned !== precision.layerMask >>> 0) live.onPrecisionChange({ layerMask: cleaned });
+  };
+
   const scrollStepIdx = closestScrollStepIndex(config.scrollScaleMul, config.scrollScaleDiv);
   const scrollRelSpeed = ((config.scrollScaleMul / Math.max(1, config.scrollScaleDiv)) * 12).toFixed(
     1
@@ -322,7 +354,9 @@ export function TrackballView({
               <div className="section-row wrap-row">
                 <div className="row-label">
                   <span className="row-title">本体の感度設定</span>
-                  <span className="row-desc">スライダーの変更は本体に即時反映・保存します</span>
+                  <span className="row-desc">
+                    スライダーの変更は本体に即時反映・保存します。「既定値に戻す」は精密モードと動き出しの速さも解除します
+                  </span>
                 </div>
                 <button
                   type="button"
@@ -334,6 +368,102 @@ export function TrackballView({
                 </button>
               </div>
             )}
+
+            <div className="section-row wrap-row">
+              <div className="row-label">
+                <span className="row-title">精密モード</span>
+                <span className="row-desc">
+                  {precision
+                    ? "選択したレイヤーが有効な間だけ、カーソルの速度を下げます（複数選択可。本体に即時反映・保存します）"
+                    : "この機能には、BLE で接続した最新のファームウェア（右）が必要です。未接続、または旧ファームウェアの場合は、ファームウェアの更新が必要です"}
+                </span>
+              </div>
+            </div>
+            <div
+              className="layer-chip-grid"
+              role="group"
+              aria-label="精密モードのレイヤー"
+            >
+              {layers.map((l, idx) => {
+                const id = l.studioId ?? idx;
+                const block = precisionBlockReason(id, precisionCtx);
+                const active = !block && ((precisionMask >>> id) & 1) === 1;
+                return (
+                  <button
+                    key={l.id + idx}
+                    type="button"
+                    className={`layer-chip${active ? " active" : ""}`}
+                    aria-pressed={active}
+                    disabled={precisionOff || block !== null}
+                    title={block?.detail}
+                    onClick={() => {
+                      if (!precision) return;
+                      live?.onPrecisionChange({
+                        layerMask: togglePrecisionLayer(precisionMask, id, precisionCtx),
+                      });
+                    }}
+                  >
+                    {idx}: {l.displayName}
+                    {block && <span className="layer-chip-note">（{block.short}）</span>}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="section-row wrap-row">
+              <div className="row-label">
+                <label htmlFor="tb-precision-percent" className="row-title">
+                  精密モードの速度
+                </label>
+                <span className="row-desc">通常の速度に対する割合です</span>
+              </div>
+              <div className="slider-control">
+                <input
+                  id="tb-precision-percent"
+                  type="range"
+                  min={PRECISION_PERCENT_MIN}
+                  max={PRECISION_PERCENT_MAX}
+                  step={PRECISION_PERCENT_STEP}
+                  value={precision?.percent ?? 50}
+                  disabled={precisionOff}
+                  aria-valuetext={`精密モードの速度 ${precision?.percent ?? 50}%`}
+                  onChange={(e) =>
+                    live?.onPrecisionChange({
+                      percent: Number(e.target.value),
+                      layerMask: precisionMask,
+                    })
+                  }
+                />
+                <output htmlFor="tb-precision-percent" className="slider-val">
+                  {precision?.percent ?? 50}%
+                </output>
+              </div>
+            </div>
+
+            <div className="section-row wrap-row">
+              <div className="row-label">
+                <span className="row-title">動き出しの速さ</span>
+                <span className="row-desc">
+                  {precision
+                    ? "しばらく触れていないときのボールの動き出しを速くします。速くするほど待機中の電池の消費が増えます"
+                    : "この機能には、最新のファームウェア（右）が必要です。ファームウェアの更新が必要です"}
+                </span>
+              </div>
+              <div className="segment" role="group" aria-label="動き出しの速さ">
+                {IDLE_CAP_MS.map((ms, code) => (
+                  <button
+                    key={ms}
+                    type="button"
+                    className={`segment-btn${precision?.idleCode === code ? " active" : ""}`}
+                    aria-pressed={precision?.idleCode === code}
+                    disabled={precisionOff}
+                    title={`待機中の確認間隔の上限 ${ms} ms${code === 0 ? "（省電力・標準）" : ""}`}
+                    onClick={() => live?.onPrecisionChange({ idleCode: code })}
+                  >
+                    {code === 0 ? "標準 (省電力)" : `${ms} ms`}
+                  </button>
+                ))}
+              </div>
+            </div>
 
             <div className="section-row">
               <div className="row-label">
@@ -407,7 +537,11 @@ export function TrackballView({
                   aria-label="オートマウスレイヤー番号"
                   disabled={!config.automouseEnabled}
                   value={config.automouseLayer}
-                  onChange={(e) => onChange({ ...config, automouseLayer: Number(e.target.value) })}
+                  onChange={(e) => {
+                    const automouseLayer = Number(e.target.value);
+                    onChange({ ...config, automouseLayer });
+                    dropBlockedPrecision({ automouseLayer });
+                  }}
                 >
                   {layers.map((l, idx) => (
                     <option key={l.id + idx} value={l.studioId ?? idx}>
@@ -513,12 +647,11 @@ export function TrackballView({
                     type="button"
                     className={`layer-chip${active ? " active" : ""}`}
                     aria-pressed={active}
-                    onClick={() =>
-                      onChange({
-                        ...config,
-                        scrollLayers: toggleLayerInList(config.scrollLayers, l.studioId ?? idx),
-                      })
-                    }
+                    onClick={() => {
+                      const scrollLayers = toggleLayerInList(config.scrollLayers, l.studioId ?? idx);
+                      onChange({ ...config, scrollLayers });
+                      dropBlockedPrecision({ scrollLayers });
+                    }}
                   >
                     {idx}: {l.displayName}
                   </button>
@@ -662,6 +795,11 @@ export function TrackballView({
                             const nextLayers = toggleLayerInList(g.layers, l.studioId ?? idx);
                             if (nextLayers.length > 0) {
                               updateGesture(gIdx, { layers: nextLayers });
+                              dropBlockedPrecision({
+                                gestureLayers: config.gestures.map((x, i) =>
+                                  i === gIdx ? nextLayers : x.layers
+                                ),
+                              });
                             }
                           }}
                         >

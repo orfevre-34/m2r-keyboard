@@ -24,6 +24,7 @@ import type {
   BleDeviceInfo,
   BuildLogEvent,
   EncoderLiveState,
+  TrackballPrecision,
   HostOsSlotValue,
   KeyboardStatus,
   StudioSnapshot,
@@ -47,7 +48,14 @@ import {
 import { M2rIcon } from "./components/M2rIcon";
 import { BatteryView } from "./views/BatteryView";
 import { TrackballView } from "./views/TrackballView";
-import { TrackballLiveSender, type TrackballValues } from "./trackballLiveSender";
+import {
+  TrackballLiveSender,
+  hasIdle,
+  hasPrecision,
+  hasSensitivity,
+  type TrackballChange,
+  type TrackballValues,
+} from "./trackballLiveSender";
 import { EncoderView } from "./views/EncoderView";
 import { LedView } from "./views/LedView";
 import { WidgetView } from "./views/WidgetView";
@@ -192,6 +200,8 @@ export function App() {
   // トラックボール感度のライブ変更: 操作中の値 (draft) は本体の応答とは別に持ち、スライダーを戻さない
   const trackballSenderRef = useRef<TrackballLiveSender<EncoderLiveState> | null>(null);
   const [trackballDraft, setTrackballDraft] = useState<TrackballValues | null>(null);
+  // 精密モード・動き出しの速さも同じ流れ (操作中の値を本体の応答とは別に持つ)
+  const [precisionDraft, setPrecisionDraft] = useState<TrackballPrecision | null>(null);
   const [trackballResetting, setTrackballResetting] = useState(false);
   // 他のエンコーダー操作の応答は、感度の送信中・保存待ちのあいだ古い感度で表示を上書きしない
   const setEncoderLive = useCallback((live: EncoderLiveState | null) => {
@@ -876,27 +886,55 @@ export function App() {
     if (!status.connected || !status.encoderLiveAvailable) return;
     const deviceId = status.deviceId;
     const sender = new TrackballLiveSender<EncoderLiveState>({
-      send: (v) =>
-        deviceIdRef.current !== deviceId
-          ? Promise.reject(new Error("接続先が変わったため、感度の送信を中止しました"))
-          : invoke<EncoderLiveState>("trackball_live_set", {
-              cpiX: v.cpiX,
-              cpiY: v.cpiY,
-              scrollMul: v.scrollMul,
-              scrollDiv: v.scrollDiv,
-            }),
+      send: async (v) => {
+        // 変更のあった項目だけを、感度・精密モード・動き出しの速さの順に送る (応答は最後のもの)
+        let live: EncoderLiveState | null = null;
+        const ensureSameDevice = () => {
+          if (deviceIdRef.current !== deviceId) {
+            throw new Error("接続先が変わったため、トラックボール設定の送信を中止しました");
+          }
+        };
+        if (hasSensitivity(v)) {
+          ensureSameDevice();
+          live = await invoke<EncoderLiveState>("trackball_live_set", {
+            cpiX: v.cpiX,
+            cpiY: v.cpiY,
+            scrollMul: v.scrollMul,
+            scrollDiv: v.scrollDiv,
+          });
+        }
+        if (hasPrecision(v)) {
+          ensureSameDevice();
+          live = await invoke<EncoderLiveState>("trackball_live_set_precision", {
+            percent: v.precisionPercent,
+            layerMask: v.precisionMask,
+          });
+        }
+        if (hasIdle(v)) {
+          ensureSameDevice();
+          live = await invoke<EncoderLiveState>("trackball_live_set_idle", {
+            idleCode: v.idleCode,
+          });
+        }
+        if (!live) throw new Error("送信する項目がありません");
+        return live;
+      },
       save: () =>
         deviceIdRef.current !== deviceId
           ? Promise.reject(new Error("接続先が変わったため、感度の保存を中止しました"))
           : invoke<EncoderLiveState>("trackball_live_save"),
       onSent: (live, _values, hasNewer) => {
         setEncoderLiveRaw(live);
-        if (!hasNewer) setTrackballDraft(null);
+        if (!hasNewer) {
+          setTrackballDraft(null);
+          setPrecisionDraft(null);
+        }
       },
       onSaved: (live) => setEncoderLiveRaw(live),
       onError: (e) => {
         setTrackballDraft(null);
-        notify(`トラックボール感度エラー: ${String(e)}`);
+        setPrecisionDraft(null);
+        notify(`トラックボール設定エラー: ${String(e)}`);
         invoke<EncoderLiveState>("encoder_live_read")
           .then((live) => {
             if (trackballSenderRef.current === sender) setEncoderLiveRaw(live);
@@ -909,6 +947,7 @@ export function App() {
       sender.dispose();
       if (trackballSenderRef.current === sender) trackballSenderRef.current = null;
       setTrackballDraft(null);
+      setPrecisionDraft(null);
     };
   }, [status.connected, status.encoderLiveAvailable, status.deviceId, notify]);
 
@@ -923,17 +962,34 @@ export function App() {
     trackballSenderRef.current?.push(values);
   };
 
+  // 変えた項目だけを受け取る。倍率かレイヤーのどちらかが変わったら、組で送る
+  const handleTrackballPrecisionChange = (patch: Partial<TrackballPrecision>) => {
+    if (trackballResetting) return;
+    const base = precisionDraft ?? encoderLive?.trackball?.precision;
+    if (!base) return;
+    const next: TrackballPrecision = { ...base, ...patch };
+    const change: TrackballChange = {};
+    if (patch.percent !== undefined || patch.layerMask !== undefined) {
+      change.precisionPercent = next.percent;
+      change.precisionMask = next.layerMask;
+    }
+    if (patch.idleCode !== undefined) change.idleCode = next.idleCode;
+    setPrecisionDraft(next);
+    trackballSenderRef.current?.push(change);
+  };
+
   const handleTrackballLiveReset = async () => {
     const sender = trackballSenderRef.current;
     if (!sender || trackballResetting) return;
     setTrackballResetting(true);
     sender.discard();
     setTrackballDraft(null);
+    setPrecisionDraft(null);
     try {
       await sender.whenIdle();
       const live = await invoke<EncoderLiveState>("trackball_live_reset");
       if (trackballSenderRef.current === sender) setEncoderLiveRaw(live);
-      notify("トラックボール感度を既定値に戻しました");
+      notify("トラックボール感度・精密モード・動き出しの速さを既定値に戻しました");
     } catch (e) {
       notify(`トラックボール感度のリセットエラー: ${String(e)}`);
     } finally {
@@ -1422,6 +1478,10 @@ export function App() {
                 busy: trackballResetting,
                 onChange: handleTrackballLiveChange,
                 onReset: handleTrackballLiveReset,
+                precision: encoderLive.trackball.precision
+                  ? (precisionDraft ?? encoderLive.trackball.precision)
+                  : null,
+                onPrecisionChange: handleTrackballPrecisionChange,
               } : undefined}
               onLiveMouse={encoderLive?.automouse ? setLiveMouse : undefined}
               layers={bundle.layers}

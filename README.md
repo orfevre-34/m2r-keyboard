@@ -57,6 +57,7 @@ Use the matching right-hand firmware and select BLE output. Console reads the St
 - Choose **本体へ保存** to persist the keymap, names and order, or **破棄** to revert. **本体から読込** reads the live state, including pending changes.
 - To remove Mouse, first switch off **オートマウスレイヤー** in the trackball view. The switch saves immediately and is independent of Studio discard. Select Mouse and click the trash icon. Confirming removes layer-tap holds while retaining taps, including the default I key. Reassign other references first.
 - With the matching right-hand firmware (v0.8.0), the trackball view changes CPI and ball-scroll sensitivity on the keyboard immediately and saves it to the keyboard after you stop moving the slider. **既定値に戻す** restores the firmware defaults. Other trackball settings still need a rebuild.
+- With the matching right-hand firmware (v0.9.0), the trackball view also sets a **precision mode** (cursor speed drops to 10-100% while any chosen layer is active; layers 0, auto-mouse, scroll, and gesture layers cannot be chosen) and **動き出しの速さ** (a cap on the sensor's check interval while idle; faster start-up uses more battery while idle). Both apply immediately and save to the keyboard, and **既定値に戻す** clears them. Older firmware shows these controls disabled.
 - Removing Mouse or an added layer frees a slot. Adding a layer can restore previous contents. Existing custom firmware sources retain their own layer counts and input processors.
 
 ### Prerequisites

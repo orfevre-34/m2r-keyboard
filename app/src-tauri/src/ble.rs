@@ -75,6 +75,21 @@ pub struct TrackballLiveState {
     pub dirty: bool,
     /// ファームウェアの既定値ではなく、ライブ設定の値を使っている
     pub overridden: bool,
+    /// 精密モードと動き出しの速さ (0xB2 ブロック)。対応していないファームウェアでは None
+    #[serde(default)]
+    pub precision: Option<TrackballPrecision>,
+}
+
+/// 精密モード (指定レイヤーが有効な間だけカーソルを遅くする) と動き出しの速さの設定
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackballPrecision {
+    /// 精密モード中の倍率 (パーセント、10〜100)
+    pub percent: u8,
+    /// 精密モードにするレイヤーのビットマスク (bit n = レイヤー id n。0 なら無効)
+    pub layer_mask: u32,
+    /// 待機中のセンサー確認間隔の上限の符号 (0=500 ms, 1=100, 2=40, 3=20)
+    pub idle_code: u8,
 }
 
 /// キーボード本体のエンコーダーライブ設定スナップショット
@@ -234,6 +249,16 @@ pub const M2R_TB_CMD_RESET: u8 = 0x08;
 /// 7d2e0004 の追加ペイロードの識別バイトと長さ
 pub const M2R_TB_READ_ID: u8 = 0xB1;
 pub const M2R_TB_READ_SIZE: usize = 12;
+/// 0xB1 ブロックの直後に付く精密モードのブロック (識別、倍率、マスク u32 LE、動き出しの速さ、予約)
+pub const M2R_TB_PREC_READ_ID: u8 = 0xB2;
+pub const M2R_TB_PREC_READ_SIZE: usize = 8;
+/// 精密モード: [0x09, percent, mask u32 LE] を RAM へ反映
+pub const M2R_TB_CMD_SET_PRECISION: u8 = 0x09;
+/// 動き出しの速さ: [0x0A, 符号] を RAM へ反映 (センサーへはファームウェアが書き込む)
+pub const M2R_TB_CMD_SET_IDLE: u8 = 0x0A;
+pub const M2R_TB_PRECISION_PERCENT_MIN: u8 = 10;
+pub const M2R_TB_PRECISION_PERCENT_MAX: u8 = 100;
+pub const M2R_TB_IDLE_CODE_MAX: u8 = 3;
 
 pub const M2R_HOST_OS_CMD_SET_BT_SLOT: u8 = 0x01;
 pub const M2R_HOST_OS_CMD_SET_USB: u8 = 0x02;
@@ -474,7 +499,59 @@ pub fn parse_trackball_live_state(extra: &[u8]) -> Option<TrackballLiveState> {
         cpi_y: u16::from_le_bytes([extra[6], extra[7]]),
         scroll_mul: extra[8],
         scroll_div: extra[9],
+        precision: parse_trackball_precision(&extra[M2R_TB_READ_SIZE..]),
     })
+}
+
+/// 0xB1 ブロックの直後の精密モードのブロック (8 bytes) をパースする。
+/// 無い・途中で切れている・識別や値が不正なときは None (旧ファームウェア)。
+pub fn parse_trackball_precision(block: &[u8]) -> Option<TrackballPrecision> {
+    if block.len() < M2R_TB_PREC_READ_SIZE || block[0] != M2R_TB_PREC_READ_ID {
+        return None;
+    }
+    let percent = block[1];
+    let idle_code = block[6];
+    if !(M2R_TB_PRECISION_PERCENT_MIN..=M2R_TB_PRECISION_PERCENT_MAX).contains(&percent)
+        || idle_code > M2R_TB_IDLE_CODE_MAX
+    {
+        return None;
+    }
+    Some(TrackballPrecision {
+        percent,
+        layer_mask: u32::from_le_bytes([block[2], block[3], block[4], block[5]]),
+        idle_code,
+    })
+}
+
+/// 本体が受け付ける範囲 (倍率 10〜100、マスクの bit0 = レイヤー 0 は不可) かどうかを確かめる
+pub fn validate_trackball_precision(percent: u8, layer_mask: u32) -> Result<(), String> {
+    if !(M2R_TB_PRECISION_PERCENT_MIN..=M2R_TB_PRECISION_PERCENT_MAX).contains(&percent) {
+        return Err("精密モードの倍率は 10〜100 % の範囲で指定してください。".into());
+    }
+    if layer_mask & 1 != 0 {
+        return Err("レイヤー 0 は精密モードの対象にできません。".into());
+    }
+    Ok(())
+}
+
+pub fn encode_trackball_precision(percent: u8, layer_mask: u32) -> [u8; 6] {
+    let mut buf = [0u8; 6];
+    buf[0] = M2R_TB_CMD_SET_PRECISION;
+    buf[1] = percent;
+    buf[2..6].copy_from_slice(&layer_mask.to_le_bytes());
+    buf
+}
+
+/// 動き出しの速さの符号 (0〜3) を確かめる
+pub fn validate_trackball_idle(idle_code: u8) -> Result<(), String> {
+    if idle_code > M2R_TB_IDLE_CODE_MAX {
+        return Err("動き出しの速さは 0〜3 の範囲で指定してください。".into());
+    }
+    Ok(())
+}
+
+pub fn encode_trackball_idle(idle_code: u8) -> [u8; 2] {
+    [M2R_TB_CMD_SET_IDLE, idle_code]
 }
 
 /// 本体が受け付ける範囲 (CPI 200〜3200、mul 1〜16、div 1〜64) かどうかを確かめる
@@ -2064,6 +2141,7 @@ mod tests {
                 scroll_div: 12,
                 dirty: true,
                 overridden: true,
+                precision: None,
             })
         );
 
@@ -2090,6 +2168,108 @@ mod tests {
         assert!(validate_trackball_values(1000, 1000, 0, 12).is_err());
         assert!(validate_trackball_values(1000, 1000, 17, 12).is_err());
         assert!(validate_trackball_values(1000, 1000, 1, 65).is_err());
+    }
+
+    #[test]
+    fn trackball_precision_block_parse() {
+        // エンコーダー設定 (1 レイヤー) + 0xB1 ブロック (12 bytes)
+        let mut raw = vec![1, 1];
+        raw.extend_from_slice(&100u16.to_le_bytes());
+        raw.extend_from_slice(&300u16.to_le_bytes());
+        raw.extend_from_slice(&[0x00, 0x00]);
+        raw.extend_from_slice(&[0u8; 10]);
+        raw.extend_from_slice(&[0xB1, 0x00]);
+        raw.extend_from_slice(&1200u16.to_le_bytes());
+        raw.extend_from_slice(&800u16.to_le_bytes());
+        raw.extend_from_slice(&800u16.to_le_bytes());
+        raw.extend_from_slice(&[1, 12, 0, 0]);
+
+        // 0xB2 ブロックなし (旧ファームウェア): 感度は読めて、精密モードは None
+        let old = parse_encoder_live_state(&raw).unwrap().trackball.unwrap();
+        assert_eq!(old.cpi_x, 800);
+        assert_eq!(old.precision, None);
+
+        // [0]=0xB2 [1]=percent 40 [2..5]=マスク (レイヤー 2 と 5) [6]=動き出しの速さ 2 [7]=0
+        let mut with = raw.clone();
+        with.extend_from_slice(&[0xB2, 40]);
+        with.extend_from_slice(&0x24u32.to_le_bytes());
+        with.extend_from_slice(&[2, 0]);
+        let tb = parse_encoder_live_state(&with).unwrap().trackball.unwrap();
+        assert_eq!(
+            tb.precision,
+            Some(TrackballPrecision {
+                percent: 40,
+                layer_mask: 0x24,
+                idle_code: 2
+            })
+        );
+        // 0xB1 ブロックの値は 0xB2 ブロックの有無に影響されない
+        assert_eq!((tb.cpi_x, tb.scroll_div), (800, 12));
+
+        // 上位ビット (レイヤー id 31) も欠けずに読める
+        let top = with.len() - 6;
+        with[top..top + 4].copy_from_slice(&0x8000_0004u32.to_le_bytes());
+        assert_eq!(
+            parse_encoder_live_state(&with).unwrap().trackball.unwrap().precision.unwrap().layer_mask,
+            0x8000_0004
+        );
+
+        // 途中で切れている (7 bytes) は None。感度は読める
+        let truncated = &with[..with.len() - 1];
+        let tb = parse_encoder_live_state(truncated).unwrap().trackball.unwrap();
+        assert_eq!(tb.precision, None);
+        assert_eq!(tb.cpi_x, 800);
+
+        // 識別違い・倍率の範囲外・動き出しの速さの範囲外は None
+        let at = with.len() - M2R_TB_PREC_READ_SIZE;
+        let mut bad_id = with.clone();
+        bad_id[at] = 0xB1;
+        assert_eq!(parse_encoder_live_state(&bad_id).unwrap().trackball.unwrap().precision, None);
+        for percent in [9u8, 101] {
+            let mut bad = with.clone();
+            bad[at + 1] = percent;
+            assert_eq!(parse_encoder_live_state(&bad).unwrap().trackball.unwrap().precision, None);
+        }
+        let mut bad_idle = with.clone();
+        bad_idle[at + 6] = 4;
+        assert_eq!(parse_encoder_live_state(&bad_idle).unwrap().trackball.unwrap().precision, None);
+    }
+
+    #[test]
+    fn trackball_precision_encode_and_validate() {
+        assert_eq!(
+            encode_trackball_precision(50, 0x0000_0024),
+            [M2R_TB_CMD_SET_PRECISION, 50, 0x24, 0x00, 0x00, 0x00]
+        );
+        assert_eq!(
+            encode_trackball_precision(100, 0x8000_0000),
+            [0x09, 100, 0x00, 0x00, 0x00, 0x80]
+        );
+        assert_eq!(M2R_TB_CMD_SET_PRECISION, 0x09);
+
+        // 倍率の境界: 9 は不可、10 と 100 は可、101 は不可
+        assert!(validate_trackball_precision(9, 0).is_err());
+        assert!(validate_trackball_precision(10, 0).is_ok());
+        assert!(validate_trackball_precision(100, 0).is_ok());
+        assert!(validate_trackball_precision(101, 0).is_err());
+        // マスクの bit0 (レイヤー 0) は不可。bit1 以上は可
+        assert!(validate_trackball_precision(50, 0b1).is_err());
+        assert!(validate_trackball_precision(50, 0b11).is_err());
+        assert!(validate_trackball_precision(50, 0b10).is_ok());
+        assert!(validate_trackball_precision(50, 0).is_ok());
+        assert!(validate_trackball_precision(50, 0xFFFF_FFFE).is_ok());
+    }
+
+    #[test]
+    fn trackball_idle_encode_and_validate() {
+        assert_eq!(encode_trackball_idle(0), [0x0A, 0]);
+        assert_eq!(encode_trackball_idle(3), [M2R_TB_CMD_SET_IDLE, 3]);
+        assert_eq!(M2R_TB_CMD_SET_IDLE, 0x0A);
+        for code in 0..=3 {
+            assert!(validate_trackball_idle(code).is_ok());
+        }
+        assert!(validate_trackball_idle(4).is_err());
+        assert!(validate_trackball_idle(255).is_err());
     }
 
     #[test]

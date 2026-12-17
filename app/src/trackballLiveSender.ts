@@ -8,13 +8,45 @@ export interface TrackballValues {
   scrollDiv: number;
 }
 
+/** 精密モード (対象レイヤーのビットマスクと倍率) */
+export interface PrecisionValues {
+  precisionPercent: number;
+  precisionMask: number;
+}
+
+/** 動き出しの速さ (待機中の確認間隔の上限の符号 0〜3) */
+export interface IdleValues {
+  idleCode: number;
+}
+
+/**
+ * 1 回の送信にまとめる変更。感度 (4 項目すべて)・精密モード (2 項目)・動き出しの速さ (1 項目) のうち、
+ * 変更のあったものだけを含む。送信待ちの間に複数回 push すると、項目ごとに最後の値へまとめる。
+ */
+export type TrackballChange = Partial<TrackballValues> & Partial<PrecisionValues> & Partial<IdleValues>;
+
+export function hasSensitivity(c: TrackballChange): c is TrackballValues {
+  return (
+    c.cpiX !== undefined && c.cpiY !== undefined &&
+    c.scrollMul !== undefined && c.scrollDiv !== undefined
+  );
+}
+
+export function hasPrecision(c: TrackballChange): c is PrecisionValues {
+  return c.precisionPercent !== undefined && c.precisionMask !== undefined;
+}
+
+export function hasIdle(c: TrackballChange): c is IdleValues {
+  return c.idleCode !== undefined;
+}
+
 export interface TrackballSenderOptions<R> {
   /** 本体へ書き込み、読み返した結果を返す。同時に実行するのは 1 件まで */
-  send: (values: TrackballValues) => Promise<R>;
+  send: (values: TrackballChange) => Promise<R>;
   /** 本体の NVS へ保存する。操作が止まって saveDelayMs 後に 1 回だけ呼ぶ */
   save: () => Promise<R>;
   /** 送信が成功したとき。hasNewer が true なら、さらに新しい値が送信待ちなので画面の値を戻さない */
-  onSent: (result: R, values: TrackballValues, hasNewer: boolean) => void;
+  onSent: (result: R, values: TrackballChange, hasNewer: boolean) => void;
   onSaved: (result: R) => void;
   /** 送信・保存の失敗 (未送信の値と保存は破棄済み) */
   onError: (error: unknown) => void;
@@ -26,7 +58,7 @@ export interface TrackballSenderOptions<R> {
 }
 
 export class TrackballLiveSender<R> {
-  private latest: TrackballValues | null = null;
+  private latest: TrackballChange | null = null;
   private inFlight = false;
   private saving = false;
   private lastStart = -Infinity;
@@ -60,9 +92,9 @@ export class TrackballLiveSender<R> {
   }
 
   /** 最新の値を予約する。送信間隔は throttleMs 以上あけ、最後の値は必ず送る */
-  push(values: TrackballValues): void {
+  push(values: TrackballChange): void {
     if (this.disposed) return;
-    this.latest = values;
+    this.latest = this.latest === null ? values : { ...this.latest, ...values };
     if (this.saveTimer !== null) this.clearTimer(this.saveTimer);
     this.saveTimer = this.setTimer(() => {
       this.saveTimer = null;

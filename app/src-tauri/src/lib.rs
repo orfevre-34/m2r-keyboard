@@ -1295,6 +1295,51 @@ async fn trackball_live_set(
     Ok(live)
 }
 
+fn precision_of(live: &EncoderLiveState) -> Result<&ble::TrackballPrecision, String> {
+    live.trackball
+        .as_ref()
+        .and_then(|tb| tb.precision.as_ref())
+        .ok_or_else(|| {
+            "精密モードと動き出しの速さに未対応のファームウェアです。最新ファームウェア（右）を書き込んでください。"
+                .to_string()
+        })
+}
+
+/// 精密モード (対象レイヤーと倍率) を本体の RAM へ反映し、読み返して一致を確かめる。
+/// layer_mask の bit n はレイヤー id n (ZMK Studio の id。並び順の番号ではない)
+#[tauri::command]
+async fn trackball_live_set_precision(
+    state: State<'_, Arc<AppState>>,
+    percent: u8,
+    layer_mask: u32,
+) -> Result<EncoderLiveState, String> {
+    ble::validate_trackball_precision(percent, layer_mask)?;
+    let pkt = ble::encode_trackball_precision(percent, layer_mask).to_vec();
+    write_encoder_payload(state.inner(), pkt).await?;
+    let live = read_encoder_live_inner(state.inner()).await?;
+    let p = precision_of(&live)?;
+    if (p.percent, p.layer_mask) != (percent, layer_mask) {
+        return Err("精密モードの反映を本体で確認できません。".into());
+    }
+    Ok(live)
+}
+
+/// 動き出しの速さ (待機中の確認間隔の上限の符号 0〜3) を本体へ反映し、読み返して一致を確かめる
+#[tauri::command]
+async fn trackball_live_set_idle(
+    state: State<'_, Arc<AppState>>,
+    idle_code: u8,
+) -> Result<EncoderLiveState, String> {
+    ble::validate_trackball_idle(idle_code)?;
+    let pkt = ble::encode_trackball_idle(idle_code).to_vec();
+    write_encoder_payload(state.inner(), pkt).await?;
+    let live = read_encoder_live_inner(state.inner()).await?;
+    if precision_of(&live)?.idle_code != idle_code {
+        return Err("動き出しの速さの反映を本体で確認できません。".into());
+    }
+    Ok(live)
+}
+
 /// 現在の感度を本体の NVS へ保存し、未保存の印が消えるまで短い間隔で読み直す
 #[tauri::command]
 async fn trackball_live_save(state: State<'_, Arc<AppState>>) -> Result<EncoderLiveState, String> {
@@ -1309,7 +1354,8 @@ async fn trackball_live_save(state: State<'_, Arc<AppState>>) -> Result<EncoderL
     Err("トラックボール感度の本体への保存を確認できません。".into())
 }
 
-/// 上書きを消して、ファームウェアの既定値へ戻す (本体の NVS からも削除)
+/// 上書きを消して、ファームウェアの既定値へ戻す (本体の NVS からも削除)。
+/// 精密モード (対象レイヤー 0 件・倍率 50 %) と動き出しの速さ (500 ms) も既定値に戻る
 #[tauri::command]
 async fn trackball_live_reset(state: State<'_, Arc<AppState>>) -> Result<EncoderLiveState, String> {
     write_encoder_payload(state.inner(), vec![ble::M2R_TB_CMD_RESET]).await?;
@@ -1317,6 +1363,11 @@ async fn trackball_live_reset(state: State<'_, Arc<AppState>>) -> Result<Encoder
     let tb = trackball_of(&live)?;
     if tb.overridden || tb.dirty {
         return Err("トラックボール感度を既定値へ戻せたか確認できません。".into());
+    }
+    if let Some(p) = &tb.precision {
+        if p.layer_mask != 0 || p.percent != 50 || p.idle_code != 0 {
+            return Err("精密モードと動き出しの速さを既定値へ戻せたか確認できません。".into());
+        }
     }
     Ok(live)
 }
@@ -1851,6 +1902,8 @@ pub fn run() {
             encoder_live_save,
             encoder_live_reset,
             trackball_live_set,
+            trackball_live_set_precision,
+            trackball_live_set_idle,
             trackball_live_save,
             trackball_live_reset,
             studio_connect,

@@ -595,6 +595,8 @@ int m2r_encoder_handle_write(const uint8_t *data, size_t len) {
     }
 
     case M2R_TB_CMD_SET:
+    case M2R_TB_CMD_SET_PRECISION:
+    case M2R_TB_CMD_SET_IDLE:
     case M2R_TB_CMD_SAVE:
     case M2R_TB_CMD_RESET:
         return m2r_trackball_handle_write(data, len);

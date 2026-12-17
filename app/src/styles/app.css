@@ -379,7 +379,12 @@ select {
   flex-shrink: 0;
 }
 
-.segment-btn:hover:not(.active) {
+.segment-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.segment-btn:hover:not(.active):not(:disabled) {
   color: var(--ink);
 }
 
@@ -1385,6 +1390,17 @@ button.status-chip:hover {
 .layer-chip:hover:not(.active) {
   border-color: var(--border-strong);
   color: var(--ink);
+}
+
+.layer-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.layer-chip-note {
+  margin-left: 2px;
+  font-size: 11px;
+  color: var(--ink-muted);
 }
 
 .layer-chip.active {

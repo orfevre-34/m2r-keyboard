@@ -68,6 +68,18 @@ export interface TrackballLiveState {
   dirty: boolean;
   /** ファームウェアの既定値ではなくライブ設定の値を使っている */
   overridden: boolean;
+  /** 精密モードと動き出しの速さ。対応していないファームウェアでは null */
+  precision?: TrackballPrecision | null;
+}
+
+/** 精密モード (指定レイヤーが有効な間だけカーソルを遅くする) と動き出しの速さ */
+export interface TrackballPrecision {
+  /** 精密モード中の倍率 (パーセント、10〜100) */
+  percent: number;
+  /** 精密モードにするレイヤー id のビットマスク (bit n = レイヤー id n。0 なら無効) */
+  layerMask: number;
+  /** 待機中のセンサー確認間隔の上限の符号 (0=500 ms, 1=100, 2=40, 3=20) */
+  idleCode: number;
 }
 
 export interface EncoderLiveState {
