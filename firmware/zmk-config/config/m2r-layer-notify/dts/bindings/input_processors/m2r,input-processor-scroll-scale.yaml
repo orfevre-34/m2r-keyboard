@@ -1,0 +1,8 @@
+# Copyright (c) 2026 M2R Keyboard
+# SPDX-License-Identifier: MIT
+
+description: M2R scroll scale input processor (param1=default multiplier, param2=default divisor; BLE live override)
+
+compatible: "m2r,input-processor-scroll-scale"
+
+include: ip_two_param.yaml

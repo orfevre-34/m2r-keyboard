@@ -58,10 +58,32 @@ pub struct EncoderLiveLayerState {
     pub ccw_keycode: u32,
 }
 
+/// キーボード本体のトラックボール感度 (7d2e0004 の追加ペイロード)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackballLiveState {
+    /// センサーの CPI (DT の cpi)
+    pub sensor_cpi: u16,
+    /// 水平 (X) の実効 CPI
+    pub cpi_x: u16,
+    /// 垂直 (Y) の実効 CPI
+    pub cpi_y: u16,
+    /// ボールスクロールの倍率 (mul / div)
+    pub scroll_mul: u8,
+    pub scroll_div: u8,
+    /// 本体の NVS に保存していない変更がある
+    pub dirty: bool,
+    /// ファームウェアの既定値ではなく、ライブ設定の値を使っている
+    pub overridden: bool,
+}
+
 /// キーボード本体のエンコーダーライブ設定スナップショット
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct EncoderLiveState {
+    /// ファームウェアが対応していなければ None
+    #[serde(default)]
+    pub trackball: Option<TrackballLiveState>,
     pub automouse: Option<(u8, bool)>,
     pub available: bool,
     pub dirty: bool,
@@ -203,6 +225,15 @@ pub const M2R_ENC_CMD_SET_LAYER: u8 = 0x01;
 pub const M2R_ENC_CMD_SET_SPEEDS: u8 = 0x02;
 pub const M2R_ENC_CMD_SAVE: u8 = 0x03;
 pub const M2R_ENC_CMD_RESET: u8 = 0x04;
+/// トラックボール感度: [0x06, x u16 LE, y u16 LE, mul, div] を RAM へ反映
+pub const M2R_TB_CMD_SET: u8 = 0x06;
+/// トラックボール感度を本体の NVS へ保存
+pub const M2R_TB_CMD_SAVE: u8 = 0x07;
+/// トラックボール感度の上書きを消して、ファームウェアの既定値へ戻す
+pub const M2R_TB_CMD_RESET: u8 = 0x08;
+/// 7d2e0004 の追加ペイロードの識別バイトと長さ
+pub const M2R_TB_READ_ID: u8 = 0xB1;
+pub const M2R_TB_READ_SIZE: usize = 12;
 
 pub const M2R_HOST_OS_CMD_SET_BT_SLOT: u8 = 0x01;
 pub const M2R_HOST_OS_CMD_SET_USB: u8 = 0x02;
@@ -419,6 +450,7 @@ pub fn parse_encoder_live_state(bytes: &[u8]) -> Option<EncoderLiveState> {
     }
 
     Some(EncoderLiveState {
+        trackball: parse_trackball_live_state(&bytes[8 + layer_count * 10..]),
         automouse: (bytes[7] & 0x80 != 0).then_some((bytes[7] & 31, bytes[7] & 0x40 != 0)),
         available: true,
         dirty,
@@ -426,6 +458,49 @@ pub fn parse_encoder_live_state(bytes: &[u8]) -> Option<EncoderLiveState> {
         scroll_fast,
         layers,
     })
+}
+
+/// エンコーダー設定の直後に付くトラックボール感度 (12 bytes) をパースする。
+/// 追加バイトがない・識別が違うときは None (対応していないファームウェア)。
+pub fn parse_trackball_live_state(extra: &[u8]) -> Option<TrackballLiveState> {
+    if extra.len() < M2R_TB_READ_SIZE || extra[0] != M2R_TB_READ_ID {
+        return None;
+    }
+    Some(TrackballLiveState {
+        dirty: extra[1] & 0x01 != 0,
+        overridden: extra[1] & 0x02 != 0,
+        sensor_cpi: u16::from_le_bytes([extra[2], extra[3]]),
+        cpi_x: u16::from_le_bytes([extra[4], extra[5]]),
+        cpi_y: u16::from_le_bytes([extra[6], extra[7]]),
+        scroll_mul: extra[8],
+        scroll_div: extra[9],
+    })
+}
+
+/// 本体が受け付ける範囲 (CPI 200〜3200、mul 1〜16、div 1〜64) かどうかを確かめる
+pub fn validate_trackball_values(
+    cpi_x: u16,
+    cpi_y: u16,
+    scroll_mul: u8,
+    scroll_div: u8,
+) -> Result<(), String> {
+    if !(200..=3200).contains(&cpi_x) || !(200..=3200).contains(&cpi_y) {
+        return Err("CPI は 200〜3200 の範囲で指定してください。".into());
+    }
+    if !(1..=16).contains(&scroll_mul) || !(1..=64).contains(&scroll_div) {
+        return Err("スクロール倍率は mul 1〜16、div 1〜64 の範囲で指定してください。".into());
+    }
+    Ok(())
+}
+
+pub fn encode_trackball_set(cpi_x: u16, cpi_y: u16, scroll_mul: u8, scroll_div: u8) -> [u8; 7] {
+    let mut buf = [0u8; 7];
+    buf[0] = M2R_TB_CMD_SET;
+    buf[1..3].copy_from_slice(&cpi_x.to_le_bytes());
+    buf[3..5].copy_from_slice(&cpi_y.to_le_bytes());
+    buf[5] = scroll_mul;
+    buf[6] = scroll_div;
+    buf
 }
 
 pub fn encode_encoder_set_layer(
@@ -1955,6 +2030,66 @@ mod tests {
         assert_eq!(pkt_spd[0], M2R_ENC_CMD_SET_SPEEDS);
         assert_eq!(u16::from_le_bytes([pkt_spd[1], pkt_spd[2]]), 150);
         assert_eq!(u16::from_le_bytes([pkt_spd[3], pkt_spd[4]]), 420);
+    }
+
+    #[test]
+    fn trackball_live_payload_parse_and_encode() {
+        // エンコーダー設定 (2 レイヤー) の直後に 12 bytes
+        let mut raw = vec![1, 2];
+        raw.extend_from_slice(&100u16.to_le_bytes());
+        raw.extend_from_slice(&300u16.to_le_bytes());
+        raw.extend_from_slice(&[0x00, 0x00]);
+        raw.extend_from_slice(&[0u8; 20]);
+        // 追加バイトなし (旧ファームウェア) は None
+        let old = parse_encoder_live_state(&raw).expect("old payload");
+        assert_eq!(old.trackball, None);
+
+        // [0]=識別 [1]=flags(未保存|上書き) [2..3]=センサー 1200 [4..5]=800 [6..7]=1100 [8]=1 [9]=12
+        let mut with = raw.clone();
+        with.extend_from_slice(&[0xB1, 0x03]);
+        with.extend_from_slice(&1200u16.to_le_bytes());
+        with.extend_from_slice(&800u16.to_le_bytes());
+        with.extend_from_slice(&1100u16.to_le_bytes());
+        with.extend_from_slice(&[1, 12, 0, 0]);
+        let parsed = parse_encoder_live_state(&with).expect("new payload");
+        assert_eq!(parsed.scroll_normal, 100);
+        assert_eq!(parsed.layers.len(), 2);
+        assert_eq!(
+            parsed.trackball,
+            Some(TrackballLiveState {
+                sensor_cpi: 1200,
+                cpi_x: 800,
+                cpi_y: 1100,
+                scroll_mul: 1,
+                scroll_div: 12,
+                dirty: true,
+                overridden: true,
+            })
+        );
+
+        // フラグ 0 は未保存でも上書きでもない
+        with[8 + 2 * 10 + 1] = 0x00;
+        let flags0 = parse_encoder_live_state(&with).unwrap().trackball.unwrap();
+        assert!(!flags0.dirty && !flags0.overridden);
+        // 識別が違う・12 バイトに満たないときは None
+        with[8 + 2 * 10] = 0xB2;
+        assert_eq!(parse_encoder_live_state(&with).unwrap().trackball, None);
+        with[8 + 2 * 10] = 0xB1;
+        with.truncate(with.len() - 1);
+        assert_eq!(parse_encoder_live_state(&with).unwrap().trackball, None);
+
+        assert_eq!(
+            encode_trackball_set(800, 1100, 1, 12),
+            [M2R_TB_CMD_SET, 0x20, 0x03, 0x4c, 0x04, 1, 12]
+        );
+        assert_eq!(M2R_TB_CMD_SAVE, 0x07);
+        assert_eq!(M2R_TB_CMD_RESET, 0x08);
+        assert!(validate_trackball_values(200, 3200, 1, 64).is_ok());
+        assert!(validate_trackball_values(199, 1000, 1, 12).is_err());
+        assert!(validate_trackball_values(1000, 3201, 1, 12).is_err());
+        assert!(validate_trackball_values(1000, 1000, 0, 12).is_err());
+        assert!(validate_trackball_values(1000, 1000, 17, 12).is_err());
+        assert!(validate_trackball_values(1000, 1000, 1, 65).is_err());
     }
 
     #[test]

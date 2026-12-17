@@ -1266,6 +1266,61 @@ async fn encoder_live_save(state: State<'_, Arc<AppState>>) -> Result<EncoderLiv
     read_encoder_live_inner(state.inner()).await
 }
 
+// ---------- Trackball Sensitivity BLE Live Control Commands ----------
+
+fn trackball_of(live: &EncoderLiveState) -> Result<&ble::TrackballLiveState, String> {
+    live.trackball.as_ref().ok_or_else(|| {
+        "トラックボール感度のライブ変更に未対応のファームウェアです。最新ファームウェア（右）を書き込んでください。"
+            .to_string()
+    })
+}
+
+/// 感度を本体の RAM へ反映し、読み返して一致を確かめる
+#[tauri::command]
+async fn trackball_live_set(
+    state: State<'_, Arc<AppState>>,
+    cpi_x: u16,
+    cpi_y: u16,
+    scroll_mul: u8,
+    scroll_div: u8,
+) -> Result<EncoderLiveState, String> {
+    ble::validate_trackball_values(cpi_x, cpi_y, scroll_mul, scroll_div)?;
+    let pkt = ble::encode_trackball_set(cpi_x, cpi_y, scroll_mul, scroll_div).to_vec();
+    write_encoder_payload(state.inner(), pkt).await?;
+    let live = read_encoder_live_inner(state.inner()).await?;
+    let tb = trackball_of(&live)?;
+    if (tb.cpi_x, tb.cpi_y, tb.scroll_mul, tb.scroll_div) != (cpi_x, cpi_y, scroll_mul, scroll_div) {
+        return Err("トラックボール感度の反映を本体で確認できません。".into());
+    }
+    Ok(live)
+}
+
+/// 現在の感度を本体の NVS へ保存し、未保存の印が消えるまで短い間隔で読み直す
+#[tauri::command]
+async fn trackball_live_save(state: State<'_, Arc<AppState>>) -> Result<EncoderLiveState, String> {
+    write_encoder_payload(state.inner(), vec![ble::M2R_TB_CMD_SAVE]).await?;
+    for _ in 0..8 {
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        let live = read_encoder_live_inner(state.inner()).await?;
+        if !trackball_of(&live)?.dirty {
+            return Ok(live);
+        }
+    }
+    Err("トラックボール感度の本体への保存を確認できません。".into())
+}
+
+/// 上書きを消して、ファームウェアの既定値へ戻す (本体の NVS からも削除)
+#[tauri::command]
+async fn trackball_live_reset(state: State<'_, Arc<AppState>>) -> Result<EncoderLiveState, String> {
+    write_encoder_payload(state.inner(), vec![ble::M2R_TB_CMD_RESET]).await?;
+    let live = read_encoder_live_inner(state.inner()).await?;
+    let tb = trackball_of(&live)?;
+    if tb.overridden || tb.dirty {
+        return Err("トラックボール感度を既定値へ戻せたか確認できません。".into());
+    }
+    Ok(live)
+}
+
 #[tauri::command]
 async fn encoder_live_reset(state: State<'_, Arc<AppState>>) -> Result<EncoderLiveState, String> {
     write_encoder_payload(state.inner(), vec![ble::M2R_ENC_CMD_RESET]).await?;
@@ -1486,7 +1541,18 @@ async fn build_firmware(
         *b = true;
     }
     let root = PathBuf::from(state.settings.lock().unwrap().zmk_config_path.clone());
-    let res = flasher::run_build(app, root, shields).await;
+    // ビルド中フラグは、準備に失敗したときも必ず戻す
+    let res = async {
+        // 設定が変更されていなくても、内蔵モジュールの同期・キーマップの修復・overlay の移行を行う。
+        // 失敗したらビルドを始めない。
+        let prepare_root = root.clone();
+        tokio::task::spawn_blocking(move || zmk_config::prepare_for_build(&prepare_root))
+            .await
+            .map_err(|e| format!("ビルド前の準備に失敗しました: {e}"))?
+            .map_err(|e| format!("ビルド前の準備に失敗したため、ビルドを開始しません: {e}"))?;
+        flasher::run_build(app, root, shields).await
+    }
+    .await;
     *state.building.lock().unwrap() = false;
     res
 }
@@ -1784,6 +1850,9 @@ pub fn run() {
             encoder_live_set_speeds,
             encoder_live_save,
             encoder_live_reset,
+            trackball_live_set,
+            trackball_live_save,
+            trackball_live_reset,
             studio_connect,
             studio_refresh,
             studio_set_binding,

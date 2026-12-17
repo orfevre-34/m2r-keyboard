@@ -1,0 +1,8 @@
+# Copyright (c) 2026 M2R Keyboard
+# SPDX-License-Identifier: MIT
+
+description: M2R cursor scale input processor (param1=default effective X CPI, param2=default effective Y CPI; BLE live override)
+
+compatible: "m2r,input-processor-cursor-scale"
+
+include: ip_two_param.yaml

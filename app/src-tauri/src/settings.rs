@@ -84,6 +84,26 @@ const ZMK_TEMPLATE_FILES: &[(&str, &str)] = &[
         ),
     ),
     (
+        "config/m2r-layer-notify/dts/bindings/input_processors/m2r,input-processor-cursor-scale.yaml",
+        include_str!(
+            "../../../firmware/zmk-config/config/m2r-layer-notify/dts/bindings/input_processors/m2r,input-processor-cursor-scale.yaml"
+        ),
+    ),
+    (
+        "config/m2r-layer-notify/dts/bindings/input_processors/m2r,input-processor-scroll-scale.yaml",
+        include_str!(
+            "../../../firmware/zmk-config/config/m2r-layer-notify/dts/bindings/input_processors/m2r,input-processor-scroll-scale.yaml"
+        ),
+    ),
+    (
+        "config/m2r-layer-notify/src/m2r_trackball.h",
+        include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_trackball.h"),
+    ),
+    (
+        "config/m2r-layer-notify/src/m2r_trackball.c",
+        include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_trackball.c"),
+    ),
+    (
         "config/m2r-layer-notify/src/m2r_host_os.h",
         include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_host_os.h"),
     ),
@@ -485,6 +505,32 @@ mod tests {
         assert!(parse_settings(&data.to_string()).unwrap().start_hidden);
         data["startHidden"] = false.into();
         assert!(!parse_settings(&data.to_string()).unwrap().start_hidden);
+    }
+
+    /// firmware/zmk-config の config/ 以下のファイルがすべて ZMK_TEMPLATE_FILES に入っていること。
+    /// 漏れると、インストール版 (リポジトリなし) でビルドに必要なファイルが足りなくなる。
+    #[test]
+    fn template_files_cover_every_file_under_config() {
+        fn collect(dir: &Path, base: &Path, out: &mut Vec<String>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    collect(&path, base, out);
+                } else {
+                    let rel = path.strip_prefix(base).unwrap();
+                    out.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../firmware/zmk-config");
+        let mut actual = Vec::new();
+        collect(&base.join("config"), &base, &mut actual);
+        actual.push("build.ps1".to_string());
+        actual.push("build.yaml".to_string());
+        let mut listed: Vec<String> = ZMK_TEMPLATE_FILES.iter().map(|(rel, _)| rel.to_string()).collect();
+        actual.sort();
+        listed.sort();
+        assert_eq!(listed, actual);
     }
 
     #[test]

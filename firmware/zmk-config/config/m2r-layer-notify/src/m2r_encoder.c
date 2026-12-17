@@ -1,5 +1,7 @@
 /*
  * M2R 動的ロータリーエンコーダー制御モジュール。
+ * (7d2e0004 の Write 0x06〜0x08 とトラックボール感度の追加ペイロードは m2r_trackball.c が担当し、
+ *  ここから呼び出します)
  *
  * 機能:
  *   1. Alt 保持型ウィンドウスイッチャー (Layer 保持中は LALT を維持し、回転で Tab / Shift+Tab、
@@ -524,7 +526,8 @@ size_t m2r_encoder_serialize_state(uint8_t *buf, size_t max_len) {
     }
     k_mutex_unlock(&enc_mutex);
 
-    return total;
+    /* 既存部分のバイト列は変えず、直後にトラックボール感度を追加する (対応しない構成では 0 バイト) */
+    return total + m2r_trackball_serialize(&buf[total], max_len - total);
 }
 
 int m2r_encoder_handle_write(const uint8_t *data, size_t len) {
@@ -590,6 +593,11 @@ int m2r_encoder_handle_write(const uint8_t *data, size_t len) {
         k_mutex_unlock(&enc_mutex);
         return 0;
     }
+
+    case M2R_TB_CMD_SET:
+    case M2R_TB_CMD_SAVE:
+    case M2R_TB_CMD_RESET:
+        return m2r_trackball_handle_write(data, len);
 
     case M2R_ENC_CMD_SAVE:
         k_mutex_lock(&enc_mutex, K_FOREVER);

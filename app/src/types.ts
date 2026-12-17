@@ -57,7 +57,21 @@ export interface EncoderLiveLayerState {
   ccwKeycode: number;
 }
 
+/** 本体のトラックボール感度 (BLE ライブ変更)。未対応のファームウェアでは null */
+export interface TrackballLiveState {
+  sensorCpi: number;
+  cpiX: number;
+  cpiY: number;
+  scrollMul: number;
+  scrollDiv: number;
+  /** 本体に保存していない変更がある */
+  dirty: boolean;
+  /** ファームウェアの既定値ではなくライブ設定の値を使っている */
+  overridden: boolean;
+}
+
 export interface EncoderLiveState {
+  trackball?: TrackballLiveState | null;
   automouse: [number, boolean] | null;
   available: boolean;
   dirty: boolean;

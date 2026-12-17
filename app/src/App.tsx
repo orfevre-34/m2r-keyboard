@@ -38,6 +38,7 @@ import { KeymapView } from "./views/KeymapView";
 import { MacroView } from "./views/MacroView";
 import {
   liveLayerToSensorBinding,
+  isStudioBindingExact,
   remapLayerBinding,
   resolveStudioBinding,
   sensorBindingToLivePayload,
@@ -46,6 +47,7 @@ import {
 import { M2rIcon } from "./components/M2rIcon";
 import { BatteryView } from "./views/BatteryView";
 import { TrackballView } from "./views/TrackballView";
+import { TrackballLiveSender, type TrackballValues } from "./trackballLiveSender";
 import { EncoderView } from "./views/EncoderView";
 import { LedView } from "./views/LedView";
 import { WidgetView } from "./views/WidgetView";
@@ -185,8 +187,20 @@ export function App() {
   const [studioDirty, setStudioDirty] = useState(false);
   const autoConnected = useRef("");
   const [studioBusy, setStudioBusy] = useState(false);
-  const [encoderLive, setEncoderLive] = useState<EncoderLiveState | null>(null);
+  const [encoderLive, setEncoderLiveRaw] = useState<EncoderLiveState | null>(null);
   const [encoderLiveBusy, setEncoderLiveBusy] = useState(false);
+  // トラックボール感度のライブ変更: 操作中の値 (draft) は本体の応答とは別に持ち、スライダーを戻さない
+  const trackballSenderRef = useRef<TrackballLiveSender<EncoderLiveState> | null>(null);
+  const [trackballDraft, setTrackballDraft] = useState<TrackballValues | null>(null);
+  const [trackballResetting, setTrackballResetting] = useState(false);
+  // 他のエンコーダー操作の応答は、感度の送信中・保存待ちのあいだ古い感度で表示を上書きしない
+  const setEncoderLive = useCallback((live: EncoderLiveState | null) => {
+    setEncoderLiveRaw((prev) =>
+      live && prev?.trackball && trackballSenderRef.current?.busy
+        ? { ...live, trackball: prev.trackball }
+        : live
+    );
+  }, []);
   const [keymapFocusReq, setKeymapFocusReq] = useState<{
     layer: number;
     key: number;
@@ -658,9 +672,9 @@ export function App() {
         const current = studioSnapshotToKeymapLayers(studio, before, bundle.macros);
         const changes: { layerId: number; keyPosition: number; binding: StudioLayer["bindings"][number] }[] = [];
         before = before.map((l, i) => i === edit.remove ? l : { ...l, bindings: l.bindings.map((code, k) => {
-          const ref = code.trim().match(/^&(lt|mo|to|tog|tg|sl)\s+(\d+)\b(?:\s+(.+))?/);
+          const ref = code.trim().match(/^&(lt_desk_gesture|lt|mo|to|tog|tg|sl)\s+(\d+)\b(?:\s+(.+))?/);
           const original = current[i].bindings[k];
-          if (original !== code && Number(original.match(/^&(?:lt|mo|to|tog|tg|sl)\s+(\d+)/)?.[1]) === edit.remove) {
+          if (original !== code && Number(original.match(/^&(?:lt_desk_gesture|lt|mo|to|tog|tg|sl)\s+(\d+)/)?.[1]) === edit.remove) {
             throw new Error("先にキー変更を本体へ保存してください");
           }
           if (!ref || Number(ref[2]) !== edit.remove) return code;
@@ -734,13 +748,19 @@ export function App() {
           const keyCount = Math.min(uiLayer.bindings.length, stLayer.bindings.length);
           for (let ki = 0; ki < keyCount; ki++) {
             const code = uiLayer.bindings[ki];
-            if (code === current[li].bindings[ki]) continue;
+            // 本体の binding を記述へ戻せないキーは、current が画面の値のままになります。
+            // その場合は画面の値が変換でき、本体と異なるときだけ編集済みとして送ります。
+            const exact = isStudioBindingExact(
+              stLayer.bindings[ki], studio.behaviors, studio.layers, bundle.macros
+            );
+            if (exact && code === current[li].bindings[ki]) continue;
             const resolved = resolveStudioBinding(
               code,
               studio.behaviors,
               studio.layers,
               bundle.macros
             );
+            if (!resolved.ok && !exact) continue;
             if (!resolved.ok) {
               skippedCodes.push(code);
               continue;
@@ -848,6 +868,78 @@ export function App() {
       cancelled = true;
     };
   }, [status.connected, status.encoderLiveAvailable, status.deviceId]);
+
+  // トラックボール感度の送信は機器ごとに 1 つ。切断・機器の切り替え・画面終了で未送信の値を破棄する
+  const deviceIdRef = useRef(status.deviceId);
+  deviceIdRef.current = status.deviceId;
+  useEffect(() => {
+    if (!status.connected || !status.encoderLiveAvailable) return;
+    const deviceId = status.deviceId;
+    const sender = new TrackballLiveSender<EncoderLiveState>({
+      send: (v) =>
+        deviceIdRef.current !== deviceId
+          ? Promise.reject(new Error("接続先が変わったため、感度の送信を中止しました"))
+          : invoke<EncoderLiveState>("trackball_live_set", {
+              cpiX: v.cpiX,
+              cpiY: v.cpiY,
+              scrollMul: v.scrollMul,
+              scrollDiv: v.scrollDiv,
+            }),
+      save: () =>
+        deviceIdRef.current !== deviceId
+          ? Promise.reject(new Error("接続先が変わったため、感度の保存を中止しました"))
+          : invoke<EncoderLiveState>("trackball_live_save"),
+      onSent: (live, _values, hasNewer) => {
+        setEncoderLiveRaw(live);
+        if (!hasNewer) setTrackballDraft(null);
+      },
+      onSaved: (live) => setEncoderLiveRaw(live),
+      onError: (e) => {
+        setTrackballDraft(null);
+        notify(`トラックボール感度エラー: ${String(e)}`);
+        invoke<EncoderLiveState>("encoder_live_read")
+          .then((live) => {
+            if (trackballSenderRef.current === sender) setEncoderLiveRaw(live);
+          })
+          .catch(() => {});
+      },
+    });
+    trackballSenderRef.current = sender;
+    return () => {
+      sender.dispose();
+      if (trackballSenderRef.current === sender) trackballSenderRef.current = null;
+      setTrackballDraft(null);
+    };
+  }, [status.connected, status.encoderLiveAvailable, status.deviceId, notify]);
+
+  // トラックボール画面を離れたら、待たずに最後の値を送って保存する
+  useEffect(() => {
+    if (tab !== "trackball") trackballSenderRef.current?.flush();
+  }, [tab]);
+
+  const handleTrackballLiveChange = (values: TrackballValues) => {
+    if (trackballResetting) return;
+    setTrackballDraft(values);
+    trackballSenderRef.current?.push(values);
+  };
+
+  const handleTrackballLiveReset = async () => {
+    const sender = trackballSenderRef.current;
+    if (!sender || trackballResetting) return;
+    setTrackballResetting(true);
+    sender.discard();
+    setTrackballDraft(null);
+    try {
+      await sender.whenIdle();
+      const live = await invoke<EncoderLiveState>("trackball_live_reset");
+      if (trackballSenderRef.current === sender) setEncoderLiveRaw(live);
+      notify("トラックボール感度を既定値に戻しました");
+    } catch (e) {
+      notify(`トラックボール感度のリセットエラー: ${String(e)}`);
+    } finally {
+      setTrackballResetting(false);
+    }
+  };
 
   const handleEncoderLivePull = async () => {
     setEncoderLiveBusy(true);
@@ -1311,17 +1403,44 @@ export function App() {
 
           {tab === "trackball" && bundle && (
             <TrackballView
-              config={encoderLive?.automouse ? {
-                ...bundle.trackball, automouseEnabled: encoderLive.automouse[1],
-              } : bundle.trackball}
+              config={(() => {
+                const tb = encoderLive?.trackball ?? null;
+                const v = tb ? (trackballDraft ?? {
+                  cpiX: tb.cpiX, cpiY: tb.cpiY, scrollMul: tb.scrollMul, scrollDiv: tb.scrollDiv,
+                }) : null;
+                return {
+                  ...bundle.trackball,
+                  ...(encoderLive?.automouse ? { automouseEnabled: encoderLive.automouse[1] } : {}),
+                  ...(tb && v ? {
+                    cpi: tb.sensorCpi, cpiX: v.cpiX, cpiY: v.cpiY,
+                    scrollScaleMul: v.scrollMul, scrollScaleDiv: v.scrollDiv,
+                  } : {}),
+                };
+              })()}
+              live={encoderLive?.trackball ? {
+                sensorCpi: encoderLive.trackball.sensorCpi,
+                busy: trackballResetting,
+                onChange: handleTrackballLiveChange,
+                onReset: handleTrackballLiveReset,
+              } : undefined}
               onLiveMouse={encoderLive?.automouse ? setLiveMouse : undefined}
               layers={bundle.layers}
               hostOs={status.hostOs}
               hostOsBusy={btBusy}
               dirty={dirty}
               onChange={(trackball) => {
-                setBundle({ ...bundle, trackball: encoderLive?.automouse
-                  ? { ...trackball, automouseEnabled: bundle.trackball.automouseEnabled } : trackball });
+                // 本体で即時反映している項目は、ファイル側の値・未保存フラグを変えない
+                const file = bundle.trackball;
+                let next = trackball;
+                if (encoderLive?.automouse) next = { ...next, automouseEnabled: file.automouseEnabled };
+                if (encoderLive?.trackball) {
+                  next = {
+                    ...next,
+                    cpi: file.cpi, cpiX: file.cpiX, cpiY: file.cpiY,
+                    scrollScaleMul: file.scrollScaleMul, scrollScaleDiv: file.scrollScaleDiv,
+                  };
+                }
+                setBundle({ ...bundle, trackball: next });
                 setDirty(true);
               }}
               onSaveConfig={handleSaveConfig}

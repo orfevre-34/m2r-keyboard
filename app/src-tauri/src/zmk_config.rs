@@ -645,6 +645,147 @@ pub fn update_keymap_preserving_preamble(
     }
 }
 
+/// DT のノード名 (`label: node_name {`) で定義された behavior の、キーマップから見た性質
+struct RenamedBehavior {
+    label: String,
+    /// `#binding-cells` の値 (キーに置ける behavior だけ)
+    binding_cells: Option<usize>,
+    /// `#sensor-binding-cells` を持つ (ロータリーエンコーダー専用)
+    is_sensor: bool,
+}
+
+/// 文字列中のコメントを除き、空白で区切ったトークンのバイト範囲を返す
+fn bindings_tokens(content: &str, base: usize) -> Vec<(usize, usize)> {
+    let bytes = content.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_whitespace() {
+            i += 1;
+        } else if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i = content[i + 2..]
+                .find("*/")
+                .map(|n| i + 2 + n + 2)
+                .unwrap_or(bytes.len());
+        } else if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            i = content[i..].find('\n').map(|n| i + n).unwrap_or(bytes.len());
+        } else {
+            let start = i;
+            while i < bytes.len()
+                && !bytes[i].is_ascii_whitespace()
+                && !(bytes[i] == b'/' && matches!(bytes.get(i + 1), Some(b'*') | Some(b'/')))
+            {
+                i += 1;
+            }
+            out.push((base + start, base + i));
+        }
+    }
+    out
+}
+
+/// 存在しない DT ラベルを参照している既存のキーマップを直します。
+///
+/// 旧バージョンは display-name のない behavior を Studio が返すノード名のまま書き込み、
+/// `undefined node label` でビルドが失敗していました。`keymap {}` 内の `bindings = <...>` で、
+/// ファイル内の `label: node {` のノード名を参照している binding だけを置き換えます。
+///   - `#binding-cells` が 0 → `&label`
+///   - `#binding-cells` が 1 以上で引数が足りない → `&trans` (足りていれば `&label` と引数)
+///   - `#sensor-binding-cells` を持つ (キーには置けない) → `&trans`
+/// それ以外の部分は、改行コードを含めて 1 バイトも変えません。
+pub fn repair_keymap_binding_labels(text: &str) -> String {
+    let re_def = Regex::new(r"([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([A-Za-z_][A-Za-z0-9_]*)\s*\{").unwrap();
+    let re_cells = Regex::new(r"#binding-cells\s*=\s*<\s*(\d+)\s*>").unwrap();
+    let re_sensor = Regex::new(r"#sensor-binding-cells\s*=\s*<\s*\d+\s*>").unwrap();
+
+    let mut renamed: std::collections::HashMap<String, RenamedBehavior> =
+        std::collections::HashMap::new();
+    for cap in re_def.captures_iter(text) {
+        let (label, node) = (&cap[1], &cap[2]);
+        if label == node {
+            continue;
+        }
+        let body_start = cap.get(0).unwrap().end();
+        let mut depth = 1i32;
+        let mut body_end = text.len();
+        for (i, b) in text.as_bytes()[body_start..].iter().enumerate() {
+            match b {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        body_end = body_start + i;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let body = &text[body_start..body_end];
+        let binding_cells = re_cells
+            .captures(body)
+            .and_then(|c| c[1].parse::<usize>().ok());
+        let is_sensor = re_sensor.is_match(body);
+        if binding_cells.is_some() || is_sensor {
+            renamed.insert(
+                node.to_string(),
+                RenamedBehavior {
+                    label: label.to_string(),
+                    binding_cells,
+                    is_sensor,
+                },
+            );
+        }
+    }
+    if renamed.is_empty() {
+        return text.to_string();
+    }
+
+    let Some((km_start, km_end)) = find_named_block_span(text, "keymap") else {
+        return text.to_string();
+    };
+    // `sensor-bindings` を除くため、直前が識別子の文字・ハイフンでない `bindings` だけを対象にします
+    let re_bindings = Regex::new(r"(^|[^A-Za-z0-9_\-])bindings\s*=\s*<([^>]*)>").unwrap();
+    let keymap_body = &text[km_start..km_end];
+
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    for cap in re_bindings.captures_iter(keymap_body) {
+        let content = cap.get(2).unwrap();
+        let base = km_start + content.start();
+        let tokens = bindings_tokens(content.as_str(), base);
+        // `&name` で始まるトークンから、次の `&` までを 1 つの binding とみなす
+        let mut groups: Vec<Vec<(usize, usize)>> = Vec::new();
+        for tok in tokens {
+            if text[tok.0..tok.1].starts_with('&') {
+                groups.push(vec![tok]);
+            } else if let Some(last) = groups.last_mut() {
+                last.push(tok);
+            }
+        }
+        for group in groups {
+            let (r_start, r_end) = group[0];
+            let Some(def) = renamed.get(&text[r_start + 1..r_end]) else {
+                continue;
+            };
+            let arg_count = group.len() - 1;
+            let whole_end = group[group.len() - 1].1;
+            match def.binding_cells {
+                Some(cells) if arg_count >= cells => {
+                    edits.push((r_start, r_end, format!("&{}", def.label)));
+                }
+                Some(_) => edits.push((r_start, whole_end, "&trans".to_string())),
+                None if def.is_sensor => edits.push((r_start, whole_end, "&trans".to_string())),
+                None => {}
+            }
+        }
+    }
+
+    let mut out = text.to_string();
+    for (start, end, replacement) in edits.into_iter().rev() {
+        out.replace_range(start..end, &replacement);
+    }
+    out
+}
+
 pub fn render_keymap(layers: &[KeymapLayer], studio_enabled: bool) -> String {
     let mut s = String::new();
     s.push_str("/*\n");
@@ -779,10 +920,12 @@ pub fn parse_trackball(overlay: &str) -> TrackballConfig {
     )
     .unwrap();
     let re_temp = Regex::new(r"&zip_(?:m2r_)?temp_layer\s+(\d+)\s+(\d+)").unwrap();
+    let re_cursor_scale = Regex::new(r"&zip_m2r_cursor_scale\s+(\d+)\s+(\d+)").unwrap();
     let re_x_scaler = Regex::new(r"&zip_x_scaler\s+(\d+)\s+(\d+)").unwrap();
     let re_y_scaler = Regex::new(r"&zip_y_scaler\s+(\d+)\s+(\d+)").unwrap();
     let re_layers = Regex::new(r"layers\s*=\s*<([^>]*)>\s*;").unwrap();
-    let re_scroll_scaler = Regex::new(r"&zip_scroll_scaler\s+(\d+)\s+(\d+)").unwrap();
+    let re_scroll_scaler =
+        Regex::new(r"&zip_(?:m2r_scroll_scale|scroll_scaler)\s+(\d+)\s+(\d+)").unwrap();
     let re_gesture_proc = Regex::new(r"&(zip_gesture_[a-zA-Z0-9_]+)").unwrap();
     let re_stroke = Regex::new(r"stroke-size\s*=\s*<(\d+)>\s*;").unwrap();
     let re_cooldown = Regex::new(r"gesture-cooldown-ms\s*=\s*<(\d+)>\s*;").unwrap();
@@ -813,8 +956,14 @@ pub fn parse_trackball(overlay: &str) -> TrackballConfig {
         }
         cpi
     };
-    let cpi_x = scale_axis(&re_x_scaler);
-    let cpi_y = scale_axis(&re_y_scaler);
+    // 新形式 (zip_m2r_cursor_scale) は実効 CPI をそのまま持つ。旧形式はセンサー CPI に分数を掛けて求める
+    let (cpi_x, cpi_y) = match re_cursor_scale.captures(base_procs) {
+        Some(cap) => (
+            cap[1].parse::<u32>().unwrap_or(cpi),
+            cap[2].parse::<u32>().unwrap_or(cpi),
+        ),
+        None => (scale_axis(&re_x_scaler), scale_axis(&re_y_scaler)),
+    };
 
     let (automouse_enabled, automouse_layer, automouse_timeout_ms) =
         if let Some(cap) = re_temp.captures(base_procs) {
@@ -957,7 +1106,119 @@ fn update_gesture_processor_block(proc_body: &str, g: &TrackballGestureConfig) -
     body
 }
 
+/// m2r_right.overlay の感度まわりの出力形式
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayFormat {
+    /// 旧形式: ZMK 標準の zip_x_scaler / zip_y_scaler / zip_scroll_scaler
+    Legacy,
+    /// 新形式: zip_m2r_cursor_scale / zip_m2r_scroll_scale (BLE ライブ変更に対応)
+    Scale,
+}
+
+const CURSOR_SCALE_NODE_DEF: &str = "    zip_m2r_cursor_scale: zip_m2r_cursor_scale {\n        compatible = \"m2r,input-processor-cursor-scale\";\n        #input-processor-cells = <2>;\n    };\n\n";
+const SCROLL_SCALE_NODE_DEF: &str = "    zip_m2r_scroll_scale: zip_m2r_scroll_scale {\n        compatible = \"m2r,input-processor-scroll-scale\";\n        #input-processor-cells = <2>;\n    };\n\n";
+
+/// 新形式のプロセッサ定義 (ルートノード内) が無ければ、ルートブロックの先頭へ補う
+fn ensure_scale_processor_nodes(text: &mut String) {
+    let mut defs = String::new();
+    for (label, def) in [
+        ("zip_m2r_cursor_scale", CURSOR_SCALE_NODE_DEF),
+        ("zip_m2r_scroll_scale", SCROLL_SCALE_NODE_DEF),
+    ] {
+        let re = Regex::new(&format!(r"{label}\s*:\s*{label}\s*\{{")).unwrap();
+        if !re.is_match(text) {
+            defs.push_str(def);
+        }
+    }
+    if defs.is_empty() {
+        return;
+    }
+    let re_root = Regex::new(r"(?m)^/\s*\{\r?\n").unwrap();
+    if let Some(m) = re_root.find(text) {
+        text.insert_str(m.end(), &defs);
+    }
+}
+
+/// trackball_listener 直下の input-processors に入れる感度プロセッサ
+enum ListenerScale {
+    Legacy {
+        x: Option<(u32, u32)>,
+        y: Option<(u32, u32)>,
+    },
+    Cursor {
+        x: u32,
+        y: u32,
+    },
+}
+
+/// `device = <&trackball>;` 直後の input-processors だけを作り直す。
+/// 自動マウスと感度プロセッサは引数から再生成し、それ以外 (独自プロセッサ) は順序ごと保持する。
+fn rewrite_listener_processors(
+    text: &str,
+    automouse: Option<(&str, u32, u32)>,
+    scale: &ListenerScale,
+) -> String {
+    let listener = Regex::new(
+        r"(device\s*=\s*<&trackball>\s*;)(?:\s*input-processors\s*=\s*([^;]+);)?",
+    )
+    .unwrap();
+    listener
+        .replace(text, |caps: &regex::Captures| {
+            let mut processors = Vec::new();
+            if let Some((temp, layer, timeout)) = automouse {
+                processors.push(format!("<&{temp} {layer} {timeout}>"));
+            }
+            match scale {
+                ListenerScale::Legacy { x, y } => {
+                    if let Some((mul, div)) = x {
+                        processors.push(format!("<&zip_x_scaler {mul} {div}>"));
+                    }
+                    if let Some((mul, div)) = y {
+                        processors.push(format!("<&zip_y_scaler {mul} {div}>"));
+                    }
+                }
+                ListenerScale::Cursor { x, y } => {
+                    processors.push(format!("<&zip_m2r_cursor_scale {x} {y}>"));
+                }
+            }
+            if let Some(current) = caps.get(2) {
+                for entry in current.as_str().split(',').map(str::trim) {
+                    // どちらの形式のスケーラーも独自プロセッサとして残さない
+                    if !entry.contains("&zip_temp_layer")
+                        && !entry.contains("&zip_m2r_temp_layer")
+                        && !entry.contains("&zip_x_scaler")
+                        && !entry.contains("&zip_y_scaler")
+                        && !entry.contains("&zip_m2r_cursor_scale")
+                    {
+                        processors.push(entry.to_owned());
+                    }
+                }
+            }
+            let mut result = caps[1].to_owned();
+            if !processors.is_empty() {
+                result.push_str(&format!(
+                    "\n        input-processors = {};",
+                    processors.join(", ")
+                ));
+            }
+            result
+        })
+        .into_owned()
+}
+
+/// 常に新形式 (zip_m2r_cursor_scale / zip_m2r_scroll_scale) で出力する。
+/// 保存処理はモジュールの対応状況に応じて update_trackball_overlay_as を使うため、テストが主な呼び出し元
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn update_trackball_overlay(overlay: &str, cfg: &TrackballConfig) -> String {
+    update_trackball_overlay_as(overlay, cfg, OverlayFormat::Scale)
+}
+
+/// 出力形式を指定して更新する。ファームウェアのモジュールが古い外部フォルダでは Legacy を選ぶ。
+pub fn update_trackball_overlay_as(
+    overlay: &str,
+    cfg: &TrackballConfig,
+    format: OverlayFormat,
+) -> String {
     let mut text = overlay.to_string();
 
     let target_x = if cfg.cpi_x > 0 { cfg.cpi_x } else { cfg.cpi };
@@ -966,10 +1227,8 @@ pub fn update_trackball_overlay(overlay: &str, cfg: &TrackballConfig) -> String 
 
     // input-processors / input_transform 用インクルードの整理
     let temp_inc = "#include <input/processors.dtsi>";
-    if (cfg.automouse_enabled
-        || scale_x.is_some()
-        || scale_y.is_some()
-        || !cfg.scroll_layers.is_empty())
+    let legacy_scalers = format == OverlayFormat::Legacy && (scale_x.is_some() || scale_y.is_some());
+    if (cfg.automouse_enabled || legacy_scalers || !cfg.scroll_layers.is_empty())
         && !text.contains(temp_inc)
     {
         text = text.replacen(
@@ -1012,46 +1271,22 @@ pub fn update_trackball_overlay(overlay: &str, cfg: &TrackballConfig) -> String 
     }
 
     // device 直後の処理だけを更新する。子ノードの設定や独自プロセッサは維持する。
-    let listener = Regex::new(
-        r"(device\s*=\s*<&trackball>\s*;)(?:\s*input-processors\s*=\s*([^;]+);)?",
-    )
-    .unwrap();
     let temp = if text.contains("zip_m2r_temp_layer:") { "zip_m2r_temp_layer" } else { "zip_temp_layer" };
-    text = listener
-        .replace(&text, |caps: &regex::Captures| {
-            let mut processors = Vec::new();
-            if cfg.automouse_enabled {
-                processors.push(format!(
-                    "<&{temp} {} {}>",
-                    cfg.automouse_layer, cfg.automouse_timeout_ms
-                ));
-            }
-            if let Some((mul, div)) = scale_x {
-                processors.push(format!("<&zip_x_scaler {mul} {div}>"));
-            }
-            if let Some((mul, div)) = scale_y {
-                processors.push(format!("<&zip_y_scaler {mul} {div}>"));
-            }
-            if let Some(current) = caps.get(2) {
-                for entry in current.as_str().split(',').map(str::trim) {
-                    if !entry.contains("&zip_temp_layer") && !entry.contains("&zip_m2r_temp_layer")
-                        && !entry.contains("&zip_x_scaler")
-                        && !entry.contains("&zip_y_scaler")
-                    {
-                        processors.push(entry.to_owned());
-                    }
-                }
-            }
-            let mut result = caps[1].to_owned();
-            if !processors.is_empty() {
-                result.push_str(&format!(
-                    "\n        input-processors = {};",
-                    processors.join(", ")
-                ));
-            }
-            result
-        })
-        .into_owned();
+    let automouse = cfg
+        .automouse_enabled
+        .then_some((temp, cfg.automouse_layer, cfg.automouse_timeout_ms));
+    let listener_scale = match format {
+        OverlayFormat::Legacy => ListenerScale::Legacy {
+            x: scale_x,
+            y: scale_y,
+        },
+        // 等倍でも必ず書く (BLE ライブ変更はこのプロセッサを通して反映するため)
+        OverlayFormat::Scale => ListenerScale::Cursor {
+            x: target_x.clamp(200, 3200),
+            y: target_y.clamp(200, 3200),
+        },
+    };
+    text = rewrite_listener_processors(&text, automouse, &listener_scale);
 
     // trackball_listener 内の scroller / gesture_* 子ノードを更新
     let re_layers = Regex::new(r"(layers\s*=\s*<)[^>]+(>\s*;)").unwrap();
@@ -1079,7 +1314,10 @@ pub fn update_trackball_overlay(overlay: &str, cfg: &TrackballConfig) -> String 
             (false, false) => {}
         }
         scroll_proc_list.push("<&zip_m2r_os_scroll>".to_string());
-        scroll_proc_list.push(format!("<&zip_scroll_scaler {smul} {sdiv}>"));
+        scroll_proc_list.push(match format {
+            OverlayFormat::Scale => format!("<&zip_m2r_scroll_scale {smul} {sdiv}>"),
+            OverlayFormat::Legacy => format!("<&zip_scroll_scaler {smul} {sdiv}>"),
+        });
         let scroll_procs_joined = scroll_proc_list.join(", ");
 
         let spans = iter_child_block_spans(&l_body);
@@ -1153,6 +1391,10 @@ pub fn update_trackball_overlay(overlay: &str, cfg: &TrackballConfig) -> String 
         }
     }
 
+    if format == OverlayFormat::Scale {
+        ensure_scale_processor_nodes(&mut text);
+    }
+
     // ルート内の各 zip_gesture_* プロセッサ定義を更新
     for g in &cfg.gestures {
         if let Some((p_start, p_end)) = find_named_block_span(&text, &g.processor_id) {
@@ -1162,6 +1404,102 @@ pub fn update_trackball_overlay(overlay: &str, cfg: &TrackballConfig) -> String 
     }
 
     text
+}
+
+/// m2r_right.overlay がすでに新形式 (zip_m2r_cursor_scale / zip_m2r_scroll_scale) かどうか
+fn overlay_uses_scale_processors(overlay: &str) -> bool {
+    let Some(listener) = extract_named_block(overlay, "trackball_listener") else {
+        return false;
+    };
+    let has_node = |label: &str| {
+        Regex::new(&format!(r"{label}\s*:\s*{label}\s*\{{"))
+            .unwrap()
+            .is_match(overlay)
+    };
+    listener.contains("&zip_m2r_cursor_scale")
+        && !listener.contains("&zip_x_scaler")
+        && !listener.contains("&zip_y_scaler")
+        && !listener.contains("&zip_scroll_scaler")
+        && has_node("zip_m2r_cursor_scale")
+        && has_node("zip_m2r_scroll_scale")
+}
+
+/// 旧形式の m2r_right.overlay (zip_x_scaler / zip_y_scaler / zip_scroll_scaler) を新形式へ変換する。
+/// 感度は変えず、レイヤー設定・ジェスチャ・独自プロセッサなどそれ以外の記述は保つ。
+/// すでに新形式なら 1 バイトも変えない。
+pub fn migrate_trackball_overlay(overlay: &str) -> String {
+    if overlay_uses_scale_processors(overlay)
+        || extract_named_block(overlay, "trackball_listener").is_none()
+    {
+        return overlay.to_string();
+    }
+    let cfg = parse_trackball(overlay);
+    let temp = if overlay.contains("zip_m2r_temp_layer:") {
+        "zip_m2r_temp_layer"
+    } else {
+        "zip_temp_layer"
+    };
+    let automouse = cfg
+        .automouse_enabled
+        .then_some((temp, cfg.automouse_layer, cfg.automouse_timeout_ms));
+    let mut text = rewrite_listener_processors(
+        overlay,
+        automouse,
+        &ListenerScale::Cursor {
+            x: cfg.cpi_x,
+            y: cfg.cpi_y,
+        },
+    );
+    if let Some((start, end)) = find_named_block_span(&text, "trackball_listener") {
+        let body = text[start..end].replace("&zip_scroll_scaler", "&zip_m2r_scroll_scale");
+        text.replace_range(start..end, &body);
+    }
+    ensure_scale_processor_nodes(&mut text);
+    text
+}
+
+/// zmk-config の config/m2r-layer-notify が、感度プロセッサ (新形式) に対応しているか
+pub fn module_supports_scale_processors(root: &Path) -> bool {
+    let module = root.join("config").join("m2r-layer-notify");
+    [
+        "dts/bindings/input_processors/m2r,input-processor-cursor-scale.yaml",
+        "dts/bindings/input_processors/m2r,input-processor-scroll-scale.yaml",
+        "src/m2r_trackball.c",
+    ]
+    .iter()
+    .all(|rel| module.join(rel).is_file())
+}
+
+fn write_if_changed(path: &Path, original: &str, updated: &str, what: &str) -> Result<(), String> {
+    if original == updated {
+        return Ok(());
+    }
+    fs::write(path, updated).map_err(|e| format!("{what} の保存に失敗: {e}"))
+}
+
+/// ビルドの直前に、設定が変更されていなくても毎回行う準備。失敗したらビルドを始めない。
+///   1. 内蔵モジュールを同期 (既定の zmk-config フォルダのみ)
+///   2. キーマップの不正なラベル (ノード名) を修復
+///   3. モジュールが新形式に対応していれば、overlay を新形式へ変換
+/// ファイルの内容が変わらないときは書き込まない。
+pub fn prepare_for_build(root: &Path) -> Result<(), String> {
+    if root == crate::settings::default_zmk_config_dir() {
+        crate::settings::ensure_zmk_config_template(root)?;
+    }
+    let dir = shield_dir(root);
+
+    let km_path = dir.join("m2r.keymap");
+    let km = fs::read_to_string(&km_path)
+        .map_err(|e| format!("m2r.keymap の読み込みに失敗: {e}"))?;
+    write_if_changed(&km_path, &km, &repair_keymap_binding_labels(&km), "m2r.keymap")?;
+
+    if module_supports_scale_processors(root) {
+        let ovl_path = dir.join("m2r_right.overlay");
+        let ovl = fs::read_to_string(&ovl_path)
+            .map_err(|e| format!("m2r_right.overlay の読み込みに失敗: {e}"))?;
+        write_if_changed(&ovl_path, &ovl, &migrate_trackball_overlay(&ovl), "m2r_right.overlay")?;
+    }
+    Ok(())
 }
 
 fn get_conf_u32(text: &str, key: &str, default: u32) -> u32 {
@@ -1248,7 +1586,13 @@ pub fn save_bundle(root: &Path, bundle: &ZmkConfigBundle) -> Result<(), String> 
     let ovl_path = dir.join("m2r_right.overlay");
     let orig_ovl = fs::read_to_string(&ovl_path)
         .map_err(|e| format!("m2r_right.overlay の読み込みに失敗: {e}"))?;
-    let updated_ovl = update_trackball_overlay(&orig_ovl, &bundle.trackball);
+    // モジュールが古い外部フォルダでは、旧形式のまま出力する (新形式は未対応のためビルドできない)
+    let format = if module_supports_scale_processors(root) {
+        OverlayFormat::Scale
+    } else {
+        OverlayFormat::Legacy
+    };
+    let updated_ovl = update_trackball_overlay_as(&orig_ovl, &bundle.trackball, format);
     fs::write(&ovl_path, updated_ovl)
         .map_err(|e| format!("m2r_right.overlay の保存に失敗: {e}"))?;
 
@@ -1452,7 +1796,7 @@ mod tests {
     };
 };
 "#;
-        // 水平 1000 / 垂直 1400 -> センサー 1400 CPI + X だけ 5/7、オートマウス OFF でも processors.dtsi が入る
+        // 水平 1000 / 垂直 1400 -> センサー 1400 CPI。実効 CPI は zip_m2r_cursor_scale へそのまま書く
         let updated = update_trackball_overlay(
             sample,
             &TrackballConfig {
@@ -1473,16 +1817,18 @@ mod tests {
                 gestures: vec![],
             },
         );
-        assert!(updated.contains("#include <input/processors.dtsi>"));
         assert!(updated.contains("cpi = <1400>;"));
-        assert!(updated.contains("input-processors = <&zip_x_scaler 5 7>;"));
+        assert!(updated.contains("input-processors = <&zip_m2r_cursor_scale 1000 1400>;"));
+        assert!(!updated.contains("zip_x_scaler"));
         assert!(!updated.contains("zip_y_scaler"));
+        assert!(updated.contains("zip_m2r_cursor_scale: zip_m2r_cursor_scale {"));
+        assert!(updated.contains("zip_m2r_scroll_scale: zip_m2r_scroll_scale {"));
         let parsed = parse_trackball(&updated);
         assert_eq!(parsed.cpi, 1400);
         assert_eq!(parsed.cpi_x, 1000);
         assert_eq!(parsed.cpi_y, 1400);
 
-        // 水平 1000 / 垂直 1300 -> センサー 1400 CPI + X 5/7 + Y 13/14 + オートマウス ON
+        // 水平 1000 / 垂直 1300 -> センサー 1400 CPI + オートマウス ON
         let both = update_trackball_overlay(
             &updated,
             &TrackballConfig {
@@ -1504,14 +1850,14 @@ mod tests {
             },
         );
         assert!(both.contains(
-            "input-processors = <&zip_temp_layer 5 8000>, <&zip_x_scaler 5 7>, <&zip_y_scaler 13 14>;"
+            "input-processors = <&zip_temp_layer 5 8000>, <&zip_m2r_cursor_scale 1000 1300>;"
         ));
         let parsed_both = parse_trackball(&both);
         assert_eq!(parsed_both.cpi, 1400);
         assert_eq!(parsed_both.cpi_x, 1000);
         assert_eq!(parsed_both.cpi_y, 1300);
 
-        // 等倍 1000 / 1000 に戻すとスケーラーが消える
+        // 等倍 1000 / 1000 でもカーソル用プロセッサは必ず書く (ライブ変更に必要)
         let equal = update_trackball_overlay(
             &both,
             &TrackballConfig {
@@ -1533,9 +1879,13 @@ mod tests {
             },
         );
         assert!(equal.contains("cpi = <1000>;"));
-        assert!(equal.contains("input-processors = <&zip_temp_layer 5 10000>;"));
+        assert!(equal.contains(
+            "input-processors = <&zip_temp_layer 5 10000>, <&zip_m2r_cursor_scale 1000 1000>;"
+        ));
         assert!(!equal.contains("zip_x_scaler"));
         assert!(!equal.contains("zip_y_scaler"));
+        // ノード定義は 1 回だけ
+        assert_eq!(equal.matches("zip_m2r_cursor_scale: zip_m2r_cursor_scale {").count(), 1);
     }
 
     #[test]
@@ -1619,7 +1969,7 @@ mod tests {
             "../../../firmware/zmk-config/config/boards/shields/m2r/m2r_right.overlay"
         );
         let cfg = parse_trackball(overlay);
-        assert!(cfg.cpi_x >= 200 && cfg.cpi_y >= 200);
+        assert_eq!((cfg.cpi, cfg.cpi_x, cfg.cpi_y), (1200, 800, 1100));
         assert_eq!(cfg.scroll_layers, vec![3, 6]);
         assert_eq!(cfg.scroll_scale_mul, 1);
         assert_eq!(cfg.scroll_scale_div, 12);
@@ -1646,7 +1996,7 @@ mod tests {
         custom.gestures[0].up = "&kp LC(N)".to_string();
         let off = update_trackball_overlay(overlay, &custom);
         assert!(off.contains("cpi = <1200>;"));
-        assert!(off.contains("input-processors = <&zip_y_scaler 2 3>;"));
+        assert!(off.contains("input-processors = <&zip_m2r_cursor_scale 1200 800>;"));
         let parsed_off = parse_trackball(&off);
         assert!(!parsed_off.automouse_enabled);
         assert_eq!(parsed_off.cpi_x, 1200);
@@ -1662,7 +2012,7 @@ mod tests {
         custom.automouse_enabled = true;
         custom.automouse_timeout_ms = 4000;
         let on = update_trackball_overlay(&off, &custom);
-        assert!(on.contains("<&zip_m2r_temp_layer 5 4000>, <&zip_y_scaler 2 3>;"));
+        assert!(on.contains("<&zip_m2r_temp_layer 5 4000>, <&zip_m2r_cursor_scale 1200 800>;"));
         assert_eq!(parse_trackball(&on).automouse_timeout_ms, 4000);
         assert_eq!(update_trackball_overlay(&on, &custom), on);
         for name in [
@@ -1721,5 +2071,339 @@ mod tests {
         assert!(updated.contains("&zip_temp_layer 5 5000"));
         assert!(updated.contains("&zip_xy_to_scroll_mapper"));
         assert!(updated.contains("&zip_gesture_tab"));
+    }
+
+    const BROKEN_KEYMAP: &str = r#"/ {
+    behaviors {
+        scroll_up_down: behavior_sensor_rotate_mouse_wheel_up_down {
+            compatible = "m2r,behavior-encoder";
+            #sensor-binding-cells = <0>;
+        };
+        os_kp: behavior_m2r_os_kp {
+            compatible = "m2r,behavior-os-kp";
+            #binding-cells = <2>;
+        };
+        os_app_switch: behavior_m2r_os_app_switch {
+            compatible = "m2r,behavior-os-kp-preset";
+            #binding-cells = <0>;
+        };
+        lt_desk_gesture: behavior_lt_desk_gesture {
+            compatible = "zmk,behavior-hold-tap";
+            #binding-cells = <2>;
+        };
+        m2r_m1: m2r_m1 {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+        };
+    };
+    combos {
+        compatible = "zmk,combos";
+        combo_x {
+            key-positions = <8 9>;
+            bindings = <&behavior_m2r_os_app_switch>;
+        };
+    };
+    keymap {
+        compatible = "zmk,keymap";
+        bt_layer {
+            bindings = <
+&kp A  &behavior_sensor_rotate_mouse_wheel_up_down  &behavior_m2r_os_app_switch /* &behavior_m2r_os_app_switch */ &behavior_m2r_os_kp
+&behavior_m2r_os_kp LC(T) LG(T) &behavior_lt_desk_gesture 8 0 &behavior_lt_desk_gesture // &behavior_lt_desk_gesture 8 0
+&m2r_m1 &kp B &lt 1 SPACE
+            >;
+
+            sensor-bindings = <&behavior_sensor_rotate_mouse_wheel_up_down>;
+        };
+    };
+};
+"#;
+
+    const REPAIRED_KEYMAP: &str = r#"/ {
+    behaviors {
+        scroll_up_down: behavior_sensor_rotate_mouse_wheel_up_down {
+            compatible = "m2r,behavior-encoder";
+            #sensor-binding-cells = <0>;
+        };
+        os_kp: behavior_m2r_os_kp {
+            compatible = "m2r,behavior-os-kp";
+            #binding-cells = <2>;
+        };
+        os_app_switch: behavior_m2r_os_app_switch {
+            compatible = "m2r,behavior-os-kp-preset";
+            #binding-cells = <0>;
+        };
+        lt_desk_gesture: behavior_lt_desk_gesture {
+            compatible = "zmk,behavior-hold-tap";
+            #binding-cells = <2>;
+        };
+        m2r_m1: m2r_m1 {
+            compatible = "zmk,behavior-macro";
+            #binding-cells = <0>;
+        };
+    };
+    combos {
+        compatible = "zmk,combos";
+        combo_x {
+            key-positions = <8 9>;
+            bindings = <&behavior_m2r_os_app_switch>;
+        };
+    };
+    keymap {
+        compatible = "zmk,keymap";
+        bt_layer {
+            bindings = <
+&kp A  &trans  &os_app_switch /* &behavior_m2r_os_app_switch */ &trans
+&os_kp LC(T) LG(T) &lt_desk_gesture 8 0 &trans // &behavior_lt_desk_gesture 8 0
+&m2r_m1 &kp B &lt 1 SPACE
+            >;
+
+            sensor-bindings = <&behavior_sensor_rotate_mouse_wheel_up_down>;
+        };
+    };
+};
+"#;
+
+    #[test]
+    fn repair_replaces_node_names_with_labels_and_keeps_everything_else() {
+        assert_eq!(repair_keymap_binding_labels(BROKEN_KEYMAP), REPAIRED_KEYMAP);
+        // 修復済みのファイルは 1 バイトも変わらない
+        assert_eq!(repair_keymap_binding_labels(REPAIRED_KEYMAP), REPAIRED_KEYMAP);
+        // 改行コードも保つ
+        let crlf = BROKEN_KEYMAP.replace('\n', "\r\n");
+        assert_eq!(
+            repair_keymap_binding_labels(&crlf),
+            REPAIRED_KEYMAP.replace('\n', "\r\n")
+        );
+    }
+
+    #[test]
+    fn repair_leaves_the_bundled_keymap_untouched() {
+        let text = include_str!("../../../firmware/zmk-config/config/boards/shields/m2r/m2r.keymap");
+        assert_eq!(repair_keymap_binding_labels(text), text);
+    }
+
+    /// 旧形式 (ZMK 標準スケーラー) の m2r_right.overlay
+    const OLD_FORMAT_OVERLAY: &str = r#"
+#include <input/processors.dtsi>
+#include <dt-bindings/zmk/input_transform.h>
+&spi1 {
+    trackball: trackball@0 {
+        cpi = <1000>;
+        swap-xy;
+        invert-y;
+    };
+};
+/ {
+    zip_m2r_os_scroll: zip_m2r_os_scroll {
+        compatible = "m2r,input-processor-os-scroll";
+        #input-processor-cells = <0>;
+    };
+
+    zip_gesture_tab: zip_gesture_tab {
+        compatible = "zmk,input-processor-mouse-gesture";
+        #input-processor-cells = <0>;
+    };
+
+    trackball_listener: trackball_listener {
+        compatible = "zmk,input-listener";
+        device = <&trackball>;
+        input-processors = <&zip_temp_layer 5 10000>;
+
+        scroller {
+            layers = <3 6>;
+            input-processors = <&zip_xy_to_scroll_mapper>, <&zip_scroll_transform INPUT_TRANSFORM_Y_INVERT>, <&zip_m2r_os_scroll>, <&zip_scroll_scaler 1 12>;
+        };
+
+        gesture_tab {
+            layers = <7>;
+            input-processors = <&zip_gesture_tab>;
+        };
+    };
+};
+"#;
+
+    #[test]
+    fn old_format_overlay_migrates_without_changing_settings() {
+        let before = parse_trackball(OLD_FORMAT_OVERLAY);
+        assert_eq!((before.cpi, before.cpi_x, before.cpi_y), (1000, 1000, 1000));
+        let migrated = migrate_trackball_overlay(OLD_FORMAT_OVERLAY);
+        let after = parse_trackball(&migrated);
+
+        assert!(migrated.contains("<&zip_temp_layer 5 10000>, <&zip_m2r_cursor_scale 1000 1000>;"));
+        assert!(migrated.contains("<&zip_m2r_scroll_scale 1 12>;"));
+        assert!(!migrated.contains("zip_scroll_scaler"));
+        assert!(migrated.contains("zip_m2r_cursor_scale: zip_m2r_cursor_scale {"));
+        assert!(migrated.contains("zip_m2r_scroll_scale: zip_m2r_scroll_scale {"));
+        // 感度・レイヤー・ジェスチャ・向きの設定が保たれる
+        assert_eq!((after.cpi, after.cpi_x, after.cpi_y), (1000, 1000, 1000));
+        assert_eq!((after.scroll_scale_mul, after.scroll_scale_div), (1, 12));
+        assert_eq!(after.scroll_layers, before.scroll_layers);
+        assert_eq!(after.scroll_layers, vec![3, 6]);
+        assert!(after.scroll_invert_y && !after.scroll_invert_x);
+        assert!(after.swap_xy && after.invert_y && !after.invert_x);
+        assert!(after.automouse_enabled);
+        assert_eq!((after.automouse_layer, after.automouse_timeout_ms), (5, 10000));
+        assert_eq!(after.gestures.len(), 1);
+        assert_eq!(after.gestures[0].layers, vec![7]);
+        // 感度以外の行は変わらない
+        assert!(migrated.contains("<&zip_xy_to_scroll_mapper>, <&zip_scroll_transform INPUT_TRANSFORM_Y_INVERT>, <&zip_m2r_os_scroll>, <&zip_m2r_scroll_scale 1 12>"));
+        assert!(migrated.contains("swap-xy;\n        invert-y;"));
+        // 2 回目の移行では変化しない
+        assert_eq!(migrate_trackball_overlay(&migrated), migrated);
+        // 移行後のファイルを保存し直しても、感度は同じ
+        assert_eq!(update_trackball_overlay(&migrated, &after), migrated);
+    }
+
+    #[test]
+    fn old_format_scalers_become_effective_cpi() {
+        let overlay = OLD_FORMAT_OVERLAY
+            .replace("cpi = <1000>;", "cpi = <1200>;")
+            .replace(
+                "<&zip_temp_layer 5 10000>;",
+                "<&zip_temp_layer 5 10000>, <&zip_x_scaler 2 3>, <&zip_y_scaler 11 12>, <&zip_custom_proc 7>;",
+            );
+        let migrated = migrate_trackball_overlay(&overlay);
+        assert!(migrated.contains(
+            "<&zip_temp_layer 5 10000>, <&zip_m2r_cursor_scale 800 1100>, <&zip_custom_proc 7>;"
+        ));
+        let parsed = parse_trackball(&migrated);
+        assert_eq!((parsed.cpi, parsed.cpi_x, parsed.cpi_y), (1200, 800, 1100));
+        assert_eq!(migrate_trackball_overlay(&migrated), migrated);
+    }
+
+    #[test]
+    fn bundled_overlay_is_already_in_the_new_format() {
+        let overlay = include_str!(
+            "../../../firmware/zmk-config/config/boards/shields/m2r/m2r_right.overlay"
+        );
+        assert_eq!(migrate_trackball_overlay(overlay), overlay);
+        assert!(overlay_uses_scale_processors(overlay));
+        assert!(!overlay_uses_scale_processors(OLD_FORMAT_OVERLAY));
+    }
+
+    #[test]
+    fn legacy_output_keeps_old_modules_buildable() {
+        let migrated = migrate_trackball_overlay(OLD_FORMAT_OVERLAY);
+        let mut cfg = parse_trackball(&migrated);
+        cfg.cpi_x = 800;
+        cfg.cpi_y = 1200;
+        cfg.cpi = 1200;
+        let legacy = update_trackball_overlay_as(&migrated, &cfg, OverlayFormat::Legacy);
+        assert!(legacy.contains("<&zip_temp_layer 5 10000>, <&zip_x_scaler 2 3>;"));
+        assert!(!legacy.contains("input-processors = <&zip_temp_layer 5 10000>, <&zip_m2r_cursor_scale"));
+        assert!(legacy.contains("<&zip_scroll_scaler 1 12>"));
+        assert!(!legacy.contains("<&zip_m2r_scroll_scale"));
+        let parsed = parse_trackball(&legacy);
+        assert_eq!((parsed.cpi_x, parsed.cpi_y), (800, 1200));
+        assert_eq!((parsed.scroll_scale_mul, parsed.scroll_scale_div), (1, 12));
+    }
+
+    fn template_copy(name: &str) -> PathBuf {
+        let tmp = std::env::temp_dir().join(format!("m2r-prepare-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        crate::settings::ensure_zmk_config_template(&tmp).expect("template");
+        tmp
+    }
+
+    #[test]
+    fn prepare_for_build_repairs_keymap_and_migrates_overlay() {
+        let root = template_copy("migrate");
+        let dir = shield_dir(&root);
+        let km_path = dir.join("m2r.keymap");
+        let ovl_path = dir.join("m2r_right.overlay");
+        let template_keymap = fs::read_to_string(&km_path).unwrap();
+        // 壊れたキーマップ: bt_layer の 1 キー目がノード名、2 キー目が引数なしの os_kp
+        let broken = template_keymap.replacen(
+            "&trans      &trans      &trans      &trans      &trans                              &bt BT_SEL 0",
+            "&behavior_sensor_rotate_mouse_wheel_up_down &behavior_m2r_os_kp &behavior_m2r_os_app_switch &trans &trans                              &bt BT_SEL 0",
+            1,
+        );
+        assert_ne!(broken, template_keymap);
+        fs::write(&km_path, &broken).unwrap();
+        fs::write(&ovl_path, OLD_FORMAT_OVERLAY).unwrap();
+
+        prepare_for_build(&root).expect("prepare");
+        let km = fs::read_to_string(&km_path).unwrap();
+        assert_eq!(
+            km,
+            template_keymap.replacen(
+                "&trans      &trans      &trans      &trans      &trans                              &bt BT_SEL 0",
+                "&trans &trans &os_app_switch &trans &trans                              &bt BT_SEL 0",
+                1,
+            )
+        );
+        let ovl = fs::read_to_string(&ovl_path).unwrap();
+        assert_eq!(ovl, migrate_trackball_overlay(OLD_FORMAT_OVERLAY));
+        assert!(overlay_uses_scale_processors(&ovl));
+
+        // 2 回目は何も書き込まない (読み取り専用にして、書き込めば失敗するようにする)
+        for path in [&km_path, &ovl_path] {
+            let mut perm = fs::metadata(path).unwrap().permissions();
+            perm.set_readonly(true);
+            fs::set_permissions(path, perm).unwrap();
+        }
+        let second = prepare_for_build(&root);
+        for path in [&km_path, &ovl_path] {
+            let mut perm = fs::metadata(path).unwrap().permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            perm.set_readonly(false);
+            fs::set_permissions(path, perm).unwrap();
+        }
+        second.expect("second prepare must not write");
+        assert_eq!(fs::read_to_string(&ovl_path).unwrap(), ovl);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn old_module_keeps_the_legacy_overlay_and_output() {
+        let root = template_copy("oldmodule");
+        let dir = shield_dir(&root);
+        let ovl_path = dir.join("m2r_right.overlay");
+        fs::write(&ovl_path, OLD_FORMAT_OVERLAY).unwrap();
+        // 新しい binding を持たない古い外部フォルダ
+        fs::remove_file(
+            root.join("config/m2r-layer-notify/dts/bindings/input_processors/m2r,input-processor-cursor-scale.yaml"),
+        )
+        .unwrap();
+        assert!(!module_supports_scale_processors(&root));
+
+        prepare_for_build(&root).expect("prepare");
+        assert_eq!(fs::read_to_string(&ovl_path).unwrap(), OLD_FORMAT_OVERLAY);
+
+        // 保存しても旧形式のまま
+        let mut bundle = load_bundle(&root).expect("bundle");
+        bundle.trackball.cpi_x = 800;
+        bundle.trackball.cpi_y = 800;
+        bundle.trackball.cpi = 800;
+        save_bundle(&root, &bundle).expect("save");
+        let saved = fs::read_to_string(&ovl_path).unwrap();
+        assert!(!saved.contains("zip_m2r_cursor_scale"));
+        assert!(!saved.contains("zip_m2r_scroll_scale"));
+        assert!(saved.contains("zip_scroll_scaler"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn current_module_saves_the_new_format() {
+        let root = template_copy("newmodule");
+        assert!(module_supports_scale_processors(&root));
+        let ovl_path = shield_dir(&root).join("m2r_right.overlay");
+        fs::write(&ovl_path, OLD_FORMAT_OVERLAY).unwrap();
+        let bundle = load_bundle(&root).expect("bundle");
+        save_bundle(&root, &bundle).expect("save");
+        let saved = fs::read_to_string(&ovl_path).unwrap();
+        assert!(overlay_uses_scale_processors(&saved));
+        assert!(saved.contains("<&zip_m2r_cursor_scale 1000 1000>"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 手動確認用: 環境変数 M2R_PREPARE_DIR の zmk-config フォルダへ prepare_for_build を実行する。
+    /// 旧形式の overlay を移行してから、実際にファームウェアをビルドできるか確かめるときに使う
+    /// (cargo test -- --ignored prepare_directory_from_env)
+    #[test]
+    #[ignore]
+    fn prepare_directory_from_env() {
+        let dir = std::env::var("M2R_PREPARE_DIR").expect("M2R_PREPARE_DIR");
+        prepare_for_build(Path::new(&dir)).expect("prepare_for_build");
     }
 }

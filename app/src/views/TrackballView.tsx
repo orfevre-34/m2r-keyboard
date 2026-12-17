@@ -5,6 +5,7 @@ import {
   formatBindingSummary,
   parseOsKpBinding,
 } from "../data/m2rLayout";
+import type { TrackballValues } from "../trackballLiveSender";
 import type {
   HostOsState,
   KeymapLayer,
@@ -12,8 +13,18 @@ import type {
   TrackballGestureConfig,
 } from "../types";
 
+/** 本体へ即時反映するとき (BLE ライブ変更に対応したファームウェア) の接続情報 */
+export interface TrackballLiveControl {
+  sensorCpi: number;
+  /** 既定値へ戻している間は操作を止める */
+  busy: boolean;
+  onChange: (values: TrackballValues) => void;
+  onReset: () => void;
+}
+
 interface TrackballViewProps {
   config: TrackballConfig;
+  live?: TrackballLiveControl;
   onLiveMouse?: (enabled: boolean) => void;
   layers: KeymapLayer[];
   hostOs: HostOsState;
@@ -108,6 +119,7 @@ function toggleLayerInList(list: number[], layerIdx: number): number[] {
 
 export function TrackballView({
   config,
+  live,
   onLiveMouse,
   layers,
   hostOs,
@@ -145,8 +157,26 @@ export function TrackballView({
   const rightEffCpi = rightX !== 0 ? config.cpiX : config.cpiY;
 
   const updateCpi = (nextX: number, nextY: number) => {
+    if (live) {
+      // 本体へ即時反映する (ファイル側の値と未保存フラグは変えない)
+      live.onChange({
+        cpiX: nextX,
+        cpiY: nextY,
+        scrollMul: config.scrollScaleMul,
+        scrollDiv: config.scrollScaleDiv,
+      });
+      return;
+    }
     const { hwCpi: nextHw } = computeSensorAndScalers(nextX, nextY);
     onChange({ ...config, cpi: nextHw, cpiX: nextX, cpiY: nextY });
+  };
+
+  const updateScroll = (mul: number, div: number) => {
+    if (live) {
+      live.onChange({ cpiX: config.cpiX, cpiY: config.cpiY, scrollMul: mul, scrollDiv: div });
+      return;
+    }
+    onChange({ ...config, scrollScaleMul: mul, scrollScaleDiv: div });
   };
 
   const handleToggleSplit = () => {
@@ -169,8 +199,9 @@ export function TrackballView({
     onChange({ ...config, gestures: next });
   };
 
-  const scalerSummary =
-    !scaleX && !scaleY
+  const scalerSummary = live
+    ? `センサー ${live.sensorCpi} CPI`
+    : !scaleX && !scaleY
       ? `センサー ${hwCpi} CPI（スケーラーなし）`
       : `センサー ${hwCpi} CPI / 水平 ${scaleX ? `×${scaleX[0]}/${scaleX[1]}` : "等倍"}・垂直 ${
           scaleY ? `×${scaleY[0]}/${scaleY[1]}` : "等倍"
@@ -186,7 +217,9 @@ export function TrackballView({
               <div className="row-label">
                 <span className="row-title">水平・垂直の感度を個別に設定</span>
                 <span className="row-desc">
-                  ZMK 標準スケーラー（端数保持）で横・縦の実効 CPI を別々に調整します
+                  {live
+                    ? "横・縦の実効 CPI を別々に調整します"
+                    : "ZMK 標準スケーラー（端数保持）で横・縦の実効 CPI を別々に調整します"}
                 </span>
               </div>
               <button
@@ -215,6 +248,7 @@ export function TrackballView({
                     max={3200}
                     step={100}
                     value={config.cpiX}
+                    disabled={live?.busy}
                     aria-valuetext={`${config.cpiX} CPI`}
                     onChange={(e) => {
                       const v = Number(e.target.value);
@@ -234,7 +268,7 @@ export function TrackballView({
                       水平感度 (X / CPI)
                     </label>
                     <span className="row-desc">
-                      横方向の実効 CPI（{scaleX ? `zip_x_scaler ${scaleX[0]}/${scaleX[1]}` : "等倍"}）
+                      横方向の実効 CPI{live ? "" : `（${scaleX ? `zip_x_scaler ${scaleX[0]}/${scaleX[1]}` : "等倍"}）`}
                     </span>
                   </div>
                   <div className="slider-control">
@@ -245,6 +279,7 @@ export function TrackballView({
                       max={3200}
                       step={100}
                       value={config.cpiX}
+                      disabled={live?.busy}
                       aria-valuetext={`水平 ${config.cpiX} CPI`}
                       onChange={(e) => updateCpi(Number(e.target.value), config.cpiY)}
                     />
@@ -260,7 +295,7 @@ export function TrackballView({
                       垂直感度 (Y / CPI)
                     </label>
                     <span className="row-desc">
-                      縦方向の実効 CPI（{scaleY ? `zip_y_scaler ${scaleY[0]}/${scaleY[1]}` : "等倍"}）
+                      縦方向の実効 CPI{live ? "" : `（${scaleY ? `zip_y_scaler ${scaleY[0]}/${scaleY[1]}` : "等倍"}）`}
                     </span>
                   </div>
                   <div className="slider-control">
@@ -271,6 +306,7 @@ export function TrackballView({
                       max={3200}
                       step={100}
                       value={config.cpiY}
+                      disabled={live?.busy}
                       aria-valuetext={`垂直 ${config.cpiY} CPI`}
                       onChange={(e) => updateCpi(config.cpiX, Number(e.target.value))}
                     />
@@ -280,6 +316,23 @@ export function TrackballView({
                   </div>
                 </div>
               </>
+            )}
+
+            {live && (
+              <div className="section-row wrap-row">
+                <div className="row-label">
+                  <span className="row-title">本体の感度設定</span>
+                  <span className="row-desc">スライダーの変更は本体に即時反映・保存します</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={live.busy}
+                  onClick={live.onReset}
+                >
+                  既定値に戻す
+                </button>
+              </div>
             )}
 
             <div className="section-row">
@@ -431,7 +484,9 @@ export function TrackballView({
             </div>
           </div>
           <p className="row-desc" style={{ margin: 0 }}>
-            保存後、「ビルド &amp; 書込」で再ビルドすると実機へ反映されます
+            {live
+              ? "軸の向きなど、感度以外の設定は保存後、「ビルド & 書込」で再ビルドすると実機へ反映されます"
+              : "保存後、「ビルド & 書込」で再ビルドすると実機へ反映されます"}
           </p>
         </div>
       </div>
@@ -477,8 +532,8 @@ export function TrackballView({
                   ボール・スクロール感度
                 </label>
                 <span className="row-desc">
-                  zip_scroll_scaler {config.scrollScaleMul}/{config.scrollScaleDiv}（標準比 ×
-                  {scrollRelSpeed}）
+                  {live ? "" : "zip_scroll_scaler "}
+                  {config.scrollScaleMul}/{config.scrollScaleDiv}（標準比 ×{scrollRelSpeed}）
                 </span>
               </div>
               <div className="slider-control">
@@ -489,10 +544,11 @@ export function TrackballView({
                   max={SCROLL_SPEED_STEPS.length - 1}
                   step={1}
                   value={scrollStepIdx}
+                  disabled={live?.busy}
                   aria-valuetext={`スクロール倍率 ${config.scrollScaleMul}/${config.scrollScaleDiv}`}
                   onChange={(e) => {
                     const [mul, div] = SCROLL_SPEED_STEPS[Number(e.target.value)] ?? [1, 12];
-                    onChange({ ...config, scrollScaleMul: mul, scrollScaleDiv: div });
+                    updateScroll(mul, div);
                   }}
                 />
                 <output htmlFor="tb-scroll-speed" className="slider-val">

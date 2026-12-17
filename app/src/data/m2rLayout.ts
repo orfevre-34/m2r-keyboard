@@ -768,6 +768,49 @@ export type StudioResolveResult =
   | { ok: true; binding: StudioBinding }
   | { ok: false; reason: string };
 
+/** Studio が返す引数の種類: HID はキーコード、layer はレイヤー ID、zero は 0 固定の予備 */
+type StudioArgKind = "hid" | "layer" | "zero";
+
+interface StudioBehaviorSpec {
+  /** m2r.keymap などへ書ける DT ラベル */
+  label: string;
+  args: StudioArgKind[];
+}
+
+// m2r.keymap の `label: node_name {` のうち #binding-cells を持つ独自 behavior。
+// display-name がないので、Studio の displayName にはラベルではなくノード名が入ります。
+const M2R_BEHAVIOR_BY_NODE: Record<string, StudioBehaviorSpec> = {
+  behavior_m2r_os_kp: { label: "os_kp", args: ["hid", "hid"] },
+  behavior_m2r_os_app_switch: { label: "os_app_switch", args: [] },
+  behavior_lt_desk_gesture: { label: "lt_desk_gesture", args: ["layer", "zero"] },
+};
+
+const M2R_NODE_BY_LABEL: Record<string, string> = Object.fromEntries(
+  Object.entries(M2R_BEHAVIOR_BY_NODE).map(([node, spec]) => [spec.label, node])
+);
+
+// #sensor-binding-cells を持つ behavior (ロータリーエンコーダー専用)。キーには置けません。
+const M2R_SENSOR_ONLY_NODES = new Set([
+  "behavior_sensor_rotate_mouse_wheel_up_down",
+  "behavior_scroll_up_down_rev",
+  "behavior_scroll_up_down_fast",
+  "behavior_scroll_up_down_fast_rev",
+  "behavior_win_switcher",
+  "behavior_win_switcher_rev",
+  "behavior_enc_none",
+  "behavior_m2r_enc_kp",
+]);
+
+// ZMK 標準 behavior のうち、display-name とラベルが異なるもの (zmk/app/dts/behaviors)。
+// 小文字化した display-name で引きます。
+const STANDARD_BEHAVIOR_BY_DISPLAY_NAME: Record<string, StudioBehaviorSpec> = {
+  "caps word": { label: "caps_word", args: [] },
+  "grave/escape": { label: "gresc", args: [] },
+  "key repeat": { label: "key_repeat", args: [] },
+  "key toggle": { label: "kt", args: ["hid"] },
+  "sticky key": { label: "sk", args: ["hid"] },
+};
+
 /** ZMK バインディング文字列を ZMK Studio RPC 用の StudioBinding へ変換する */
 export function resolveStudioBinding(
   bindingCode: string,
@@ -853,6 +896,36 @@ export function resolveStudioBinding(
     const layerId = resolveLayerId(parts[1]);
     if (layerId === undefined) return { ok: false, reason: `レイヤー番号が不正です (${parts[1]})` };
     return { ok: true, binding: { behaviorId: bh.id, param1: layerId, param2: 0 } };
+  }
+
+  // m2r 独自 behavior は display-name を持たず、Studio にはノード名で届きます。
+  if (head === "&os_kp" && parts.length === 3) {
+    const bh = findExact(M2R_NODE_BY_LABEL.os_kp);
+    if (!bh) return { ok: false, reason: "os_kp ビヘイビアが見つかりません" };
+    const win = findKeycodeHidUsage(parts[1]);
+    const mac = findKeycodeHidUsage(parts[2]);
+    if (win === undefined || mac === undefined) {
+      return { ok: false, reason: `os_kp の引数を解決できません (${trimmed})` };
+    }
+    return { ok: true, binding: { behaviorId: bh.id, param1: win, param2: mac } };
+  }
+
+  if (head === "&os_app_switch" && parts.length === 1) {
+    const bh = findExact(M2R_NODE_BY_LABEL.os_app_switch);
+    if (!bh) return { ok: false, reason: "os_app_switch ビヘイビアが見つかりません" };
+    return { ok: true, binding: { behaviorId: bh.id, param1: 0, param2: 0 } };
+  }
+
+  if (head === "&lt_desk_gesture" && parts.length >= 2) {
+    const bh = findExact(M2R_NODE_BY_LABEL.lt_desk_gesture);
+    if (!bh) return { ok: false, reason: "lt_desk_gesture ビヘイビアが見つかりません" };
+    // ホールド側は &mo と同じレイヤー ID、タップ側 (os_app_switch) は引数なしなので 0 です。
+    const layerId = resolveLayerId(parts[1]);
+    const tapArg = parts[2] === undefined ? 0 : /^\d+$/.test(parts[2]) ? Number(parts[2]) : undefined;
+    if (layerId === undefined || tapArg === undefined) {
+      return { ok: false, reason: `lt_desk_gesture の引数を解決できません (${trimmed})` };
+    }
+    return { ok: true, binding: { behaviorId: bh.id, param1: layerId, param2: tapArg } };
   }
 
   if (head === "&trans") {
@@ -1014,15 +1087,73 @@ const OUT_CMD_TO_NAME: Record<number, string> = {
   3: "OUT_NONE",
 };
 
-/** ZMK Studio RPC から取得した StudioBinding を ZMK バインディング文字列へ逆変換する */
+/**
+ * 既存の binding を、Studio の変換結果が書けないときの代わりに使えるか確かめます。
+ * 過去の不具合で保存された behavior のノード名や display-name は DT ラベルではないので使いません。
+ */
+function usablePreviousBinding(prev: string | undefined, behaviors: StudioBehavior[]): string | undefined {
+  const text = prev?.trim();
+  if (!text || !/^&[A-Za-z0-9_]+(\s|$)/.test(text)) return undefined;
+  const body = text.slice(1).toLowerCase();
+  if (body.startsWith("behavior_")) return undefined;
+  if (behaviors.some((b) => b.displayName.trim().toLowerCase() === body)) return undefined;
+  return text;
+}
+
+/**
+ * ZMK Studio RPC から取得した StudioBinding を ZMK バインディング文字列へ逆変換する。
+ * exact が false のときは、本体の binding をキーマップの記述へ戻せず、prev か &trans で代用しています。
+ */
+export function describeStudioBinding(
+  binding: StudioBinding,
+  behaviors: StudioBehavior[],
+  studioLayers: StudioLayer[],
+  macros: KeymapMacro[] = [],
+  prev?: string
+): { code: string; exact: boolean } {
+  // エンコーダー専用 behavior はキーに置けないので、既存の記述があっても &trans にします。
+  const target = behaviors.find((b) => b.id === binding.behaviorId);
+  if (target && M2R_SENSOR_ONLY_NODES.has(target.displayName.trim().toLowerCase())) {
+    return { code: "&trans", exact: false };
+  }
+  const substitute = () => ({
+    code: usablePreviousBinding(prev, behaviors) ?? "&trans",
+    exact: false,
+  });
+  const code = formatStudioBindingCode(binding, behaviors, studioLayers, macros);
+  return code === null ? substitute() : { code, exact: true };
+}
+
+/** 逆変換できないキーを、prev (本体から読む前の記述)・&trans で代用して文字列にする */
 export function formatStudioBinding(
   binding: StudioBinding,
   behaviors: StudioBehavior[],
   studioLayers: StudioLayer[],
-  macros: KeymapMacro[] = []
+  macros: KeymapMacro[] = [],
+  prev?: string
 ): string {
+  return describeStudioBinding(binding, behaviors, studioLayers, macros, prev).code;
+}
+
+/** 本体の binding を、そのまま同じ内容でキーマップへ書き戻せるかを返す */
+export function isStudioBindingExact(
+  binding: StudioBinding,
+  behaviors: StudioBehavior[],
+  studioLayers: StudioLayer[],
+  macros: KeymapMacro[] = []
+): boolean {
+  return describeStudioBinding(binding, behaviors, studioLayers, macros).exact;
+}
+
+/** 逆変換できないときは null を返す */
+function formatStudioBindingCode(
+  binding: StudioBinding,
+  behaviors: StudioBehavior[],
+  studioLayers: StudioLayer[],
+  macros: KeymapMacro[]
+): string | null {
   const bh = behaviors.find((b) => b.id === binding.behaviorId);
-  if (!bh) return "&trans";
+  if (!bh) return null;
 
   const name = bh.displayName.trim();
   const low = name.toLowerCase();
@@ -1084,12 +1215,33 @@ export function formatStudioBinding(
     return `&${matchedMacro.id}`;
   }
 
-  return `&${name}`;
+  // キーマップに書けるのはラベルだけです。ノード名・display-name をそのまま書くと DT のビルドが失敗します。
+  const spec = M2R_BEHAVIOR_BY_NODE[low] ?? STANDARD_BEHAVIOR_BY_DISPLAY_NAME[low];
+  if (spec) {
+    const params = [binding.param1, binding.param2];
+    const args: string[] = [];
+    for (let i = 0; i < spec.args.length; i++) {
+      const kind = spec.args[i];
+      if (kind === "hid") {
+        const key = formatHidUsageKeycode(params[i]);
+        if (!key) return null;
+        args.push(key);
+      } else if (kind === "layer") {
+        args.push(String(layerIndexFromId(params[i])));
+      } else {
+        args.push(String(params[i]));
+      }
+    }
+    return [`&${spec.label}`, ...args].join(" ");
+  }
+
+  // エンコーダー専用 behavior はキーに置けず、そのほかの未知の behavior は引数の意味が分かりません。
+  return null;
 }
 
 // 編集中の参照番号を固定 ID 経由で新しい表示順に変換します。
 export function remapLayerBinding(code: string, before: KeymapLayer[], after: KeymapLayer[]) {
-  return code.replace(/^(\s*&(?:mo|lt|tog|tg|to|sl)\s+)(\d+)\b/, (_, prefix, index) => {
+  return code.replace(/^(\s*&(?:mo|lt|tog|tg|to|sl|lt_desk_gesture)\s+)(\d+)\b/, (_, prefix, index) => {
     const id = before[Number(index)]?.studioId;
     const target = after.findIndex(l => l.studioId === id);
     if (id === undefined || target < 0) throw new Error("参照中のレイヤーは削除できません");
@@ -1108,7 +1260,7 @@ export function studioSnapshotToKeymapLayers(
     const bindings = Array.from({ length: 43 }, (_, ki) => {
       const b = stLayer.bindings[ki];
       if (!b) return prev?.bindings[ki] ?? "&trans";
-      return formatStudioBinding(b, snapshot.behaviors, snapshot.layers, macros);
+      return formatStudioBinding(b, snapshot.behaviors, snapshot.layers, macros, prev?.bindings[ki]);
     });
     return {
       studioId: stLayer.id,

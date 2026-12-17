@@ -79,6 +79,21 @@
         #input-processor-cells = <0>;
     };
 
+    /*
+     * トラックボール感度。引数は既定値で、BLE ライブ設定 (M2R Console) があればそちらが優先されます。
+     *   cursor: 水平・垂直の実効 CPI (センサーの cpi に対する倍率 = 実効 CPI / cpi)
+     *   scroll: ボールスクロールの倍率 (mul / div)
+     */
+    zip_m2r_cursor_scale: zip_m2r_cursor_scale {
+        compatible = "m2r,input-processor-cursor-scale";
+        #input-processor-cells = <2>;
+    };
+
+    zip_m2r_scroll_scale: zip_m2r_scroll_scale {
+        compatible = "m2r,input-processor-scroll-scale";
+        #input-processor-cells = <2>;
+    };
+
     /* Layer 7 (- ホールド): タブ操作ジェスチャ (カーソル停止 / Win・macOS 自動切替) */
     zip_gesture_tab: zip_gesture_tab {
         compatible = "zmk,input-processor-mouse-gesture";
@@ -144,12 +159,12 @@
     trackball_listener: trackball_listener {
         compatible = "zmk,input-listener";
         device = <&trackball>;
-        input-processors = <&zip_m2r_temp_layer 5 10000>, <&zip_x_scaler 2 3>, <&zip_y_scaler 11 12>;
+        input-processors = <&zip_m2r_temp_layer 5 10000>, <&zip_m2r_cursor_scale 800 1100>;
 
         /* Layer 3 (左親指右端ホールド) / Layer 6 (P ホールド): 上下左右スクロール */
         scroller {
             layers = <3 6>;
-            input-processors = <&zip_xy_to_scroll_mapper>, <&zip_scroll_transform INPUT_TRANSFORM_Y_INVERT>, <&zip_m2r_os_scroll>, <&zip_scroll_scaler 1 12>;
+            input-processors = <&zip_xy_to_scroll_mapper>, <&zip_scroll_transform INPUT_TRANSFORM_Y_INVERT>, <&zip_m2r_os_scroll>, <&zip_m2r_scroll_scale 1 12>;
         };
 
         /* Layer 7 (- ホールド): タブジェスチャ */

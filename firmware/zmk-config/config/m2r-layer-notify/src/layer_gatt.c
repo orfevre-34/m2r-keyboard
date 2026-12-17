@@ -25,14 +25,24 @@
  *     0x03: 指定 BT プロファイル削除 (arg: 0..N-1)
  *     0x04: 全 BT プロファイル削除 (arg: 0)
  * Encoder Char UUID:     7d2e0004-4d32-5200-8000-00805f9b34fb (Read + Write)
- *   Read (8 + L*10 bytes):
+ *   Read (8 + L*10 bytes。トラックボール感度に対応する構成では、直後に 12 bytes 追加):
  *     [0] version (=1), [1] layer_count, [2..3] scroll_normal (LE), [4..5] scroll_fast (LE),
- *     [6] flags (bit0=dirty), [7] reserved, [8 + i*10..] 各レイヤー (mode, flags, cw_u32, ccw_u32)
+ *     [6] flags (bit0=dirty), [7] automouse (bit7=対応, bit6=有効, bit0-4=対象レイヤー),
+ *     [8 + i*10..] 各レイヤー (mode, flags, cw_u32, ccw_u32)
+ *     追加 12 bytes (位置は 8 + L*10):
+ *       [0] 識別 (=0xB1), [1] flags (bit0=未保存, bit1=既定値を上書き中),
+ *       [2..3] センサー CPI (LE), [4..5] 実効 X CPI (LE), [6..7] 実効 Y CPI (LE),
+ *       [8] スクロール mul, [9] スクロール div, [10..11] 予約 (=0)
  *   Write:
  *     0x01: レイヤー設定 (12 bytes)
  *     0x02: スクロール速度設定 (5 bytes)
  *     0x03: NVS 永続保存 (1 byte)
  *     0x04: keymap 既定へリセット (1 byte)
+ *     0x05: オートマウス有効/無効を保存 [0x05, enabled] (2 bytes)
+ *     0x06: トラックボール感度を RAM へ反映 [0x06, x u16 LE, y u16 LE, mul, div] (7 bytes)
+ *           範囲: x, y = 200〜3200、mul = 1〜16、div = 1〜64 (範囲外は書き込みエラー)
+ *     0x07: トラックボール感度を NVS ("m2r/tb") へ保存 (1 byte)
+ *     0x08: トラックボール感度の上書きを消して DT の既定値へ戻し、NVS から削除 (1 byte)
  * Host OS Char UUID:     7d2e0005-4d32-5200-8000-00805f9b34fb (Read + Write + Notify)
  *   Read / Notify (5 + N bytes):
  *     [0] version (=1)
