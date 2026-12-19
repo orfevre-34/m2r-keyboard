@@ -49,7 +49,7 @@ For an application update, install [uv](https://docs.astral.sh/uv/) and allow it
 
 | Mode | Left | Right | Target |
 | --- | --- | --- | --- |
-| USB serial DFU | Q W T | Y U P | XIAO serial port (2886:0044 or 0045) |
+| USB serial DFU | Q W T | Y U P | XIAO serial port (2886:0044, 0045 or 0064) |
 | Bluetooth OTA | Q R T | Y O P | AdaDFU with XIAO nRF52840 model, on battery power |
 
 In **ビルド & 書込**, choose the mode, select **更新先を検索**, check the target and choose the matching side. The bootloader does not report left/right identity. Keep power stable and use a trusted location for legacy BLE DFU. Both modes require compatible [Adafruit bootloader firmware](https://github.com/adafruit/Adafruit_nRF52_Bootloader), and OTA needs a compatible SoftDevice. Test on a permitted machine first. Hardware behavior has not been verified across XIAO versions.

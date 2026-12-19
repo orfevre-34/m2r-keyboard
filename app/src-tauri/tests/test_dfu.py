@@ -1,4 +1,8 @@
 import asyncio
+import io
+import json
+from contextlib import redirect_stdout
+from types import SimpleNamespace
 from pathlib import Path
 import subprocess
 import sys
@@ -34,6 +38,17 @@ class Peripheral:
 
 
 class TestDfu(unittest.TestCase):
+    def test_xiao_plus_dfu_excludes_application_ports(self):
+        ports = [
+            SimpleNamespace(device="COM7", vid=0x2886, pid=0x0064),
+            SimpleNamespace(device="COM6", vid=0x2886, pid=0x8064),
+            SimpleNamespace(device="COM8", vid=0x1D50, pid=0x615E),
+            SimpleNamespace(device="COM9", vid=0x1234, pid=0x0064),
+        ]
+        with patch.object(dfu, "comports", return_value=ports), redirect_stdout(io.StringIO()) as output:
+            asyncio.run(dfu.main("serial"))
+        self.assertEqual(json.loads(output.getvalue()), ["COM7"])
+
     def test_ota_checks_receipts_before_activation(self):
         image = bytes(range(160))
         client = Peripheral()

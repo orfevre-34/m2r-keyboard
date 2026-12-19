@@ -87,7 +87,7 @@ async def ota(client, image, init):
 async def main(mode, target=None, file=None):
     if mode == "serial":
         devices = {p.device: p for p in comports()
-                   if p.vid == 0x2886 and p.pid in (0x44, 0x45)}
+                   if p.vid == 0x2886 and p.pid in (0x44, 0x45, 0x64)}
     elif mode == "ota":
         found = await BleakScanner.discover(timeout=5, return_adv=True)
         devices = {d.address: d for d, adv in found.values() if adv.local_name == "AdaDFU"}
