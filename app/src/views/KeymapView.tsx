@@ -225,7 +225,10 @@ export function KeymapView({
 
   const updateLayerName = (name: string) => {
     onChangeLayers(
-      layers.map((l, i) => (i === safeIdx ? { ...l, displayName: name } : l))
+      layers.map((l, i) => (i === safeIdx ? {
+        ...l, displayName: name,
+        nameBeforeEdit: l.studioId === undefined ? undefined : l.nameBeforeEdit ?? l.displayName,
+      } : l))
     );
   };
 

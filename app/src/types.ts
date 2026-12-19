@@ -165,6 +165,8 @@ export type LayerEdit = { move: { from: number; to: number } } | "add" | { remov
 
 export interface KeymapLayer {
   studioId?: number;
+  /** Studio の名前欄を手動編集したときだけ、編集前の表示名を保持する。 */
+  nameBeforeEdit?: string;
   id: string;
   displayName: string;
   bindings: string[];

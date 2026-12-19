@@ -1251,6 +1251,19 @@ export function remapLayerBinding(code: string, before: KeymapLayer[], after: Ke
   });
 }
 
+/** 本体が空名のときに補った表示名は、ユーザーが編集するまで送信しない。 */
+export function studioLayerRenames(layers: KeymapLayer[], studio: StudioLayer[]) {
+  return layers.flatMap((layer, i) => {
+    if (layer.nameBeforeEdit === undefined) return [];
+    const name = layer.displayName.trim();
+    if (name === layer.nameBeforeEdit.trim() || name === studio[i].name.trim()) return [];
+    if (!name || new TextEncoder().encode(name).length >= 20) {
+      throw new Error("レイヤー名は UTF-8 で1〜19バイトにしてください");
+    }
+    return [{ rename: { id: studio[i].id, name } }];
+  });
+}
+
 /** ZMK Studio スナップショットから画面表示用の KeymapLayer[] を構築する */
 export function studioSnapshotToKeymapLayers(
   snapshot: StudioSnapshot,
@@ -1267,7 +1280,7 @@ export function studioSnapshotToKeymapLayers(
     return {
       studioId: stLayer.id,
       id: prev?.id ?? `layer_${stLayer.id}`,
-      displayName: stLayer.name?.trim() || prev?.displayName || `Layer ${idx}`,
+      displayName: stLayer.name?.trim() || prev?.nameBeforeEdit || prev?.displayName || `Layer ${idx}`,
       bindings,
       sensorBindings: prev?.sensorBindings ?? "&scroll_up_down",
     };

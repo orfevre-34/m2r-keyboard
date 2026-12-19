@@ -45,6 +45,7 @@ import {
   resolveStudioBinding,
   sensorBindingToLivePayload,
   studioSnapshotToKeymapLayers,
+  studioLayerRenames,
 } from "./data/m2rLayout";
 import { M2rIcon } from "./components/M2rIcon";
 import { BatteryView } from "./views/BatteryView";
@@ -743,14 +744,7 @@ export function App() {
           bundle.layers.some((l, i) => l.studioId !== studio.layers[i].id)) {
         throw new Error("構成が一致しません。先に本体から読み込んでください");
       }
-      const edits = bundle.layers.flatMap((l, i) => {
-        const name = l.displayName.trim();
-        if (name === studio.layers[i].name) return [];
-        if (!name || new TextEncoder().encode(name).length >= 20) {
-          throw new Error("レイヤー名は UTF-8 で1〜19バイトにしてください");
-        }
-        return [{ rename: { id: studio.layers[i].id, name } }];
-      });
+      const edits = studioLayerRenames(bundle.layers, studio.layers);
       await invoke("studio_edit_layers", { ids: studio.layers.map(l => l.id), edits });
       const current = studioSnapshotToKeymapLayers(studio, bundle.layers, bundle.macros);
       let syncedCount = 0;
@@ -801,10 +795,16 @@ export function App() {
 
       const snap = await invoke<StudioSnapshot>("studio_refresh");
       if (!snap.unlocked || snap.layers.length !== studio.layers.length || snap.layers.some((l, i) =>
-        l.id !== studio.layers[i].id || l.name !== bundle.layers[i].displayName.trim())) {
+        l.id !== studio.layers[i].id) || edits.some(({ rename }) =>
+          snap.layers.find(l => l.id === rename.id)?.name !== rename.name)) {
         throw new Error("保存後のレイヤー構成を確認できません。本体から再読込してください");
       }
       setStudio(snap);
+      setBundle(prev => prev && ({ ...prev, layers: prev.layers.map((l, i) =>
+        l.nameBeforeEdit === undefined ? l : {
+          ...l, nameBeforeEdit: undefined,
+          displayName: snap.layers[i].name.trim() || l.nameBeforeEdit,
+        }) }));
       if (!skippedCodes.length) setStudioDirty(false);
 
       const detailParts: string[] = [];

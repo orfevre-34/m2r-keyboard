@@ -19,6 +19,20 @@ test("移動後もレイヤー参照とエンコーダーを固定 ID で保持�
 // ---- A: 存在しない DT ラベルの書き込みを防ぐ変換 ----
 import * as layout from "../src/data/m2rLayout.ts";
 
+test("キーのみの保存で空名・補完名・前後の空白を RPC 12 に送らない", () => {
+  const layers = ["", "", "  Base "].map((name, id) => ({ id, name, bindings: [] }));
+  const draft = studioSnapshotToKeymapLayers({ layers }, [{ displayName: "ローカル表示用の長い名前", bindings: [] }]);
+  draft[0].bindings[0] = "&kp A";
+  assert.deepEqual(layout.studioLayerRenames(draft, layers), []);
+  draft[1].nameBeforeEdit = draft[1].displayName;
+  assert.deepEqual(layout.studioLayerRenames(draft, layers), []);
+  draft[1].displayName = "記号";
+  assert.deepEqual(layout.studioLayerRenames(draft, layers), [{ rename: { id: 1, name: "記号" } }]);
+  assert.equal(studioSnapshotToKeymapLayers({ layers }, draft)[1].displayName, "Layer 1");
+  draft[1].displayName = "長".repeat(7);
+  assert.throws(() => layout.studioLayerRenames(draft, layers));
+});
+
 const NODE_NAMES = [
   "Key Press", "Layer-Tap", "Momentary Layer", "Transparent",
   "behavior_m2r_os_kp", "behavior_m2r_os_app_switch", "behavior_lt_desk_gesture",
