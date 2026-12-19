@@ -135,7 +135,14 @@ static int press(struct zmk_behavior_binding *binding, struct zmk_behavior_bindi
 static int release(struct zmk_behavior_binding *binding, struct zmk_behavior_binding_event event) {
     return 0;
 }
-static const struct behavior_driver_api api = {.binding_pressed = press, .binding_released = release};
+static const struct behavior_driver_api api = {
+    .binding_pressed = press,
+    .binding_released = release,
+#if IS_ENABLED(CONFIG_ZMK_BEHAVIOR_METADATA)
+    // The slot is a DT property. Studio must validate a zero-argument binding.
+    .get_parameter_metadata = zmk_behavior_get_empty_param_metadata,
+#endif
+};
 #define DT_DRV_COMPAT m2r_behavior_live_macro
 #define INSTANCE(n) static const uint8_t slot_##n = DT_INST_PROP(n, slot); \
     BEHAVIOR_DT_INST_DEFINE(n, NULL, NULL, NULL, &slot_##n, POST_KERNEL, \
