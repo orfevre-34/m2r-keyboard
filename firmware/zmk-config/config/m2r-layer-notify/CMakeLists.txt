@@ -1,6 +1,6 @@
 if(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
   target_sources(app PRIVATE src/m2r_host_os.c src/m2r_encoder.c src/m2r_trackball.c)
   if(CONFIG_ZMK_BLE)
-    target_sources(app PRIVATE src/layer_gatt.c)
+    target_sources(app PRIVATE src/layer_gatt.c src/m2r_library.c)
   endif()
 endif()

@@ -1,0 +1,16 @@
+/ {
+    behaviors {
+#define CELLS #binding-cells
+#define LIVE_MACRO(n) m2r_live##n: m2r_live##n { compatible = "m2r,behavior-live-macro"; slot = <n>; CELLS = <0>; };
+        LIVE_MACRO(1)
+        LIVE_MACRO(2)
+        LIVE_MACRO(3)
+        LIVE_MACRO(4)
+        LIVE_MACRO(5)
+        LIVE_MACRO(6)
+        LIVE_MACRO(7)
+        LIVE_MACRO(8)
+#undef LIVE_MACRO
+#undef CELLS
+    };
+};

@@ -985,7 +985,7 @@ export function resolveStudioBinding(
 
   if (parts.length === 1 && head.startsWith("&")) {
     const macroId = head.slice(1);
-    const macro = macros.find((m) => m.id === macroId);
+    const macro = macros.find((m) => m.id === macroId && !/^m2r_live[1-8]$/.test(m.id));
     const bh =
       (macro?.displayName ? findExact(macro.displayName) : undefined) ?? findExact(macroId);
     if (bh) {
@@ -1207,6 +1207,8 @@ function formatStudioBindingCode(
     return `&out ${OUT_CMD_TO_NAME[binding.param1] ?? "OUT_TOG"}`;
   }
 
+  // Dynamic slots have stable DT names independent of user-editable labels.
+  if (/^m2r_live[1-8]$/.test(low)) return `&${low}`;
   // マクロ名一致を探索
   const matchedMacro = macros.find(
     (m) => m.displayName.trim().toLowerCase() === low || m.id.toLowerCase() === low

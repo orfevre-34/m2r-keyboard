@@ -36,6 +36,7 @@ import type {
   ZmkConfigBundle,
 } from "./types";
 import { KeymapView } from "./views/KeymapView";
+import { useKeyboardLibrary } from "./useKeyboardLibrary";
 import { MacroView } from "./views/MacroView";
 import {
   liveLayerToSensorBinding,
@@ -342,6 +343,10 @@ export function App() {
       notify(`設定の保存に失敗: ${String(e)}`);
     }
   };
+
+  const { library, edit: editLibrary, controls: libraryControls, loading: libraryLoading } = useKeyboardLibrary(
+    status.connected && bundle ? status.deviceId : "", bundle?.macros ?? [], settings.btProfileLabels,
+    btProfileLabels => void handleUpdateSettings({ btProfileLabels }), notify);
 
   const handleRefreshBattery = async () => {
     setRefreshing(true);
@@ -1386,10 +1391,13 @@ export function App() {
             </div>
           )}
 
+          {(tab === "macro" || tab === "battery") && libraryControls}
           {tab === "keymap" && bundle && (
             <KeymapView
               layers={bundle.layers}
-              macros={bundle.macros}
+              macros={library ? [...library.macros, ...bundle.macros.map(m => ({
+                ...m, displayName: `${m.displayName}（旧・固定）`,
+              }))] : bundle.macros}
               studio={studio}
               studioAvailable={status.studioAvailable}
               studioBusy={studioBusy}
@@ -1423,11 +1431,14 @@ export function App() {
             />
           )}
 
-          {tab === "macro" && bundle && (
+          {tab === "macro" && bundle && !libraryLoading && (
             <MacroView
-              macros={bundle.macros}
+              key={library ? status.deviceId : "local"}
+              live={!!library}
+              macros={library?.macros ?? bundle.macros}
               dirty={dirty}
               onChange={(macros) => {
+                if (library) return editLibrary({ macros });
                 setBundle({ ...bundle, macros });
                 setDirty(true);
               }}
@@ -1436,17 +1447,18 @@ export function App() {
             />
           )}
 
-          {tab === "battery" && (
+          {tab === "battery" && !libraryLoading && (
             <BatteryView
               status={status}
               history={history}
               devices={devices}
-              settings={settings}
+              settings={library ? { ...settings, btProfileLabels: library.labels } : settings}
               refreshing={refreshing}
               btBusy={btBusy}
               onRefresh={handleRefreshBattery}
               onScanDevices={handleScanDevices}
-              onUpdateSettings={handleUpdateSettings}
+              onUpdateSettings={patch => library && patch.btProfileLabels
+                ? editLibrary({ labels: patch.btProfileLabels }) : handleUpdateSettings(patch)}
               onSetOutputTransport={handleSetOutputTransport}
               onSelectBtProfile={handleSelectBtProfile}
               onClearBtProfile={handleClearBtProfile}

@@ -120,6 +120,18 @@ const ZMK_TEMPLATE_FILES: &[(&str, &str)] = &[
         include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_encoder.c"),
     ),
     (
+        "config/m2r-layer-notify/src/m2r_library.c",
+        include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_library.c"),
+    ),
+    (
+        "config/m2r-layer-notify/dts/bindings/behaviors/m2r,behavior-live-macro.yaml",
+        include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/dts/bindings/behaviors/m2r,behavior-live-macro.yaml"),
+    ),
+    (
+        "config/boards/shields/m2r/m2r-live.dtsi",
+        include_str!("../../../firmware/zmk-config/config/boards/shields/m2r/m2r-live.dtsi"),
+    ),
+    (
         "config/m2r-layer-notify/src/layer_gatt.c",
         include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/layer_gatt.c"),
     ),
@@ -419,6 +431,13 @@ pub fn ensure_zmk_config_template(dir: &Path) -> Result<(), String> {
     for (rel, content) in ZMK_TEMPLATE_FILES {
         let dst = dir.join(rel);
         let is_internal_module = rel.starts_with("config/m2r-layer-notify/");
+        if dst.exists() && rel.ends_with("/m2r.dtsi") {
+            let text = fs::read_to_string(&dst).map_err(|e| e.to_string())?;
+            if !text.contains("#include \"m2r-live.dtsi\"") {
+                fs::write(&dst, format!("{text}\n#include \"m2r-live.dtsi\"\n"))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
         if dst.exists() && !is_internal_module {
             continue;
         }

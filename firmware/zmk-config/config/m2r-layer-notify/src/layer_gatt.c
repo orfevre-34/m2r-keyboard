@@ -92,6 +92,10 @@
 #define M2R_HOST_OS_CHRC_UUID \
     BT_UUID_128_ENCODE(0x7d2e0005, 0x4d32, 0x5200, 0x8000, 0x00805f9b34fb)
 
+#define M2R_LIBRARY_UUID BT_UUID_128_ENCODE(0x7d2e0006, 0x4d32, 0x5200, 0x8000, 0x00805f9b34fb)
+extern ssize_t library_read(struct bt_conn *, const struct bt_gatt_attr *, void *, uint16_t, uint16_t);
+extern ssize_t library_write(struct bt_conn *, const struct bt_gatt_attr *, const void *, uint16_t, uint16_t, uint8_t);
+
 #define M2R_STATUS_VERSION 1
 #define M2R_MAX_PROFILES 8
 #define M2R_STATUS_FULL_BUF_SIZE (5 + M2R_MAX_PROFILES * 8)
@@ -339,7 +343,11 @@ BT_GATT_SERVICE_DEFINE(
                            BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE | BT_GATT_CHRC_NOTIFY,
                            BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT,
                            read_host_os_cfg, write_host_os_cfg, NULL),
-    BT_GATT_CCC(host_os_ccc_cfg_changed, BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT));
+    BT_GATT_CCC(host_os_ccc_cfg_changed, BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT),
+    BT_GATT_CHARACTERISTIC(BT_UUID_DECLARE_128(M2R_LIBRARY_UUID),
+                           BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
+                           BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT,
+                           library_read, library_write, NULL));
 
 static void notify_layer_work_cb(struct k_work *work) {
     ARG_UNUSED(work);

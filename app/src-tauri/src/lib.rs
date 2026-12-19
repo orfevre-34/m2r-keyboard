@@ -945,6 +945,20 @@ async fn poll_once(app: AppHandle, state: Arc<AppState>) -> KeyboardStatus {
 // ---------- Tauri Commands ----------
 
 #[tauri::command]
+async fn keyboard_library(
+    state: State<'_, Arc<AppState>>, device_id: String, data: Option<Vec<u8>>,
+) -> Result<Vec<u8>, String> {
+    {
+        let status = state.status.lock().unwrap();
+        if !status.connected || device_id.is_empty() || status.device_id != device_id {
+            return Err("接続先が変わりました".into());
+        }
+    }
+    tokio::task::spawn_blocking(move || ble::library_io(&device_id, data))
+        .await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn get_settings(state: State<'_, Arc<AppState>>) -> AppSettings {
     state.settings.lock().unwrap().clone()
 }
@@ -1877,6 +1891,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            keyboard_library,
             get_settings,
             update_settings,
             toggle_hud,

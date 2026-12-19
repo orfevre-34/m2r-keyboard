@@ -330,6 +330,37 @@ pub fn encode_host_os_set_bt_slot(slot: u8, os_code: u8) -> [u8; 3] {
     [M2R_HOST_OS_CMD_SET_BT_SLOT, slot, os_code]
 }
 
+pub fn library_io(id: &str, data: Option<Vec<u8>>) -> Result<Vec<u8>, String> {
+    let mut packets = Vec::new();
+    if let Some(bytes) = &data {
+        if !(10..=512).contains(&bytes.len()) { return Err("本体容量は512バイトです".into()); }
+        let nonce = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default().subsec_nanos() | 1).to_le_bytes();
+        for offset in (0..bytes.len()).step_by(14).chain(std::iter::once(bytes.len())) {
+            let mut packet = nonce.to_vec();
+            packet.extend((offset as u16).to_le_bytes());
+            packet.extend(&bytes[offset..bytes.len().min(offset+14)]);
+            packets.push(packet);
+        }
+    }
+    #[cfg(target_os = "windows")]
+    let result = win_ble::library_io(id, &packets)?;
+    #[cfg(target_os = "macos")]
+    let result = {
+        let uuid = "7d2e0006-4d32-5200-8000-00805f9b34fb";
+        for packet in packets {
+            macos_ble::write_char_raw(id, M2R_LAYER_SERVICE_UUID_STR, uuid, &packet)?;
+        }
+        macos_ble::read_char_raw(id, M2R_LAYER_SERVICE_UUID_STR, uuid)?
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let result = Vec::<u8>::new();
+    if result.is_empty() || data.as_ref().is_some_and(|d| *d != result) {
+        return Err("本体の保存を確認できません。再読込してください".into());
+    }
+    Ok(result)
+}
+
 pub fn encode_host_os_set_usb(os_code: u8) -> [u8; 2] {
     [M2R_HOST_OS_CMD_SET_USB, os_code]
 }
@@ -725,6 +756,21 @@ mod win_ble {
         write_char_bytes(ch, &[opcode, arg])
     }
 
+    pub(super) fn library_io(id: &str, packets: &[Vec<u8>]) -> Result<Vec<u8>, String> {
+        let dev = BluetoothLEDevice::FromIdAsync(&HSTRING::from(id))
+            .and_then(|op| op.get()).map_err(|e| e.to_string())?;
+        let svc = find_service_prefer_cached(&dev, M2R_LAYER_SERVICE_GUID)?;
+        let ch = find_char_prefer_cached(&svc, windows::core::GUID::from_u128(
+            0x7d2e0006_4d32_5200_8000_00805f9b34fb))
+            .map_err(|_| "本体保存には右ファームウェアの更新が必要です")?;
+        for packet in packets {
+            write_char_bytes(&ch, packet)?;
+        }
+        let response = ch.ReadValueWithCacheModeAsync(BluetoothCacheMode::Uncached)
+            .and_then(|op| op.get()).map_err(|e| e.to_string())?;
+        decode_read(response).ok_or_else(|| "本体の読み取りに失敗しました".into())
+    }
+
     fn read_char_bytes(ch: &GattCharacteristic) -> Option<Vec<u8>> {
         let read_res = ch
             .ReadValueWithCacheModeAsync(BluetoothCacheMode::Uncached)
@@ -734,6 +780,10 @@ mod win_ble {
                     .and_then(|op| op.get())
             })
             .ok()?;
+        decode_read(read_res)
+    }
+
+    fn decode_read(read_res: windows::Devices::Bluetooth::GenericAttributeProfile::GattReadResult) -> Option<Vec<u8>> {
         if read_res.Status().ok() != Some(GattCommunicationStatus::Success) {
             return None;
         }

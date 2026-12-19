@@ -9,6 +9,7 @@ import {
 import type { KeymapMacro } from "../types";
 
 interface MacroViewProps {
+  live: boolean;
   macros: KeymapMacro[];
   onChange: (next: KeymapMacro[]) => void;
   onSaveConfig: () => void;
@@ -18,10 +19,10 @@ interface MacroViewProps {
 
 type EditorMode = "text" | "steps";
 
-function nextMacroId(macros: KeymapMacro[]): string {
+function nextMacroId(macros: KeymapMacro[], live: boolean): string {
   const used = new Set(macros.map((m) => m.id));
   for (let i = 1; i <= 99; i++) {
-    const candidate = `m2r_m${i}`;
+    const candidate = live ? `m2r_live${i}` : `m2r_m${i}`;
     if (!used.has(candidate)) return candidate;
   }
   return `m2r_m${Date.now().toString().slice(-4)}`;
@@ -38,6 +39,7 @@ function macroPreview(m: KeymapMacro): string {
 }
 
 export function MacroView({
+  live,
   macros,
   onChange,
   onSaveConfig,
@@ -97,7 +99,7 @@ export function MacroView({
     appendEnter?: boolean;
     bindings?: string[];
   }) => {
-    const id = nextMacroId(macros);
+    const id = nextMacroId(macros, live);
     let bindings = preset?.bindings ?? [];
     if (preset?.text !== undefined) {
       bindings = textToMacroBindings(preset.text, {
@@ -140,12 +142,12 @@ export function MacroView({
       <div className="stage stage-col">
         <div className="section-row" style={{ paddingTop: 0 }}>
           <div className="row-label">
-            <span className="row-title">登録済みマクロ ({macros.length})</span>
+            <span className="row-title">{live ? "本体マクロ" : "PC側マクロ"} ({macros.length}{live && "/8"})</span>
             <span className="row-desc">
               作成したマクロはキーマップ画面の「マクロ」カテゴリから任意のキーに割り当てられます
             </span>
           </div>
-          <button type="button" className="btn btn-sm btn-primary" onClick={() => createMacro()}>
+          <button type="button" className="btn btn-sm btn-primary" disabled={live && macros.length >= 8} onClick={() => createMacro()}>
             <Plus size={14} strokeWidth={1.5} /> 新規作成
           </button>
         </div>
@@ -232,13 +234,13 @@ export function MacroView({
           <button type="button" className="btn btn-sm" onClick={onJumpToKeymap}>
             キーマップで割り当てる <ArrowRight size={14} strokeWidth={1.5} />
           </button>
-          <button
+          {!live && <button
             type="button"
             className={`btn btn-sm${dirty ? " btn-primary" : ""}`}
             onClick={onSaveConfig}
           >
             <Save size={14} strokeWidth={1.5} /> m2r.keymap へ保存
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -464,7 +466,7 @@ export function MacroView({
             </div>
 
             <p className="row-desc" style={{ margin: 0 }}>
-              保存後に「ビルド &amp; 書込」から右側（m2r_right.uf2）を再ビルドして実機へ反映します
+              {live ? "本体保存後は再ビルド不要です。&kp のみ、各100ステップまで。名前を含む全体で512バイト。削除後のスロット再利用時はキー割り当てを確認してください。" : "保存後に「ビルド & 書込」から右側（m2r_right.uf2）を再ビルドして実機へ反映します"}
             </p>
           </>
         )}

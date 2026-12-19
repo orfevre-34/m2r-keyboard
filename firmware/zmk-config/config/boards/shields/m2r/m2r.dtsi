@@ -7,6 +7,7 @@
 #include <dt-bindings/zmk/matrix_transform.h>
 #include <physical_layouts.dtsi>
 
+#include "m2r-live.dtsi"
 / {
     aliases {
         /* XIAO BLE オンボード RGB LED(zmk-rgbled-widget 用) */

@@ -1,0 +1,7 @@
+description: M2R persistent macro slot
+compatible: "m2r,behavior-live-macro"
+include: zero_param.yaml
+properties:
+  slot:
+    type: int
+    required: true
