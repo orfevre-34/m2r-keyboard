@@ -1395,9 +1395,7 @@ export function App() {
           {tab === "keymap" && bundle && (
             <KeymapView
               layers={bundle.layers}
-              macros={library ? [...library.macros, ...bundle.macros.map(m => ({
-                ...m, displayName: `${m.displayName}（旧・固定）`,
-              }))] : bundle.macros}
+              macros={library?.macros ?? []}
               studio={studio}
               studioAvailable={status.studioAvailable}
               studioBusy={studioBusy}
@@ -1431,18 +1429,14 @@ export function App() {
             />
           )}
 
-          {tab === "macro" && bundle && !libraryLoading && (
+          {tab === "macro" && bundle && !libraryLoading && !library && (
+            <p className="row-desc">マクロの編集には Bluetooth でキーボードに接続し、本体データを読み込んでください。</p>
+          )}
+          {tab === "macro" && library && (
             <MacroView
-              key={library ? status.deviceId : "local"}
-              live={!!library}
-              macros={library?.macros ?? bundle.macros}
-              dirty={dirty}
-              onChange={(macros) => {
-                if (library) return editLibrary({ macros });
-                setBundle({ ...bundle, macros });
-                setDirty(true);
-              }}
-              onSaveConfig={handleSaveConfig}
+              key={status.deviceId}
+              macros={library.macros}
+              onChange={macros => editLibrary({ macros })}
               onJumpToKeymap={() => setTab("keymap")}
             />
           )}

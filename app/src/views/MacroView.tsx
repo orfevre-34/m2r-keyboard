@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowRight, Plus, Save, Trash2, X } from "lucide-react";
+import { ArrowRight, Plus, Trash2, X } from "lucide-react";
 import {
   MACRO_STEP_PRESETS,
   formatBindingSummary,
@@ -9,23 +9,18 @@ import {
 import type { KeymapMacro } from "../types";
 
 interface MacroViewProps {
-  live: boolean;
   macros: KeymapMacro[];
   onChange: (next: KeymapMacro[]) => void;
-  onSaveConfig: () => void;
   onJumpToKeymap: () => void;
-  dirty: boolean;
 }
 
 type EditorMode = "text" | "steps";
 
-function nextMacroId(macros: KeymapMacro[], live: boolean): string {
+function nextMacroId(macros: KeymapMacro[]): string | undefined {
   const used = new Set(macros.map((m) => m.id));
-  for (let i = 1; i <= 99; i++) {
-    const candidate = live ? `m2r_live${i}` : `m2r_m${i}`;
-    if (!used.has(candidate)) return candidate;
+  for (let i = 1; i <= 8; i++) {
+    if (!used.has(`m2r_live${i}`)) return `m2r_live${i}`;
   }
-  return `m2r_m${Date.now().toString().slice(-4)}`;
 }
 
 function macroPreview(m: KeymapMacro): string {
@@ -39,12 +34,9 @@ function macroPreview(m: KeymapMacro): string {
 }
 
 export function MacroView({
-  live,
   macros,
   onChange,
-  onSaveConfig,
   onJumpToKeymap,
-  dirty,
 }: MacroViewProps) {
   const [selectedId, setSelectedId] = useState<string | null>(macros[0]?.id ?? null);
   const [mode, setMode] = useState<EditorMode>("text");
@@ -99,7 +91,8 @@ export function MacroView({
     appendEnter?: boolean;
     bindings?: string[];
   }) => {
-    const id = nextMacroId(macros, live);
+    const id = nextMacroId(macros);
+    if (!id) return;
     let bindings = preset?.bindings ?? [];
     if (preset?.text !== undefined) {
       bindings = textToMacroBindings(preset.text, {
@@ -142,12 +135,12 @@ export function MacroView({
       <div className="stage stage-col">
         <div className="section-row" style={{ paddingTop: 0 }}>
           <div className="row-label">
-            <span className="row-title">{live ? "本体マクロ" : "PC側マクロ"} ({macros.length}{live && "/8"})</span>
+            <span className="row-title">本体マクロ ({macros.length}/8)</span>
             <span className="row-desc">
               作成したマクロはキーマップ画面の「マクロ」カテゴリから任意のキーに割り当てられます
             </span>
           </div>
-          <button type="button" className="btn btn-sm btn-primary" disabled={live && macros.length >= 8} onClick={() => createMacro()}>
+          <button type="button" className="btn btn-sm btn-primary" disabled={macros.length >= 8} onClick={() => createMacro()}>
             <Plus size={14} strokeWidth={1.5} /> 新規作成
           </button>
         </div>
@@ -234,13 +227,6 @@ export function MacroView({
           <button type="button" className="btn btn-sm" onClick={onJumpToKeymap}>
             キーマップで割り当てる <ArrowRight size={14} strokeWidth={1.5} />
           </button>
-          {!live && <button
-            type="button"
-            className={`btn btn-sm${dirty ? " btn-primary" : ""}`}
-            onClick={onSaveConfig}
-          >
-            <Save size={14} strokeWidth={1.5} /> m2r.keymap へ保存
-          </button>}
         </div>
       </div>
 
@@ -466,7 +452,7 @@ export function MacroView({
             </div>
 
             <p className="row-desc" style={{ margin: 0 }}>
-              {live ? "本体保存後は再ビルド不要です。&kp のみ、各100ステップまで。名前を含む全体で512バイト。削除後のスロット再利用時はキー割り当てを確認してください。" : "保存後に「ビルド & 書込」から右側（m2r_right.uf2）を再ビルドして実機へ反映します"}
+              本体保存後は再ビルド不要です。&amp;kp のみ、各100ステップまで。名前を含む全体で512バイト。削除後のスロット再利用時はキー割り当てを確認してください。
             </p>
           </>
         )}
