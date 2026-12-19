@@ -330,7 +330,11 @@ pub fn encode_host_os_set_bt_slot(slot: u8, os_code: u8) -> [u8; 3] {
     [M2R_HOST_OS_CMD_SET_BT_SLOT, slot, os_code]
 }
 
-pub fn library_io(id: &str, data: Option<Vec<u8>>) -> Result<Vec<u8>, String> {
+pub fn library_io(
+    id: &str,
+    data: Option<Vec<u8>>,
+    #[cfg(windows)] subscription: Option<&LayerSubscription>,
+) -> Result<Vec<u8>, String> {
     let mut packets = Vec::new();
     if let Some(bytes) = &data {
         if !(10..=512).contains(&bytes.len()) { return Err("本体容量は512バイトです".into()); }
@@ -344,7 +348,7 @@ pub fn library_io(id: &str, data: Option<Vec<u8>>) -> Result<Vec<u8>, String> {
         }
     }
     #[cfg(target_os = "windows")]
-    let result = win_ble::library_io(id, &packets)?;
+    let result = win_ble::library_io(id, &packets, subscription)?;
     #[cfg(target_os = "macos")]
     let result = {
         let uuid = "7d2e0006-4d32-5200-8000-00805f9b34fb";
@@ -756,13 +760,40 @@ mod win_ble {
         write_char_bytes(ch, &[opcode, arg])
     }
 
-    pub(super) fn library_io(id: &str, packets: &[Vec<u8>]) -> Result<Vec<u8>, String> {
-        let dev = BluetoothLEDevice::FromIdAsync(&HSTRING::from(id))
-            .and_then(|op| op.get()).map_err(|e| e.to_string())?;
-        let svc = find_service_prefer_cached(&dev, M2R_LAYER_SERVICE_GUID)?;
-        let ch = find_char_prefer_cached(&svc, windows::core::GUID::from_u128(
-            0x7d2e0006_4d32_5200_8000_00805f9b34fb))
-            .map_err(|_| "本体保存には右ファームウェアの更新が必要です")?;
+    // Windows may deny discovery on a second service while notifications are active.
+    // Enumerate the subscribed service, refreshing its attribute list after an update.
+    fn library_characteristic(svc: &GattDeviceService) -> Result<GattCharacteristic, String> {
+        let uuid = windows::core::GUID::from_u128(0x7d2e0006_4d32_5200_8000_00805f9b34fb);
+        for mode in [BluetoothCacheMode::Cached, BluetoothCacheMode::Uncached] {
+            let result = svc.GetCharacteristicsWithCacheModeAsync(mode)
+                .and_then(|op| op.get()).map_err(|e| format!("本体保存サービスの検索に失敗: {e}"))?;
+            let status = result.Status().map_err(|e| e.to_string())?;
+            if status != GattCommunicationStatus::Success {
+                if mode == BluetoothCacheMode::Cached { continue; }
+                return Err(format!("本体保存サービスに接続できません ({status:?})。再読込してください"));
+            }
+            let chars = result.Characteristics().map_err(|e| e.to_string())?;
+            for i in 0..chars.Size().map_err(|e| e.to_string())? {
+                let ch = chars.GetAt(i).map_err(|e| e.to_string())?;
+                if ch.Uuid().ok() == Some(uuid) { return Ok(ch); }
+            }
+        }
+        Err("本体保存の通信項目がありません。Bluetoothの再接続後に再読込してください".into())
+    }
+
+    pub(super) fn library_io(
+        id: &str, packets: &[Vec<u8>], subscription: Option<&LayerSubscription>,
+    ) -> Result<Vec<u8>, String> {
+        let dev;
+        let svc;
+        let ch = if let Some(sub) = subscription.filter(|s| s.device_id == id) {
+            library_characteristic(&sub._svc)?
+        } else {
+            dev = BluetoothLEDevice::FromIdAsync(&HSTRING::from(id))
+                .and_then(|op| op.get()).map_err(|e| e.to_string())?;
+            svc = find_service_prefer_cached(&dev, M2R_LAYER_SERVICE_GUID)?;
+            library_characteristic(&svc)?
+        };
         for packet in packets {
             write_char_bytes(&ch, packet)?;
         }
@@ -2068,6 +2099,19 @@ pub fn write_m2r_host_os(device_id: &str, payload: &[u8]) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires a connected M2R with library firmware and Console closed"]
+    fn read_library_while_subscribed() {
+        let status = poll_keyboard_status("M2R");
+        assert!(status.connected);
+        let id = &status.device_id;
+        let (sub, ..) = LayerSubscription::subscribe(id, |_| {}, |_| {}, |_| {}).unwrap();
+        let bytes = library_io(id, None, Some(&sub)).unwrap();
+        assert_eq!(bytes.first(), Some(&1));
+        assert!((10..=512).contains(&bytes.len()));
+    }
 
     #[test]
     fn parse_full_status_decodes_transport_and_profiles() {

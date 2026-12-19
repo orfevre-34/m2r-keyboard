@@ -954,8 +954,17 @@ async fn keyboard_library(
             return Err("接続先が変わりました".into());
         }
     }
-    tokio::task::spawn_blocking(move || ble::library_io(&device_id, data))
-        .await.map_err(|e| e.to_string())?
+    #[cfg(windows)]
+    let state = state.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        #[cfg(windows)]
+        let guard = state.layer_sub.blocking_lock();
+        ble::library_io(
+            &device_id, data,
+            #[cfg(windows)]
+            guard.as_ref(),
+        )
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
