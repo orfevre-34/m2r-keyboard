@@ -4,6 +4,8 @@ mod settings;
 mod studio;
 mod usb;
 mod updater;
+#[cfg(target_os = "macos")]
+mod macos_hud;
 mod widget;
 mod zmk_config;
 
@@ -1819,6 +1821,8 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             configure_osd_window(&handle);
+            #[cfg(target_os = "macos")]
+            macos_hud::start(&handle);
 
             // システムトレイ / macOS メニューバー構築
             let item_open = MenuItem::with_id(app, "open", "M2R Console を開く", true, None::<&str>)?;

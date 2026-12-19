@@ -10,9 +10,12 @@ fn main() {
     #[cfg(target_os = "macos")]
     {
         println!("cargo:rerun-if-changed=src/macos_ble.m");
+        println!("cargo:rerun-if-changed=src/macos_hud.m");
+        println!("cargo:rustc-link-lib=framework=IOKit");
         println!("cargo:rerun-if-changed=Info.plist");
         cc::Build::new()
             .file("src/macos_ble.m")
+            .file("src/macos_hud.m")
             .flag("-fobjc-arc")
             .compile("m2r_macos_ble");
         println!("cargo:rustc-link-lib=framework=CoreBluetooth");
