@@ -622,8 +622,13 @@ mod ble_studio {
     use std::time::Duration;
     use tokio::sync::mpsc;
 
+    enum Transport {
+        Ble(StudioTransport),
+        Usb(Box<dyn serialport::SerialPort>),
+    }
+
     pub struct StudioSession {
-        transport: StudioTransport,
+        transport: Transport,
         rx: mpsc::UnboundedReceiver<Vec<u8>>,
         decoder: FrameDecoder,
         next_req_id: u32,
@@ -631,7 +636,26 @@ mod ble_studio {
 
     impl StudioSession {
         pub fn connect(device_id: &str) -> Result<Self, String> {
-            let (transport, rx) = StudioTransport::connect(device_id)?;
+            let (transport, rx) = if device_id == "usb" {
+                let port = crate::usb::studio_port()?;
+                let mut reader = port.try_clone().map_err(|e| e.to_string())?;
+                let (tx, rx) = mpsc::unbounded_channel();
+                std::thread::spawn(move || {
+                    let mut buf = [0; 512];
+                    while !tx.is_closed() {
+                        match reader.read(&mut buf) {
+                            Ok(0) => break,
+                            Ok(n) => if tx.send(buf[..n].to_vec()).is_err() { break; },
+                            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => continue,
+                            Err(_) => break,
+                        }
+                    }
+                });
+                (Transport::Usb(port), rx)
+            } else {
+                let (ble, rx) = StudioTransport::connect(device_id)?;
+                (Transport::Ble(ble), rx)
+            };
             Ok(Self {
                 transport,
                 rx,
@@ -645,9 +669,9 @@ mod ble_studio {
             self.next_req_id = self.next_req_id.wrapping_add(1).max(1);
             let framed = frame_encode(&build(req_id));
 
-            // BLE MTU 安全のため 20 バイト単位で書き込み
-            for chunk in framed.chunks(20) {
-                self.transport.write_chunk(chunk)?;
+            match &mut self.transport {
+                Transport::Ble(ble) => for chunk in framed.chunks(20) { ble.write_chunk(chunk)?; },
+                Transport::Usb(port) => port.write_all(&framed).map_err(|e| e.to_string())?,
             }
 
             // 応答フレームをタイムアウト付きで待機 (get_keymap / save_changes での NVS 書き込みを考慮して 10 秒)
@@ -655,11 +679,11 @@ mod ble_studio {
             loop {
                 let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
                 if remain.is_zero() {
-                    return Err("ZMK Studio の応答がタイムアウトしました。キーボードが USB 出力モードの場合は BLE へ切り替えてから再試行してください。".into());
+                    return Err("ZMK Studio の応答がタイムアウトしました。キーボードの出力とライブ接続の種類を合わせてください。".into());
                 }
                 let chunk = tokio::time::timeout(remain, self.rx.recv())
                     .await
-                    .map_err(|_| "ZMK Studio の応答がタイムアウトしました。キーボードが USB 出力モードの場合は BLE へ切り替えてから再試行してください。".to_string())?
+                    .map_err(|_| "ZMK Studio の応答がタイムアウトしました。キーボードの出力とライブ接続の種類を合わせてください。".to_string())?
                     .ok_or_else(|| "ZMK Studio 接続が切断されました。".to_string())?;
 
                 for frame in self.decoder.push(&chunk) {

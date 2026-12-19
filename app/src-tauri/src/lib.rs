@@ -2,6 +2,7 @@ mod ble;
 mod flasher;
 mod settings;
 mod studio;
+mod usb;
 mod updater;
 mod widget;
 mod zmk_config;
@@ -93,6 +94,7 @@ struct AppState {
     layer_sub: tokio::sync::Mutex<Option<ble::LayerSubscription>>,
     active_layer: Mutex<u8>,
     building: Mutex<bool>,
+    poll_lock: tokio::sync::Mutex<()>,
     osd_seq: AtomicU64,
     active_osd: Mutex<Option<OsdNotice>>,
 }
@@ -631,7 +633,7 @@ fn sync_widget_and_emit(app: &AppHandle, state: &AppState) {
 async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, status: &mut KeyboardStatus) {
     #[cfg(any(windows, target_os = "macos"))]
     {
-        if !status.connected || status.device_id.is_empty() {
+        if !status.connected || status.device_id.is_empty() || status.device_id == "usb" {
             let mut guard = state.layer_sub.lock().await;
             *guard = None;
             status.layer_notify_available = false;
@@ -775,6 +777,9 @@ async fn write_host_os_payload_for_device(
     dev_id: &str,
     payload: Vec<u8>,
 ) -> Result<(), String> {
+    if dev_id == "usb" {
+        return usb::request(3, &payload).map(|_| ());
+    }
     if dev_id.is_empty() {
         return Err("接続先の BLE デバイスが見つかりません。先に更新を実行してください。".into());
     }
@@ -811,6 +816,9 @@ async fn read_host_os_for_device(
     state: &Arc<AppState>,
     dev_id: &str,
 ) -> Result<ble::HostOsState, String> {
+    if dev_id == "usb" {
+        return ble::parse_host_os_state(&usb::request(3, &[])?).ok_or("USB host OS".into());
+    }
     if dev_id.is_empty() {
         return Err("接続先の BLE デバイスが見つかりません。先に更新を実行してください。".into());
     }
@@ -891,9 +899,17 @@ async fn maybe_auto_sync_host_os(state: &Arc<AppState>, status: &mut KeyboardSta
     }
 }
 
+#[tauri::command]
+async fn select_usb(app: AppHandle, state: State<'_, Arc<AppState>>, enabled: bool) -> Result<KeyboardStatus,String> {
+    tokio::task::spawn_blocking(move || usb::select(enabled)).await.map_err(|e| e.to_string())??;
+    *state.studio.lock().await = None;
+    Ok(poll_once(app, state.inner().clone()).await)
+}
+
 async fn poll_once(app: AppHandle, state: Arc<AppState>) -> KeyboardStatus {
+    let _poll = state.poll_lock.lock().await;
     let filter = state.settings.lock().unwrap().device_name_filter.clone();
-    let mut status = tokio::task::spawn_blocking(move || ble::poll_keyboard_status(&filter))
+    let mut status = tokio::task::spawn_blocking(move || usb::poll().unwrap_or_else(|| ble::poll_keyboard_status(&filter)))
         .await
         .unwrap_or_default();
 
@@ -1037,6 +1053,11 @@ async fn send_control_and_refresh(
     arg: u8,
 ) -> Result<KeyboardStatus, String> {
     let dev_id = state.status.lock().unwrap().device_id.clone();
+    if dev_id == "usb" {
+        usb::request(1, &[opcode, arg])?;
+        tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+        return Ok(poll_once(app, state).await);
+    }
     if dev_id.is_empty() {
         return Err("接続先の BLE デバイスが見つかりません。先に更新を実行してください。".into());
     }
@@ -1181,6 +1202,9 @@ async fn set_mac_invert_scroll(
 
 async fn write_encoder_payload(state: &Arc<AppState>, payload: Vec<u8>) -> Result<(), String> {
     let dev_id = state.status.lock().unwrap().device_id.clone();
+    if dev_id == "usb" {
+        return usb::request(2, &payload).map(|_| ());
+    }
     if dev_id.is_empty() {
         return Err("接続先の BLE デバイスが見つかりません。先にバッテリー更新を実行してください。".into());
     }
@@ -1214,6 +1238,9 @@ async fn write_encoder_payload(state: &Arc<AppState>, payload: Vec<u8>) -> Resul
 
 async fn read_encoder_live_inner(state: &Arc<AppState>) -> Result<EncoderLiveState, String> {
     let dev_id = state.status.lock().unwrap().device_id.clone();
+    if dev_id == "usb" {
+        return ble::parse_encoder_live_state(&usb::request(2, &[])?).ok_or("USB encoder".into());
+    }
     if dev_id.is_empty() {
         return Err("接続先の BLE デバイスが見つかりません。先にバッテリー更新を実行してください。".into());
     }
@@ -1421,7 +1448,10 @@ async fn studio_connect(
     if target_id.is_empty() {
         return Err("接続先の BLE デバイスが見つかりません。先にバッテリー更新を実行してください。".into());
     }
-    if is_usb_mode {
+    if target_id == "usb" && !is_usb_mode {
+        return Err("キーボードの出力を USB に切り替えてください".into());
+    }
+    if target_id != "usb" && is_usb_mode {
         return Err("現在は USB 出力モードのため ZMK Studio (BLE) に接続できません。出力先を BLE へ切り替えてから接続してください。".into());
     }
 
@@ -1590,6 +1620,32 @@ fn list_uf2_artifacts(state: State<'_, Arc<AppState>>) -> Vec<Uf2Artifact> {
 }
 
 #[tauri::command]
+async fn dfu(state: State<'_, Arc<AppState>>, mode: String, target: Option<String>,
+             name: Option<String>) -> Result<Vec<String>, String> {
+    if !matches!(mode.as_str(), "serial" | "ota") { return Err("DFU mode".into()); }
+    let uv = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(|home| PathBuf::from(home).join(".local/bin").join(if cfg!(windows) { "uv.exe" } else { "uv" }))
+        .filter(|p| p.is_file()).unwrap_or_else(|| PathBuf::from("uv"));
+    let mut cmd = tokio::process::Command::new(uv);
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    cmd.args(["run", "--no-project", "--with", "adafruit-nrfutil==0.5.3.post16",
+              "--with", "bleak==1.1.1", "python", "-I", "-X", "utf8", "-c", include_str!("dfu.py"), &mode]);
+    if let Some(target) = &target {
+        let file = name.filter(|n| matches!(n.as_str(), "m2r_left.uf2" | "m2r_right.uf2"))
+            .ok_or("左右の UF2 を選択してください")?;
+        let root = PathBuf::from(&state.settings.lock().unwrap().zmk_config_path);
+        cmd.arg(target).arg(root.join("out").join(file));
+    }
+    let out = cmd.output().await.map_err(|e| format!("uv を起動できません。インストールと PATH を確認してください ({e})"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("DFU error").into());
+    }
+    if target.is_some() { return Ok(vec![]); }
+    serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn flash_uf2_file(
     state: State<'_, Arc<AppState>>,
     uf2_name: String,
@@ -1753,6 +1809,7 @@ pub fn run() {
         layer_sub: tokio::sync::Mutex::new(None),
         active_layer: Mutex::new(0),
         building: Mutex::new(false),
+        poll_lock: tokio::sync::Mutex::new(()),
         osd_seq: AtomicU64::new(0),
         active_osd: Mutex::new(None),
     });
@@ -1930,6 +1987,7 @@ pub fn run() {
             trackball_live_set_idle,
             trackball_live_save,
             trackball_live_reset,
+            select_usb,
             studio_connect,
             studio_refresh,
             studio_set_binding,
@@ -1941,6 +1999,7 @@ pub fn run() {
             detect_uf2_drives,
             list_uf2_artifacts,
             flash_uf2_file,
+            dfu,
             build_firmware,
             get_app_version,
             check_app_update,

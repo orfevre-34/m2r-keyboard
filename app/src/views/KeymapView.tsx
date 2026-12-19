@@ -763,7 +763,7 @@ export function KeymapView({
                 type="button"
                 className="btn btn-sm btn-ghost"
                 onClick={onOpenEncoder}
-                title="エンコーダー専用画面で詳細・BLE ライブ制御を開く"
+                title="エンコーダー専用画面で詳細・ライブ制御を開く"
               >
                 詳細
               </button>

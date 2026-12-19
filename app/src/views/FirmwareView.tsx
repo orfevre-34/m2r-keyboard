@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useRef, useState } from "react";
 import {
   Cpu,
@@ -25,7 +26,7 @@ interface FirmwareViewProps {
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onBuild: (shields: string[]) => void;
   onRefreshDrives: () => void;
-  onFlash: (uf2Name: string, driveRoot: string) => void;
+  onFlash: (uf2Name: string, driveRoot: string, mode?: string) => void;
 }
 
 export function FirmwareView({
@@ -47,15 +48,71 @@ export function FirmwareView({
   onFlash,
 }: FirmwareViewProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [pendingFlash, setPendingFlash] = useState<{ uf2: string; drive: string } | null>(null);
+  const [pendingFlash, setPendingFlash] = useState<{ uf2: string; drive: string; mode?: string } | null>(null);
 
-  const requestFlash = (uf2: string, drive: string) => {
-    setPendingFlash({ uf2, drive });
+  const [mode, setMode] = useState("serial");
+  const [targets, setTargets] = useState<string[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [message, setMessage] = useState("");
+  const scan = async () => {
+    setScanning(true);
+    setTargets([]);
+    setMessage("");
+    try {
+      const list = await invoke<string[]>("dfu", { mode });
+      setTargets(list);
+      if (!list.length) setMessage("対象が見つかりません。起動時のキーと接続を確認してください。");
+    } catch (e) {
+      setMessage(String(e));
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const requestFlash = (uf2: string, drive: string, mode?: string) => {
+    setPendingFlash({ uf2, drive, mode });
     dialogRef.current?.showModal();
   };
 
   return (
     <>
+      <div className="stage stage-col">
+        <div className="section-row">
+          <div className="row-label">
+            <span className="row-title">ファームウェア更新（DFU）</span>
+            <span className="row-desc">対応ファーム導入済みの片側だけを起動し、6秒以内に上段の3キーを3秒間押してください。</span>
+          </div>
+          <div className="row-control">
+            <select aria-label="DFU 方式" value={mode} disabled={scanning || flashing}
+              onChange={e => { setMode(e.target.value); setTargets([]); setMessage(""); }}>
+              <option value="serial">USB シリアル DFU</option>
+              <option value="ota">Bluetooth OTA</option>
+            </select>
+            <button type="button" className="btn btn-sm" disabled={scanning || flashing} onClick={scan}>
+              {scanning ? "検索中…" : "更新先を検索"}
+            </button>
+          </div>
+        </div>
+        <div className="row-desc">
+          {mode === "serial" ? "USB 接続で左は Q + W + T、右は Y + U + P。リセット2回はストレージとして認識されます。"
+            : "USB を外し、左は Q + R + T、右は Y + O + P。信頼できる場所で AdaDFU を選択してください。"}
+          {" "}uv が必要です。初回の検索時に通信します。左右は自動判定できません。
+        </div>
+        <div role="status">{flashing ? "書き込み中です。電源と接続を維持してください。" : message}</div>
+        {targets.map(target => <div className="section-row" key={target}>
+          <span className="mono">{target}</span>
+          <div className="row-control">
+            {["left", "right"].map(side => {
+              const file = "m2r_" + side + ".uf2";
+              return <button key={side} type="button" className="btn btn-sm btn-primary"
+                disabled={building || flashing || !artifacts.some(a => a.name === file)}
+                onClick={() => requestFlash(file, target, mode)}>
+                {side === "left" ? "左" : "右"}を書き込む
+              </button>;
+            })}
+          </div>
+        </div>)}
+      </div>
       <div className="two-col">
         {/* ビルド操作 */}
         <div className="stage stage-col">
@@ -118,7 +175,7 @@ export function FirmwareView({
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
-                disabled={building}
+                disabled={building || flashing}
                 onClick={() => onBuild(["m2r_left", "m2r_right"])}
               >
                 <Hammer size={14} strokeWidth={1.5} /> 左右ビルド
@@ -126,7 +183,7 @@ export function FirmwareView({
               <button
                 type="button"
                 className="btn btn-sm"
-                disabled={building}
+                disabled={building || flashing}
                 onClick={() => onBuild(["m2r_right"])}
               >
                 右のみ
@@ -134,7 +191,7 @@ export function FirmwareView({
               <button
                 type="button"
                 className="btn btn-sm"
-                disabled={building}
+                disabled={building || flashing}
                 onClick={() => onBuild(["m2r_left"])}
               >
                 左のみ
@@ -142,7 +199,7 @@ export function FirmwareView({
               <button
                 type="button"
                 className="btn btn-sm"
-                disabled={building}
+                disabled={building || flashing}
                 onClick={() => onBuild(["settings_reset"])}
               >
                 初期化 UF2
@@ -257,16 +314,17 @@ export function FirmwareView({
           const val = dlg.returnValue;
           dlg.returnValue = "";
           if (val === "confirm" && pendingFlash) {
-            onFlash(pendingFlash.uf2, pendingFlash.drive);
+            onFlash(pendingFlash.uf2, pendingFlash.drive, pendingFlash.mode);
           }
           setPendingFlash(null);
         }}
       >
-        <h1 id="flash-confirm-title">UF2 を書き込みますか？</h1>
+        <h1 id="flash-confirm-title">{pendingFlash?.mode ? "DFU" : "UF2"} で書き込みますか？</h1>
         <p>
           <span className="mono">{pendingFlash?.uf2}</span> を{" "}
           <span className="mono">{pendingFlash?.drive}</span> に書き込みます。完了すると XIAO
           は自動で再起動します。
+          {pendingFlash?.mode && "対象の左右とファイル名を確認してください。中断時は UF2 による復旧が必要になる場合があります。"}
         </p>
         <form method="dialog" className="dialog-actions">
           <button type="submit" value="cancel" className="btn" autoFocus>

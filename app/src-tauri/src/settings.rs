@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 /// リポジトリを clone していない別 PC でも %APPDATA%\m2r-console\zmk-config に自動展開して編集・ビルドできる。
 const ZMK_TEMPLATE_FILES: &[(&str, &str)] = &[
     ("build.ps1", include_str!("../../../firmware/zmk-config/build.ps1")),
+    ("config/m2r-layer-notify/src/m2r_dfu.c", include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_dfu.c")),
     ("build.yaml", include_str!("../../../firmware/zmk-config/build.yaml")),
     ("config/west.yml", include_str!("../../../firmware/zmk-config/config/west.yml")),
     (
@@ -438,6 +439,16 @@ pub fn ensure_zmk_config_template(dir: &Path) -> Result<(), String> {
                     .map_err(|e| e.to_string())?;
             }
         }
+        if dst.exists() && (rel.ends_with("/m2r_right.overlay") || rel.ends_with("/m2r_right.conf")) {
+            let text = fs::read_to_string(&dst).map_err(|e| e.to_string())?;
+            if rel.ends_with(".conf") && text.contains("M2R USB live") && !text.contains("CONFIG_UART_CONSOLE=") {
+                fs::write(&dst, format!("{text}\nCONFIG_UART_CONSOLE=n\n")).map_err(|e| e.to_string())?;
+            } else if !text.contains("M2R USB live") {
+                let start = content.find("M2R USB live").ok_or("USB template missing")?;
+                let usb = &content[content[..start].rfind('\n').map_or(0, |i| i + 1)..];
+                fs::write(&dst, format!("{text}\n\n{usb}")).map_err(|e| e.to_string())?;
+            }
+        }
         if dst.exists() && !is_internal_module {
             continue;
         }
@@ -568,7 +579,13 @@ mod tests {
         // ユーザーの既存編集は上書きされないこと
         let km_path = tmp.join("config/boards/shields/m2r/m2r.keymap");
         fs::write(&km_path, "/* custom user keymap */").unwrap();
+        let conf = tmp.join("config/boards/shields/m2r/m2r_right.conf");
+        fs::write(&conf, "# custom").unwrap();
         ensure_zmk_config_template(&tmp).expect("second extract ok");
+        ensure_zmk_config_template(&tmp).unwrap();
+        let migrated = fs::read_to_string(conf).unwrap();
+        assert!(migrated.starts_with("# custom"));
+        assert_eq!(migrated.matches("CONFIG_USB_CDC_ACM=y").count(), 1);
         assert_eq!(
             fs::read_to_string(&km_path).unwrap(),
             "/* custom user keymap */"

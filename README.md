@@ -39,6 +39,21 @@ Use `-Clean` to recreate the west Docker volume from scratch:
 pwsh -File firmware\zmk-config\build.ps1 -Clean
 ```
 
+## USB live editing and application DFU (v0.11.0)
+
+Install the matching firmware on each half first, using a computer that permits UF2 storage. Check your XIAO bootloader and USB descriptors on that computer before use on managed equipment. Double reset, an invalid image or an interrupted transfer may expose a storage device. Follow your organization's USB and Bluetooth policies.
+
+For live editing, connect only the right half by USB data cable, select **USB 接続へ**, and set keyboard output to USB in the battery view for Studio. Console expects two ZMK serial ports (M2R settings and Studio). Encoder, trackball, macros and host settings use the first protocol. Battery monitoring and active layer notifications still require BLE. Select **BLE 接続へ** to return to Bluetooth.
+
+For an application update, install [uv](https://docs.astral.sh/uv/) and allow it to fetch the pinned adafruit-nrfutil and Bleak packages on first use. Build the desired half or place its release UF2 in the configured workspace's **out** directory. Put only that half in DFU mode. Within six seconds of power-on or a single reset, hold the indicated physical top-row keys for three seconds.
+
+| Mode | Left | Right | Target |
+| --- | --- | --- | --- |
+| USB serial DFU | Q W T | Y U P | XIAO serial port (2886:0044 or 0045) |
+| Bluetooth OTA | Q R T | Y O P | AdaDFU with XIAO nRF52840 model, on battery power |
+
+In **ビルド & 書込**, choose the mode, select **更新先を検索**, check the target and choose the matching side. The bootloader does not report left/right identity. Keep power stable and use a trusted location for legacy BLE DFU. Both modes require compatible [Adafruit bootloader firmware](https://github.com/adafruit/Adafruit_nRF52_Bootloader), and OTA needs a compatible SoftDevice. Test on a permitted machine first. Hardware behavior has not been verified across XIAO versions.
+
 ## Desktop Utility (`app` — M2R Console)
 
 A Windows & macOS desktop companion app built with Tauri v2, React 19, and Rust (WinRT BLE + Win32 on Windows / CoreBluetooth + Menu Bar on macOS):
@@ -48,11 +63,11 @@ A Windows & macOS desktop companion app built with Tauri v2, React 19, and Rust 
 - **Battery Monitor & Taskbar / Menu Bar Widget**: Live left/right BLE battery readout with an always-available Windows taskbar widget or macOS menu bar indicator
 - **On-keyboard macros and Bluetooth labels** (v0.10.0+): Flash the updated right half once and connect over Bluetooth. On the PC with the existing configuration, review the proposed import in Macros and Battery, then select **マクロ・接続先名を本体に保存**. Reassign old fixed macros to their new slots in Studio. Subsequent edits need no rebuild. Other PCs read the saved library on connection. Reload before editing if another PC changed it. The 512-byte library holds five UTF-8 labels and up to eight named `&kp` sequences (100 steps per sequence, four bytes per step plus metadata). Reusing a deleted slot also reuses its existing key assignments. Paired hosts can read the library; do not store secrets.
 - **Keymap HUD**: Transparent always-on-top layer overlay driven by the custom `m2r-layer-notify` BLE service
-- **Firmware Build & Flash**: Trigger Docker builds and flash `.uf2` images directly to XIAO nRF52840 bootloaders
+- **Firmware Build & Flash**: Build both halves with Docker and transfer via USB serial DFU, Bluetooth OTA or UF2.
 
 ### On-device layers (v0.6.0)
 
-Use the matching right-hand firmware and select BLE output. Console reads the Studio keymap on connection. The standard build has nine active layers and seven spare slots. The slots share flash storage with other settings.
+Use the matching right-hand firmware and select the same output as the live connection (USB or BLE). Console reads the Studio keymap on connection. The standard build has nine active layers and seven spare slots. The slots share flash storage with other settings.
 
 - Drag a tab, right-click it, or use Alt + Left/Right. Base stays first. Layers farther right take priority. Names accept up to 19 UTF-8 bytes.
 - Choose **本体へ保存** to persist the keymap, names and order, or **破棄** to revert. **本体から読込** reads the live state, including pending changes.

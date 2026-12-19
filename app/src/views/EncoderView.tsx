@@ -164,14 +164,14 @@ export function EncoderView({
 
   return (
     <div className="stage-col" style={{ gap: 16 }}>
-      {/* 上部ツールバー: BLE ライブ制御ステータス & 保存アクション */}
+      {/* 上部ツールバー: ライブ制御ステータス & 保存アクション */}
       <div className="km-toolbar">
         <div className="row-control" style={{ gap: 8 }}>
           {liveAvailable ? (
             <>
               <span className="status-chip">
                 <span className="status-dot online" aria-hidden="true" />
-                BLE ライブ有効
+                ライブ有効
               </span>
               {hostOs.available && (
                 <span className="status-chip">
@@ -244,7 +244,7 @@ export function EncoderView({
       {!liveAvailable && (
         <div className="notice-inline" style={{ justifyContent: "space-between" }}>
           <span>
-            BLE ライブ制御・Alt 保持型ウィンドウスイッチャーを使うには、最新ファームウェア（右）をビルド＆書き込みしてください。ここでの編集は m2r.keymap へ保存できます。
+            ライブ制御・Alt 保持型ウィンドウスイッチャーを使うには、最新ファームウェア（右）をビルド＆書き込みしてください。ここでの編集は m2r.keymap へ保存できます。
           </span>
           <button type="button" className="btn btn-sm" onClick={onJumpToFirmware}>
             ビルド &amp; 書込へ

@@ -180,3 +180,11 @@
         };
     };
 };
+
+/* M2R USB live */
+/ {
+    chosen { zmk,studio-rpc-uart = &m2r_studio; };
+};
+&zephyr_udc0 {
+    m2r_studio: studio_uart { compatible = "zephyr,cdc-acm-uart"; };
+};

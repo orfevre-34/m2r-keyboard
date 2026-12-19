@@ -24,7 +24,7 @@ import type {
   TrackballPrecision,
 } from "../types";
 
-/** 本体へ即時反映するとき (BLE ライブ変更に対応したファームウェア) の接続情報 */
+/** 本体へ即時反映するとき (ライブ変更に対応したファームウェア) の接続情報 */
 export interface TrackballLiveControl {
   sensorCpi: number;
   /** 既定値へ戻している間は操作を止める */
@@ -375,7 +375,7 @@ export function TrackballView({
                 <span className="row-desc">
                   {precision
                     ? "選択したレイヤーが有効な間だけ、カーソルの速度を下げます（複数選択可。本体に即時反映・保存します）"
-                    : "この機能には、BLE で接続した最新のファームウェア（右）が必要です。未接続、または旧ファームウェアの場合は、ファームウェアの更新が必要です"}
+                    : "この機能には、USB または BLE で接続した最新のファームウェア（右）が必要です。未接続、または旧ファームウェアの場合は、ファームウェアの更新が必要です"}
                 </span>
               </div>
             </div>
@@ -748,7 +748,7 @@ export function TrackballView({
               <div className="row-label">
                 <span className="row-title">左ロータリーエンコーダー設定</span>
                 <span className="row-desc">
-                  ウィンドウスイッチャーやレイヤー別回転動作・スクロール速度・BLE ライブ切替は専用タブへ移動しました
+                  ウィンドウスイッチャーやレイヤー別回転動作・スクロール速度・ライブ切替は専用タブへ移動しました
                 </span>
               </div>
               <button type="button" className="btn btn-sm" onClick={onOpenEncoder}>

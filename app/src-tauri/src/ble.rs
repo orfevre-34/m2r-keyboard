@@ -347,6 +347,10 @@ pub fn library_io(
             packets.push(packet);
         }
     }
+    let result = if id == "usb" {
+        for packet in packets { crate::usb::request(4, &packet)?; }
+        crate::usb::request(4, &[])?
+    } else {
     #[cfg(target_os = "windows")]
     let result = win_ble::library_io(id, &packets, subscription)?;
     #[cfg(target_os = "macos")]
@@ -359,6 +363,8 @@ pub fn library_io(
     };
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let result = Vec::<u8>::new();
+    result
+    };
     if result.is_empty() || data.as_ref().is_some_and(|d| *d != result) {
         return Err("本体の保存を確認できません。再読込してください".into());
     }

@@ -472,3 +472,64 @@ ZMK_LISTENER(m2r_layer_gatt, m2r_event_cb);
 ZMK_SUBSCRIPTION(m2r_layer_gatt, zmk_layer_state_changed);
 ZMK_SUBSCRIPTION(m2r_layer_gatt, zmk_endpoint_changed);
 ZMK_SUBSCRIPTION(m2r_layer_gatt, zmk_ble_active_profile_changed);
+
+/* One outstanding request. The second CDC interface belongs to ZMK Studio. */
+#include <zephyr/drivers/uart.h>
+static const struct device *const control = DEVICE_DT_GET(DT_NODELABEL(board_cdc_acm_uart));
+K_MSGQ_DEFINE(usb_bytes, 1, 128, 1);
+
+static void receive_usb(const struct device *dev, void *user) {
+    uint8_t b;
+    if (uart_irq_update(dev) && uart_irq_rx_ready(dev)) {
+        while (uart_fifo_read(dev, &b, 1) == 1) {
+            k_msgq_put(&usb_bytes, &b, K_NO_WAIT);
+        }
+    }
+}
+
+static int usb_request(uint8_t op, uint8_t *data, uint8_t len, uint8_t *out) {
+    if (len) {
+        switch (op) {
+        case 1: return write_control(NULL, NULL, data, len, 0, 0);
+        case 2: return write_encoder_cfg(NULL, NULL, data, len, 0, 0);
+        case 3: return write_host_os_cfg(NULL, NULL, data, len, 0, 0);
+        case 4: return library_write(NULL, NULL, data, len, 0, 0);
+        default: return -EINVAL;
+        }
+    }
+    switch (op) {
+    case 0: out[0] = IS_ENABLED(CONFIG_ZMK_STUDIO_RPC); return 1;
+    case 1: return build_status_full(out);
+    case 2: return m2r_encoder_serialize_state(out, M2R_ENC_READ_BUF_MAX);
+    case 3: return m2r_host_os_serialize_state(out, M2R_HOST_OS_READ_BUF_MAX);
+    case 4: return library_read(NULL, &m2r_layer_svc.attrs[15], out, 512, 0);
+    default: return -EINVAL;
+    }
+}
+
+static void usb_main(void) {
+    if (!device_is_ready(control) || uart_irq_callback_user_data_set(control, receive_usb, NULL)) {
+        return;
+    }
+    uart_irq_rx_enable(control);
+    for (;;) {
+        uint8_t header[5], data[64], out[512];
+        k_msgq_get(&usb_bytes, header, K_FOREVER);
+        if (header[0] != 'M') continue;
+        int i = 1;
+        while (i < 5 && !k_msgq_get(&usb_bytes, header+i, K_MSEC(200))) i++;
+        if (i != 5 || memcmp(header, "M2R", 3) || header[4] > sizeof(data)) continue;
+        int len = header[4];
+        for (i = 0; i < len; i++) {
+            if (k_msgq_get(&usb_bytes, data+i, K_MSEC(200))) break;
+        }
+        if (i != len) continue;
+        int n = usb_request(header[3], data, len, out);
+        if (len && n >= 0) n = 0;
+        for (i = 0; i < 4; i++) uart_poll_out(control, header[i]);
+        uart_poll_out(control, n & 255);
+        uart_poll_out(control, (n >> 8) & 255);
+        for (i = 0; i < n; i++) uart_poll_out(control, out[i]);
+    }
+}
+K_THREAD_DEFINE(m2r_usb, 4096, usb_main, NULL, NULL, NULL, 9, 0, 0);

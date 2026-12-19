@@ -161,7 +161,7 @@ const TAB_META: Record<NavTab, { title: string; sub: string }> = {
   },
   encoder: {
     title: "ロータリーエンコーダー",
-    sub: "CKW12 水平ホイールのレイヤー別動作と BLE ライブ制御",
+    sub: "CKW12 水平ホイールのレイヤー別動作と ライブ制御",
   },
   led: {
     title: "LED インジケータ",
@@ -364,6 +364,24 @@ export function App() {
     }
   };
 
+  const usbLive = status.deviceId === "usb";
+  const switchLive = async () => {
+    setStudioBusy(true);
+    try {
+      const st = await invoke<KeyboardStatus>("select_usb", { enabled: !usbLive });
+      autoConnected.current = "";
+      setStudio(null);
+      setStatus(st);
+      if (st.deviceId === "usb" && st.transportBt.selectedTransport !== "usb") {
+        notify("キーマップの編集には、バッテリー画面で出力を USB に切り替えてください");
+      }
+    } catch (e) {
+      notify(String(e));
+    } finally {
+      setStudioBusy(false);
+    }
+  };
+
   const handleScanDevices = async () => {
     try {
       const list = await invoke<BleDeviceInfo[]>("list_ble_devices");
@@ -550,7 +568,7 @@ export function App() {
   };
 
   useEffect(() => {
-    if (!status.connected || status.transportBt.selectedTransport === "usb") {
+    if (!status.connected || usbLive !== (status.transportBt.selectedTransport === "usb")) {
       autoConnected.current = "";
       if (studio && !studioBusy) setStudio(null);
       return;
@@ -1020,7 +1038,7 @@ export function App() {
     if (!status.encoderLiveAvailable) return;
     const payload = sensorBindingToLivePayload(sensorBindings);
     if (!payload) {
-      notify("この ZMK 式は BLE ライブ未対応です（keymap 保存 → ビルドで反映できます）");
+      notify("この ZMK 式は ライブ未対応です（keymap 保存 → ビルドで反映できます）");
       return;
     }
     try {
@@ -1122,11 +1140,15 @@ export function App() {
     }
   };
 
-  const handleFlash = async (uf2Name: string, driveRoot: string) => {
+  const handleFlash = async (uf2Name: string, driveRoot: string, mode?: string) => {
     setFlashing(true);
     try {
-      const msg = await invoke<string>("flash_uf2_file", { uf2Name, driveRoot });
-      notify(msg);
+      if (mode) {
+        await invoke("dfu", { mode, target: driveRoot, name: uf2Name });
+        notify("DFU 転送完了。再起動後に接続を確認してください");
+      } else {
+        notify(await invoke<string>("flash_uf2_file", { uf2Name, driveRoot }));
+      }
       await refreshDrivesAndArtifacts();
     } catch (e) {
       notify(String(e));
@@ -1309,6 +1331,12 @@ export function App() {
             >
               <Layers size={14} strokeWidth={1.5} /> 透過 HUD
             </button>
+            <button className="btn btn-sm" type="button" onClick={switchLive}
+              disabled={studioBusy || studioDirty || flashing || btBusy}
+              title={usbLive ? "ライブ更新を Bluetooth 接続に戻します" : "右手側を USB で接続してライブ更新します"}>
+              {usbLive ? <Bluetooth size={14} /> : <Usb size={14} />}
+              {usbLive ? "BLE 接続へ" : "USB 接続へ"}
+            </button>
             <div className="topbar-status-group">
               {status.transportBt.available && (
                 <button
@@ -1400,7 +1428,7 @@ export function App() {
               studioAvailable={status.studioAvailable}
               studioBusy={studioBusy}
               outputTransport={
-                status.transportBt.available ? status.transportBt.selectedTransport : null
+                !usbLive && status.transportBt.available ? status.transportBt.selectedTransport : null
               }
               btBusy={btBusy}
               dirty={dirty || studioDirty}
@@ -1430,7 +1458,7 @@ export function App() {
           )}
 
           {tab === "macro" && bundle && !libraryLoading && !library && (
-            <p className="row-desc">マクロの編集には Bluetooth でキーボードに接続し、本体データを読み込んでください。</p>
+            <p className="row-desc">マクロの編集には USB または Bluetooth でキーボードに接続し、本体データを読み込んでください。</p>
           )}
           {tab === "macro" && library && (
             <MacroView
