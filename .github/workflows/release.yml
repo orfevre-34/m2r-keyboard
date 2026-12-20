@@ -124,15 +124,18 @@ jobs:
           pnpm build
           cargo test --manifest-path src-tauri/Cargo.toml --locked
 
-      - name: Build Tauri Windows installer
+      - name: Build and sign Tauri Windows installer
         working-directory: app
-        run: pnpm tauri build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: pnpm tauri build --config src-tauri/updater.conf.json
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v7
         with:
           name: release-m2r-console-windows
-          path: app/src-tauri/target/release/bundle/nsis/*.exe
+          path: app/src-tauri/target/release/bundle/nsis/*.exe*
           if-no-files-found: error
 
   build-app-macos:
@@ -190,15 +193,23 @@ jobs:
           pnpm build
           cargo test --manifest-path src-tauri/Cargo.toml --locked
 
-      - name: Build Tauri macOS DMG
+      - name: Build macOS DMG and sign Tauri update
         working-directory: app
-        run: pnpm tauri build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: pnpm tauri build --config src-tauri/updater.conf.json
+
+      - name: Collect macOS assets
+        run: |
+          mkdir out-macos
+          cp app/src-tauri/target/release/bundle/{dmg/*.dmg,macos/*.app.tar.gz,macos/*.app.tar.gz.sig} out-macos/
 
       - name: Upload DMG artifact
         uses: actions/upload-artifact@v7
         with:
           name: release-m2r-console-macos
-          path: app/src-tauri/target/release/bundle/dmg/*.dmg
+          path: out-macos/
           if-no-files-found: error
 
   publish-release:
@@ -214,8 +225,35 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: List release assets
-        run: ls -lh release-assets
+      - name: Generate updater manifest
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body > ../notes.md
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          tag = os.environ['GITHUB_REF_NAME']
+          base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}"
+          # GitHub replaces spaces with dots in uploaded asset names.
+          for asset in Path('.').glob('* *'):
+              asset.rename(asset.name.replace(' ', '.'))
+          def platform(asset):
+              signature = Path(asset.name + '.sig').read_text().strip()
+              if not signature or not asset.stat().st_size:
+                  raise ValueError(f'Missing signed update: {asset}')
+              return {'url': f'{base}/{asset.name}', 'signature': signature}
+          exe, = Path('.').glob('*_x64-setup.exe')
+          dmg, = Path('.').glob('*_aarch64.dmg')
+          app, = Path('.').glob('*.app.tar.gz')
+          manifest = {
+              'version': tag.removeprefix('v'),
+              'notes': Path('../notes.md').read_text(),
+              'platforms': {'windows-x86_64': platform(exe), 'darwin-aarch64': platform(app)},
+          }
+          Path('latest.json').write_text(json.dumps(manifest, indent=2))
+          PY
 
       - name: Create GitHub Release
         env:
@@ -224,4 +262,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" release-assets/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" \
-            --generate-notes
+            --notes-file notes.md

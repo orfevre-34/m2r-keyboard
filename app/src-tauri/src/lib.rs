@@ -1693,31 +1693,17 @@ async fn build_firmware(
 
 #[tauri::command]
 fn get_app_version() -> String {
-    updater::current_version().to_string()
+    env!("CARGO_PKG_VERSION").to_string()
 }
 
 #[tauri::command]
-async fn check_app_update() -> Result<AppUpdateInfo, String> {
-    updater::check_app_update().await
+async fn check_app_update(app: AppHandle) -> Result<AppUpdateInfo, String> {
+    updater::check_app_update(&app).await
 }
 
 #[tauri::command]
-async fn install_app_update(
-    app: AppHandle,
-    installer_url: String,
-    installer_name: String,
-) -> Result<String, String> {
-    let installer_path = updater::download_installer(&installer_url, &installer_name).await?;
-    updater::spawn_silent_installer_and_relaunch(&installer_path)?;
-
-    // フロントエンドへ完了応答を返した直後に終了し、ヘルパーが上書きインストール＆再起動する
-    let app_exit = app.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
-        app_exit.exit(0);
-    });
-
-    Ok("インストーラを起動しました。アプリを再起動して更新を適用します。".into())
+async fn install_app_update(app: AppHandle, version: String) -> Result<(), String> {
+    updater::install(&app, &version).await
 }
 
 #[tauri::command]
@@ -1817,6 +1803,7 @@ pub fn run() {
     });
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_state.clone())
         .setup(move |app| {
             let handle = app.handle().clone();

@@ -251,16 +251,10 @@ export interface BuildLogEvent {
 }
 
 export interface AppUpdateInfo {
-  currentVersion: string;
   latestVersion: string | null;
-  tagName: string | null;
   hasUpdate: boolean;
   releaseUrl: string | null;
   releaseNotes: string;
-  publishedAt: string | null;
-  installerName: string | null;
-  installerUrl: string | null;
-  installerSize: number | null;
   statusMessage: string;
 }
 

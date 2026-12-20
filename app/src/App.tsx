@@ -1171,15 +1171,11 @@ export function App() {
   };
 
   const handleInstallUpdate = async () => {
-    if (!updateInfo?.installerUrl || !updateInfo.installerName) return;
+    if (!updateInfo?.latestVersion) return;
     setInstallingUpdate(true);
     notify(`v${updateInfo.latestVersion ?? ""} をダウンロードしています...`);
     try {
-      const msg = await invoke<string>("install_app_update", {
-        installerUrl: updateInfo.installerUrl,
-        installerName: updateInfo.installerName,
-      });
-      notify(msg);
+      await invoke("install_app_update", { version: updateInfo.latestVersion });
     } catch (e) {
       notify(`アップデートエラー: ${String(e)}`);
       setInstallingUpdate(false);

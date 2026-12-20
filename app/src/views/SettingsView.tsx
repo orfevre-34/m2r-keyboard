@@ -109,7 +109,7 @@ export function SettingsView({
                 <ExternalLink size={14} strokeWidth={1.5} /> Release
               </button>
             )}
-            {updateInfo?.hasUpdate && updateInfo.installerUrl && (
+            {updateInfo?.hasUpdate && (
               <button
                 type="button"
                 className="btn btn-sm btn-accent"
