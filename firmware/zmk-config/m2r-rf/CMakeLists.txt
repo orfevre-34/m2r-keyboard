@@ -19,4 +19,14 @@ if(CONFIG_M2R_RF)
   foreach(f ${wraps})
     zephyr_ld_options(-Wl,--wrap=${f})
   endforeach()
+
+  if(CONFIG_RGBLED_WIDGET)
+    # モジュールを読み込む順序に左右されないよう、LED のソースは絶対パスで指定する
+    set(led_src ${ZEPHYR_ZMK_RGBLED_WIDGET_MODULE_DIR}/src/widget.c)
+    if(NOT EXISTS ${led_src})
+      message(FATAL_ERROR "zmk-rgbled-widget の widget.c が見つかりません: ${led_src}")
+    endif()
+    set_property(SOURCE ${led_src} TARGET_DIRECTORY app APPEND PROPERTY
+      COMPILE_OPTIONS -include ${CMAKE_CURRENT_LIST_DIR}/src/rf_led_color.h)
+  endif()
 endif()
