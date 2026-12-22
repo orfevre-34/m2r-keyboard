@@ -1,0 +1,56 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["hidapi==0.14.0.post4"]
+# ///
+"""M2R の USB ドングルから、2.4GHz 接続の遅延と再送の統計を読む。
+
+    uv run --script tools/rf-stats.py [--interval 5]
+
+遅延は前回の読み取りからの集計。キーを打ちながら実行する。
+  左の区間: 左の無線部が打鍵を受け取ってから、右が受け取るまで(ドングルでの待ちを含む)
+  右の区間: 右がレポートを作ってから、PC がドングルから読み終えるまで
+  左の打鍵が PC に届くまで = 左の区間 + 右の区間
+どちらにも、キースイッチのデバウンス(約 5ms)と、hold-tap などのキーマップの判定時間は含まない。
+"""
+import argparse
+import struct
+import time
+
+import hid
+
+VID, PID, USAGE_PAGE, REPORT_ID = 0x1D50, 0x615E, 0xFF52, 4
+FORMAT = "<4B HHI HHI 4I H6x"
+UNIT_MS = 0.05
+
+
+def latency(n, worst, total):
+    return f"平均 {total / n * UNIT_MS:5.2f}ms 最大 {worst * UNIT_MS:6.2f}ms ({n} 件)" if n else "データなし"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--interval", type=float, default=5, help="読み取る間隔(秒)")
+    args = parser.parse_args()
+
+    found = [d for d in hid.enumerate(VID, PID) if d["usage_page"] == USAGE_PAGE]
+    if not found:
+        raise SystemExit("ドングルが見つかりません")
+    dev = hid.device()
+    dev.open_path(found[0]["path"])
+    before = None
+    while True:
+        data = bytes(dev.get_feature_report(REPORT_ID, 1 + struct.calcsize(FORMAT)))[1:]
+        version, chan, flags, battery, ln, lmax, lsum, rn, rmax, rsum, *counts, turn = struct.unpack(FORMAT, data)
+        if version != 1:
+            raise SystemExit(f"未対応の形式です: {version}")
+        if before:
+            rx, bad, retry, hop = ((b - a) & 0xFFFFFFFF for a, b in zip(before, counts))
+            print(f"{2400 + chan}MHz 左{'○' if flags & 1 else '×'} 右{'○' if flags & 2 else '×'} 左の電池 {battery}%"
+                  f" | 受信 {rx} 不正 {bad} 再送 {retry} チャネル変更 {hop} 折り返し最大 {turn}us")
+            print(f"  左の区間 {latency(ln, lmax, lsum)}\n  右の区間 {latency(rn, rmax, rsum)}", flush=True)
+        before = counts
+        time.sleep(args.interval)
+
+
+if __name__ == "__main__":
+    main()

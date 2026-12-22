@@ -1,0 +1,6 @@
+name: m2r-rf
+build:
+  cmake: .
+  kconfig: Kconfig
+  settings:
+    dts_root: .

@@ -1,0 +1,941 @@
+/*
+ * M2R 無線プロトコルのホストテスト。
+ *   1. 暗号の公開テストベクター
+ *   2. キューの単体テスト
+ *   3. 左・右・ドングルを、損失・衝突・電源断のある無線路でつないだ模擬実行
+ *      (送信時間、暗号処理、HFXO の起動は RF.md に書いた見積もり値を使う)
+ */
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "rf_prx.h"
+#include "rf_ptx.h"
+
+static int checks, failures;
+#define CHECK(c, ...)                                                                              \
+    do {                                                                                           \
+        checks++;                                                                                  \
+        if (!(c)) {                                                                                \
+            failures++;                                                                            \
+            printf("  NG %s:%d %s ", __FILE__, __LINE__, #c);                                      \
+            printf(__VA_ARGS__);                                                                   \
+            printf("\n");                                                                          \
+        }                                                                                          \
+    } while (0)
+
+/* ---------- 乱数 ---------- */
+
+static uint64_t seed = 88172645463325252ull;
+static uint32_t rnd(void) {
+    seed ^= seed << 13;
+    seed ^= seed >> 7;
+    seed ^= seed << 17;
+    return (uint32_t)(seed >> 16);
+}
+bool rf_random(uint8_t *out, size_t len) {
+    for (size_t i = 0; i < len; i++) {
+        out[i] = (uint8_t)rnd();
+    }
+    return true;
+}
+
+static void hex(const char *s, uint8_t *out) {
+    for (unsigned v; *s && sscanf(s, "%2x", &v) == 1; s += 2) {
+        *out++ = (uint8_t)v;
+    }
+}
+
+/* ---------- 1. 暗号 ---------- */
+
+static void test_crypto(void) {
+    uint8_t k[16], in[64], out[64], want[64], mic[8], nonce[13], aad[8];
+
+    hex("000102030405060708090a0b0c0d0e0f", k);
+    hex("00112233445566778899aabbccddeeff", in);
+    hex("69c4e0d86a7b0430d8cdb78070b4c55a", want);
+    rf_aes128(k, in, out);
+    CHECK(!memcmp(out, want, 16), "FIPS-197 C.1");
+
+    hex("2b7e151628aed2a6abf7158809cf4f3c", k);
+    hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
+        "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710",
+        in);
+    static const struct {
+        int len;
+        const char *mac;
+    } cm[] = {{0, "bb1d6929e95937287fa37d129b756746"},
+              {16, "070a16b46b4d4144f79bdd9dd04a287c"},
+              {40, "dfa66747de9ae63030ca32611497c827"},
+              {64, "51f0bebf7e3b9d92fc49741779363cfe"}};
+    for (int i = 0; i < 4; i++) {
+        rf_cmac(k, in, (size_t)cm[i].len, out);
+        hex(cm[i].mac, want);
+        CHECK(!memcmp(out, want, 16), "RFC 4493 長さ %d", cm[i].len);
+    }
+
+    /* RFC 3610 Packet Vector #1 */
+    hex("C0C1C2C3C4C5C6C7C8C9CACBCCCDCECF", k);
+    hex("00000003020100A0A1A2A3A4A5", nonce);
+    hex("0001020304050607", aad);
+    hex("08090A0B0C0D0E0F101112131415161718191A1B1C1D1E", in);
+    hex("588C979A61C663D2F066D0C2C0F989806D5F6B61DAC384", want);
+    rf_ccm_seal(k, nonce, aad, 8, in, 23, out, mic);
+    CHECK(!memcmp(out, want, 23), "RFC 3610 #1 暗号文");
+    hex("17E8D12CFDF926E0", want);
+    CHECK(!memcmp(mic, want, 8), "RFC 3610 #1 MIC");
+    uint8_t back[64];
+    CHECK(rf_ccm_open(k, nonce, aad, 8, out, 23, back, mic) && !memcmp(back, in, 23), "復号");
+    for (int bit = 0; bit < 23 * 8; bit++) {
+        out[bit / 8] ^= (uint8_t)(1 << (bit % 8));
+        CHECK(!rf_ccm_open(k, nonce, aad, 8, out, 23, back, mic), "改ざん検出 %d", bit);
+        out[bit / 8] ^= (uint8_t)(1 << (bit % 8));
+    }
+    aad[0] ^= 1;
+    CHECK(!rf_ccm_open(k, nonce, aad, 8, out, 23, back, mic), "ヘッダーの改ざん検出");
+}
+
+/* ---------- 2. キュー ---------- */
+
+static void test_queue(void) {
+    static struct rf_queue q;
+    struct rf_rec rec;
+    uint8_t buf[RF_BATCH_MAX];
+
+    /* 満杯でも最後の状態が残る */
+    rf_queue_reset(&q);
+    for (int i = 0; i < 100; i++) {
+        uint8_t keys = (uint8_t)i;
+        rf_queue_push(&q, RF_REC_KEYS, &keys, 1, 0, 0);
+    }
+    CHECK(q.count == RF_QUEUE_LEN && rf_queue_at(&q, q.count - 1)->data[0] == 99, "最後の状態");
+
+    /* マウス移動は、合算・あふれ・受領待ちの間でも総量が変わらない */
+    rf_queue_reset(&q);
+    long sum = 0, got = 0;
+    for (int i = 0; i < 5000; i++) {
+        struct rf_mouse m = {.buttons = (uint8_t)((rnd() % 50) == 0),
+                             .d = {(int16_t)(rnd() % 200 - 90)}};
+        sum += m.d[0];
+        rf_queue_push(&q, RF_REC_MOUSE, &m, sizeof(m), i, 0);
+        CHECK(q.count <= RF_QUEUE_LEN, "件数");
+        if (rnd() % 40 == 0) {
+            size_t n = rf_queue_encode(&q, buf, sizeof(buf), i);
+            size_t n2 = rf_queue_encode(&q, buf, sizeof(buf), i);
+            CHECK(n == n2, "再送しても同じ範囲");
+            const uint8_t *b = buf;
+            for (int c; (c = rf_rec_decode(b, n, &rec)) > 0; b += c, n -= (size_t)c) {
+                struct rf_mouse r;
+                memcpy(&r, rec.data, sizeof(r));
+                got += r.d[0];
+            }
+            rf_queue_pop(&q, q.inflight);
+        }
+    }
+    while (q.count) {
+        struct rf_mouse r;
+        memcpy(&r, rf_queue_at(&q, 0)->data, sizeof(r));
+        got += r.d[0];
+        rf_queue_pop(&q, 1);
+    }
+    CHECK(sum == got, "移動量 %ld != %ld", sum, got);
+
+    /* 桁あふれする合算は別のレコードに分ける */
+    rf_queue_reset(&q);
+    struct rf_mouse big = {.d = {30000}};
+    rf_queue_push(&q, RF_REC_MOUSE, &big, sizeof(big), 0, 0);
+    rf_queue_push(&q, RF_REC_MOUSE, &big, sizeof(big), 0, 0);
+    CHECK(q.count == 2, "桁あふれ");
+
+    /* エンコーダーは同じセンサーの分だけを合算する */
+    rf_queue_reset(&q);
+    struct rf_sensor turn = {.index = 0, .channel = 3, .v = {18, 0}};
+    for (int i = 0; i < 5; i++) {
+        rf_queue_push(&q, RF_REC_SENSOR, &turn, sizeof(turn), 0, 0);
+    }
+    struct rf_sensor total;
+    memcpy(&total, rf_queue_at(&q, 0)->data, sizeof(total));
+    CHECK(q.count == 1 && total.v[0] == 90, "エンコーダーの合算 %d", (int)total.v[0]);
+
+    /* 壊れた入力 */
+    uint8_t bad[] = {RF_REC_KBD, 200, 0, 0, 1};
+    CHECK(rf_rec_decode(bad, sizeof(bad), &rec) == -1, "長さが不正");
+    CHECK(rf_rec_decode(bad, 2, &rec) == -1, "途中で終わる");
+}
+
+/* ---------- 3. 模擬実行 ---------- */
+
+#define STEP 10
+#define T_PREP 150    /* 暗号化と割り込みの処理 */
+#define T_RAMP 45     /* 送受信の立ち上がり(高速モード 40us) */
+#define T_TURN 300    /* 受信完了から返信開始まで(復号 + 暗号化) */
+#define T_TIMEOUT 700 /* 送信完了から返信の先頭を待つ時間 */
+#define T_HFXO 400
+#define HF_KEEP 5000
+
+static int64_t air(size_t len) { return (int64_t)(2 + 4 + len + 3) * 4; } /* 2Mbps */
+
+enum phase { IDLE, PREP, TX, WAIT, RX };
+
+struct node {
+    struct rf_ptx p;
+    enum phase ph;
+    int64_t until, last_end;
+    uint8_t f[RF_FRAME_MAX], reply[RF_FRAME_MAX];
+    size_t len;
+    uint8_t pipe, chan;
+    bool on, hf, bad;
+    int64_t tx_time, rx_time;
+};
+
+struct sim {
+    int64_t now;
+    struct node n[3]; /* RF_LEFT, RF_RIGHT */
+    struct rf_prx d;
+    enum phase dph;
+    int64_t duntil;
+    int dsrc;
+    bool don;
+    uint8_t dchan, dbuf[RF_FRAME_MAX];
+    size_t dlen;
+    double loss[RF_CHANNELS];
+    /* 上位層 */
+    uint8_t left_phys[6], right_view[6], pc[8];
+    int left_edges, pc_edges;
+    int right_batt, left_link;
+    int64_t edge_t, lat_sum, lat_max;
+    int lat_n, right_down_n, links[3], mode_at_left, mode_ack;
+    long mouse_in, mouse_out;
+    bool room;
+    int64_t down_at[3];
+    int pair_done;
+    uint8_t dongle_net[16];
+    bool pair_calc_p, pair_calc_d;
+    int64_t pair_t;
+    uint8_t cap[4000][RF_FRAME_MAX], cap_pipe[4000];
+    int ncap;
+} S;
+
+static const uint8_t NET[16] = {9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 11, 12, 13, 14, 15, 16};
+static const uint8_t PUB_P[RF_PUB_LEN] = {1}, PUB_D[RF_PUB_LEN] = {2};
+
+static void push_left(void) {
+    rf_ptx_push(&S.n[RF_LEFT].p, RF_REC_KEYS, S.left_phys, 6, S.now);
+}
+
+static void send_kbd(void) {
+    uint8_t k[8] = {0};
+    memcpy(k, S.right_view, 6);
+    rf_ptx_push(&S.n[RF_RIGHT].p, RF_REC_KBD, k, 8, S.now);
+}
+
+static void cb_link(void *ctx, bool up) {
+    int st = (int)(intptr_t)ctx;
+    S.links[st] += up;
+    if (!up) {
+        S.down_at[st] = S.now;
+    }
+    if (st == RF_LEFT && up) {
+        push_left();
+    }
+    if (st == RF_RIGHT) {
+        if (!up) { /* 右は左のキーをすべて離す */
+            memset(S.right_view, 0, 6);
+        } else {
+            send_kbd();
+        }
+    }
+}
+static void cb_record(void *ctx, const struct rf_rec *r) {
+    int st = (int)(intptr_t)ctx;
+    if (st == RF_RIGHT && r->type == RF_REC_KEYS) {
+        memcpy(S.right_view, r->data, 6);
+        send_kbd();
+    }
+    if (st == RF_RIGHT && r->type == RF_REC_LEFT_LINK) {
+        S.left_link = r->data[0];
+        if (!r->data[0]) {
+            memset(S.right_view, 0, 6);
+            send_kbd();
+        }
+    }
+    if (st == RF_RIGHT && r->type == RF_REC_BATTERY) {
+        S.right_batt = r->data[0];
+    }
+    if (st == RF_RIGHT && r->type == RF_REC_MODE_BLE) {
+        S.mode_ack++;
+    }
+    if (st == RF_LEFT && r->type == RF_REC_MODE_BLE) {
+        S.mode_at_left++;
+        rf_ptx_push(&S.n[RF_LEFT].p, RF_REC_MODE_BLE, NULL, 0, S.now);
+    }
+}
+static void cb_usb(void *ctx, bool r) { (void)ctx, (void)r; }
+static void cb_peer_p(void *ctx, const uint8_t *pub) {
+    (void)ctx;
+    CHECK(!memcmp(pub, PUB_D, RF_PUB_LEN), "ドングルの公開鍵");
+    S.pair_calc_p = true;
+    S.pair_t = S.now + 200000;
+}
+static void cb_done_p(void *ctx) { (void)ctx, S.pair_done++; }
+static const struct rf_ptx_cb PCB = {cb_link, cb_record, cb_usb, cb_peer_p, cb_done_p};
+
+static bool d_room(void *c) { return (void)c, S.room; }
+static void d_record(void *c, const struct rf_rec *r) {
+    (void)c;
+    if (r->type == RF_REC_KBD) {
+        if (memcmp(S.pc, r->data, 8)) {
+            S.pc_edges++;
+            if (S.edge_t) {
+                int64_t l = S.now - S.edge_t;
+                S.lat_sum += l;
+                S.lat_n++;
+                S.lat_max = l > S.lat_max ? l : S.lat_max;
+                S.edge_t = 0;
+            }
+        }
+        memcpy(S.pc, r->data, 8);
+    }
+    if (r->type == RF_REC_MOUSE) {
+        struct rf_mouse m;
+        memcpy(&m, r->data, sizeof(m));
+        S.mouse_out += m.d[0];
+    }
+}
+static void d_down(void *c) {
+    (void)c;
+    S.right_down_n++;
+    memset(S.pc, 0, 8);
+}
+static void d_peer(void *c, const uint8_t *pub) {
+    (void)c;
+    CHECK(!memcmp(pub, PUB_P, RF_PUB_LEN), "右の公開鍵");
+    S.pair_calc_d = true;
+}
+static void d_done(void *c, const uint8_t *k) { (void)c, memcpy(S.dongle_net, k, 16); }
+static const struct rf_prx_cb DCB = {d_room, d_record, d_down, d_peer, d_done};
+
+static void dongle_boot(bool net) {
+    rf_prx_init(&S.d, &DCB, NULL);
+    S.d.usb_ready = true;
+    if (net) {
+        rf_prx_set_net(&S.d, NET);
+    }
+    S.dph = IDLE;
+    S.don = true;
+    memset(S.pc, 0, 8);
+}
+
+static void boot(int st) {
+    struct node *n = &S.n[st];
+    memset(n, 0, sizeof(*n));
+    rf_ptx_init(&n->p, (uint8_t)st, &PCB, (void *)(intptr_t)st, rnd());
+    rf_ptx_start(&n->p, NET, S.now);
+    n->on = true;
+}
+
+static void sim_init(double loss) {
+    memset(&S, 0, sizeof(S));
+    S.now = 1000000;
+    S.room = true;
+    for (int i = 0; i < RF_CHANNELS; i++) {
+        S.loss[i] = loss;
+    }
+    dongle_boot(true);
+    boot(RF_LEFT);
+    boot(RF_RIGHT);
+}
+
+static bool lost(uint8_t ch) { return (rnd() % 10000) < S.loss[ch] * 10000; }
+
+static void step_ptx(int st) {
+    struct node *n = &S.n[st];
+    if (!n->on) {
+        return;
+    }
+    switch (n->ph) {
+    case IDLE: {
+        int64_t t = rf_ptx_next(&n->p, S.now);
+        if (t <= S.now) {
+            bool cold = S.now - n->last_end > HF_KEEP;
+            n->ph = PREP;
+            n->until = S.now + (cold ? T_HFXO : 0) + T_PREP;
+        }
+        break;
+    }
+    case PREP:
+        if (S.now >= n->until) {
+            n->len = rf_ptx_build(&n->p, S.now, n->f);
+            if (!n->len) {
+                n->ph = IDLE;
+                break;
+            }
+            CHECK(n->len <= RF_FRAME_MAX && n->len == (size_t)n->f[1] + 2, "長さ");
+            n->chan = n->p.chan;
+            n->pipe = rf_ptx_station(&n->p);
+            n->ph = TX;
+            n->bad = lost(n->chan);
+            n->until = S.now + T_RAMP + air(n->len);
+            n->tx_time += T_RAMP + air(n->len);
+            if (S.ncap < 4000) {
+                memcpy(S.cap[S.ncap], n->f, RF_FRAME_MAX);
+                S.cap_pipe[S.ncap++] = n->pipe;
+            }
+            if (S.don && S.dph == IDLE && S.dchan == n->chan) {
+                S.dph = RX;
+                S.dsrc = st;
+            } else {
+                n->bad = true;
+            }
+            for (int o = 1; o < 3; o++) { /* 同じチャネルで重なれば両方失われる */
+                if (o != st && S.n[o].ph == TX && S.n[o].chan == n->chan) {
+                    S.n[o].bad = n->bad = true;
+                }
+            }
+        }
+        break;
+    case TX:
+        if (S.now >= n->until) {
+            n->ph = WAIT;
+            n->until = S.now + T_TIMEOUT;
+            if (S.dph == RX && S.dsrc == st) {
+                if (n->bad) {
+                    S.dph = IDLE;
+                } else {
+                    S.dlen = rf_prx_frame(&S.d, S.now, n->pipe, n->f, S.dbuf);
+                    S.dph = S.dlen ? PREP : IDLE;
+                    S.duntil = S.now + T_TURN;
+                }
+            }
+        }
+        break;
+    case WAIT:
+        if (S.now >= n->until) {
+            n->ph = IDLE;
+            n->last_end = S.now;
+            n->rx_time += T_TIMEOUT;
+            rf_ptx_result(&n->p, S.now, NULL);
+        }
+        break;
+    case RX:
+        break;
+    }
+}
+
+static void step_dongle(void) {
+    if (!S.don) {
+        return;
+    }
+    if (S.dph == IDLE) {
+        rf_prx_tick(&S.d, S.now);
+        S.dchan = S.d.chan;
+    } else if (S.dph == PREP && S.now >= S.duntil) {
+        S.dph = TX;
+        S.duntil = S.now + T_RAMP + air(S.dlen);
+        if (S.n[S.dsrc].ph == WAIT) {
+            S.n[S.dsrc].ph = RX;
+        }
+    } else if (S.dph == TX && S.now >= S.duntil) {
+        struct node *n = &S.n[S.dsrc];
+        S.dph = IDLE;
+        if (n->ph == RX) {
+            bool bad = lost(n->chan);
+            struct node *o = &S.n[3 - S.dsrc];
+            bad |= o->on && o->ph == TX && o->chan == n->chan;
+            n->ph = IDLE;
+            n->last_end = S.now;
+            n->rx_time += T_TURN + T_RAMP + air(S.dlen);
+            rf_ptx_result(&n->p, S.now, bad ? NULL : S.dbuf);
+        }
+    }
+}
+
+static void dongle_off(void) {
+    S.don = false;
+    S.dph = IDLE;
+    for (int i = 1; i < 3; i++) {
+        if (S.n[i].ph == RX) {
+            S.n[i].ph = WAIT;
+            S.n[i].until = S.now;
+        }
+    }
+}
+
+static void run(int64_t us) {
+    for (int64_t end = S.now + us; S.now < end; S.now += STEP) {
+        step_ptx(RF_LEFT);
+        step_ptx(RF_RIGHT);
+        step_dongle();
+        if (S.pair_t && S.now >= S.pair_t) {
+            uint8_t secret[32] = {7}, kek[16];
+            S.pair_t = 0;
+            rf_pair_kek(secret, PUB_P, PUB_D, kek);
+            rf_ptx_pair_kek(&S.n[RF_RIGHT].p, kek);
+            rf_prx_pair_kek(&S.d, kek);
+        }
+    }
+}
+
+static void key(int k, bool down) {
+    uint8_t m = (uint8_t)(1 << (k % 8));
+    S.left_phys[k / 8] = down ? S.left_phys[k / 8] | m : S.left_phys[k / 8] & ~m;
+    S.n[RF_LEFT].p.held = memcmp(S.left_phys, (uint8_t[6]){0}, 6) != 0;
+    S.left_edges++;
+    push_left();
+    S.edge_t = S.now;
+}
+
+static void same_state(const char *what) {
+    CHECK(!memcmp(S.pc, S.left_phys, 6), "%s: PC の状態が左の物理状態と違う", what);
+}
+
+static void test_typing(double loss, bool mouse) {
+    sim_init(loss);
+    run(500000);
+    CHECK(S.links[1] >= 1 && S.links[2] >= 1, "接続 %d %d", S.links[1], S.links[2]);
+    S.pc_edges = S.left_edges = 0;
+    bool down[43] = {0};
+    for (int i = 0; i < 1500; i++) {
+        int k = (int)(rnd() % 43);
+        down[k] = !down[k];
+        key(k, down[k]);
+        for (int j = 0; j < 4 && mouse; j++) {
+            struct rf_mouse m = {.d = {(int16_t)(rnd() % 40)}};
+            S.mouse_in += m.d[0];
+            rf_ptx_push(&S.n[RF_RIGHT].p, RF_REC_MOUSE, &m, sizeof(m), S.now);
+            run(8000);
+        }
+        run(15000 + rnd() % 30000);
+    }
+    run(300000);
+    same_state("打鍵");
+    CHECK(S.pc_edges == S.left_edges, "変化の回数 %d / %d", S.pc_edges, S.left_edges);
+    CHECK(S.mouse_in == S.mouse_out, "移動量 %ld / %ld", S.mouse_in, S.mouse_out);
+    CHECK(S.down_at[1] == 0 && S.down_at[2] == 0, "途中で切断");
+    printf("  損失 %2.0f%% %s: 左の打鍵からドングルまで 平均 %.2fms 最大 %.2fms、再送 左 %u/%u 右 %u/%u、チャネル変更 %u\n",
+           loss * 100, mouse ? "+ マウス" : "        ", (double)S.lat_sum / S.lat_n / 1000,
+           (double)S.lat_max / 1000, S.n[1].p.n_fail, S.n[1].p.n_tx, S.n[2].p.n_fail,
+           S.n[2].p.n_tx, S.d.n_hop);
+}
+
+/* 右のキーとマウスの遅延。キューへ積んでからドングルが受け取るまで */
+static void test_right_latency(double loss) {
+    sim_init(loss);
+    run(500000);
+    for (int i = 0; i < 2000; i++) {
+        uint8_t k[8] = {0, 0, (uint8_t)(1 + i % 100)};
+        S.edge_t = S.now;
+        rf_ptx_push(&S.n[RF_RIGHT].p, RF_REC_KBD, k, 8, S.now);
+        run(20000 + rnd() % 10000);
+        CHECK(S.edge_t == 0 && !memcmp(S.pc, k, 8), "右のキーが届く");
+    }
+    printf("  右のキーからドングルまで(損失 %.0f%%) 平均 %.2fms 最大 %.2fms\n", loss * 100,
+           (double)S.lat_sum / S.lat_n / 1000, (double)S.lat_max / 1000);
+}
+
+/* 無操作の長さごとに、最初の 1 打の遅延を測る */
+static void test_first_key(int64_t idle, int rounds) {
+    sim_init(0);
+    run(500000);
+    for (int i = 0; i < rounds; i++) {
+        S.edge_t = 0;
+        run(idle + rnd() % 40000);
+        key(3, true);
+        run(100000);
+        same_state("最初の 1 打");
+        S.edge_t = 0; /* 遅延は押下だけを数える */
+        S.left_phys[0] = 0;
+        S.n[RF_LEFT].p.held = false;
+        push_left();
+        run(100000);
+    }
+    printf("  無操作 %5.1f 秒のあとの最初の 1 打: 平均 %.2fms 最大 %.2fms\n", idle / 1e6,
+           (double)S.lat_sum / S.lat_n / 1000, (double)S.lat_max / 1000);
+}
+
+static void test_dongle_restart(void) {
+    int64_t worst = 0;
+    for (int i = 0; i < 30; i++) {
+        sim_init(0.02);
+        run(400000 + rnd() % 50000);
+        key(5, true);
+        key(9, true);
+        run(100000);
+        same_state("押下");
+        dongle_off();
+        run(400000 + rnd() % 2000000);
+        CHECK(S.right_view[0] == 0 && S.right_view[1] == 0, "ドングルが消えたら左のキーを離す");
+        key(9, false); /* 切断中に離した */
+        dongle_boot(true);
+        int64_t t0 = S.now;
+        while (memcmp(S.pc, S.left_phys, 6) && S.now - t0 < 5000000) {
+            run(1000);
+        }
+        worst = S.now - t0 > worst ? S.now - t0 : worst;
+        run(100000);
+        same_state("ドングルの再起動後");
+        CHECK(S.pc[1] == 0, "切断中に離したキーは戻らない");
+    }
+    CHECK(worst < 1000000, "復帰 %" PRId64 "us", worst);
+    printf("  ドングルの再起動から状態の一致まで 最大 %.0fms\n", worst / 1000.0);
+
+    /* 瞬断: 右がまだ切断と判断していない間に、ドングルだけが再起動する */
+    for (int i = 0; i < 30; i++) {
+        sim_init(0);
+        run(500000);
+        key(5, true);
+        run(50000);
+        dongle_off();
+        run(20000 + rnd() % 200000);
+        dongle_boot(true);
+        run(1500000);
+        same_state("瞬断後");
+    }
+}
+
+static void test_dongle_absent(void) {
+    sim_init(0);
+    run(500000);
+    int64_t t0 = S.now;
+    dongle_off();
+    run(500000);
+    CHECK(S.down_at[2] > t0 && S.down_at[2] - t0 < 400000, "右の切断検知 %" PRId64,
+          S.down_at[2] - t0);
+    run(60000000);
+    int64_t a = S.n[2].tx_time, b = S.n[2].rx_time;
+    run(20000000);
+    double duty = (double)(S.n[2].tx_time - a + S.n[2].rx_time - b) / 20000000;
+    CHECK(duty < 0.01, "探索の無線使用率 %f", duty);
+    a = S.n[2].tx_time + S.n[2].rx_time;
+    for (int i = 0; i < 1000; i++) { /* 相手がいないまま操作し続ける */
+        rf_ptx_activity(&S.n[2].p, S.now);
+        run(8000);
+    }
+    double busy = (double)(S.n[2].tx_time + S.n[2].rx_time - a) / 8000000;
+    CHECK(busy < 0.25, "操作中の探索 %f", busy);
+    printf("  ドングルなし: 探索の無線使用率 無操作 %.2f%%、操作中 %.1f%%\n", duty * 100, busy * 100);
+    dongle_boot(true);
+    t0 = S.now;
+    while (!S.n[2].p.up && S.now - t0 < 10000000) {
+        run(1000);
+    }
+    CHECK(S.now - t0 < 2500000, "再接続 %" PRId64, S.now - t0);
+}
+
+static void test_jam(void) {
+    int64_t worst = 0;
+    for (int i = 0; i < 40; i++) {
+        sim_init(0.01);
+        run(500000 + rnd() % 100000);
+        S.loss[S.d.chan] = 1.0; /* いまのチャネルが塞がれる */
+        S.loss[(S.d.chan + 1) % RF_CHANNELS] = 1.0;
+        key(7, true);
+        int64_t t0 = S.now;
+        while (memcmp(S.pc, S.left_phys, 6) && S.now - t0 < 3000000) {
+            run(500);
+        }
+        worst = S.now - t0 > worst ? S.now - t0 : worst;
+        run(200000);
+        same_state("チャネル妨害");
+        CHECK(S.down_at[2] == 0 && S.down_at[1] == 0, "切断せずに移る");
+    }
+    CHECK(worst < 300000, "妨害からの復帰 %" PRId64, worst);
+    printf("  使用中と次のチャネルが塞がれたときの打鍵の遅延 最大 %.0fms\n", worst / 1000.0);
+
+    sim_init(0.02); /* 40% 失われるチャネルからは離れる */
+    run(500000);
+    uint8_t c = S.d.chan;
+    S.loss[c] = 0.4;
+    run(5000000);
+    CHECK(S.d.chan != c, "損失の多いチャネルから移る");
+}
+
+static void test_left_lost(void) {
+    sim_init(0);
+    run(500000);
+    key(1, true);
+    run(100000);
+    same_state("押下");
+    S.n[RF_LEFT].on = false; /* 押したまま電源が切れた */
+    int64_t t0 = S.now;
+    while (S.pc[0] && S.now - t0 < 3000000) {
+        run(1000);
+    }
+    CHECK(S.now - t0 < 400000, "左の切断で全解放 %" PRId64, S.now - t0);
+    CHECK(S.left_link == 0, "左の切断を右へ通知");
+    printf("  キーを押したまま左が消えたとき、全解放まで %.0fms\n", (S.now - t0) / 1000.0);
+    memset(S.left_phys, 0, 6);
+    boot(RF_LEFT);
+    run(1000000);
+    CHECK(S.left_link == 1, "左の再接続");
+
+    /* 左が無操作のとき、1 秒ごとの生存確認だけで切断とみなさない */
+    int before = S.links[1];
+    run(20000000);
+    CHECK(S.left_link == 1 && S.links[1] == before, "無操作の左を切断しない");
+
+    /* 右が押したまま消えたら、PC 側を全解放する */
+    key(2, true);
+    run(50000);
+    S.n[RF_RIGHT].on = false;
+    run(600000);
+    CHECK(S.pc[0] == 0 && S.right_down_n >= 1, "右の切断で全解放");
+}
+
+static void test_busy(void) {
+    sim_init(0.05);
+    run(500000);
+    for (int i = 0; i < 2000; i++) {
+        struct rf_mouse m = {.d = {(int16_t)(rnd() % 100)}};
+        S.mouse_in += m.d[0];
+        rf_ptx_push(&S.n[2].p, RF_REC_MOUSE, &m, sizeof(m), S.now);
+        S.room = (i / 50) % 2; /* PC が 0.2 秒ずつ受け取らない */
+        run(4000);
+    }
+    S.room = true;
+    run(300000);
+    CHECK(S.mouse_in == S.mouse_out, "受け取れない間の移動量 %ld / %ld", S.mouse_in, S.mouse_out);
+    CHECK(S.links[2] == 1, "受け取れなくても切断しない");
+}
+
+static void test_replay(void) {
+    sim_init(0);
+    run(500000);
+    for (int i = 0; i < 20; i++) {
+        key(i, true);
+        run(20000);
+    }
+    for (int i = 0; i < 20; i++) {
+        key(i, false);
+        run(20000);
+    }
+    same_state("再送攻撃の前");
+    int n = S.ncap, edges = S.pc_edges, l1 = S.links[1], l2 = S.links[2];
+    uint8_t out[RF_FRAME_MAX];
+    for (int i = 0; i < n; i++) { /* 傍受した全フレームをそのまま送り付ける */
+        size_t r = rf_prx_frame(&S.d, S.now, S.cap_pipe[i], S.cap[i], out);
+        CHECK(!(S.cap[i][0] == RF_F_DATA && r), "再送された DATA に応答しない");
+    }
+    CHECK(S.pc_edges == edges, "再送で入力が起きない");
+    key(4, true);
+    run(100000);
+    same_state("再送攻撃の後も通信できる");
+    CHECK(S.links[1] == l1 && S.links[2] == l2, "HELLO の再送でセッションが壊れない %d→%d %d→%d", l1,
+          S.links[1], l2, S.links[2]);
+
+    for (int i = 0; i < 20000; i++) { /* でたらめなフレーム */
+        uint8_t f[RF_FRAME_MAX];
+        rf_random(f, sizeof(f));
+        f[0] = (uint8_t)(1 + rnd() % 8);
+        f[1] = (uint8_t)(rnd() % (RF_FRAME_MAX - 1));
+        CHECK(rf_prx_frame(&S.d, S.now, (uint8_t)(rnd() % 3), f, out) == 0, "偽のフレーム");
+    }
+    /* 別の鍵の機器は接続できない */
+    uint8_t other[16] = {1};
+    rf_ptx_start(&S.n[RF_LEFT].p, other, S.now);
+    S.n[RF_LEFT].p.up = false;
+    run(1000000);
+    CHECK(!S.n[RF_LEFT].p.up, "鍵が違えばつながらない");
+}
+
+/* 同じ (鍵, 種別, カウンター) を 2 度使わないこと。再起動と再接続を繰り返して確かめる */
+struct use {
+    uint8_t key[16], type;
+    uint32_t ctr;
+};
+static struct use used[40000];
+static int nused;
+static int cmp_use(const void *a, const void *b) { return memcmp(a, b, sizeof(struct use)); }
+
+static void test_nonce(void) {
+    nused = 0;
+    memset(used, 0, sizeof(used));
+    sim_init(0.3);
+    for (int i = 0; i < 400; i++) {
+        uint32_t tx[3], dtx[3];
+        uint8_t k[3][16];
+        for (int s = 1; s < 3; s++) {
+            tx[s] = S.n[s].p.s.tx, dtx[s] = S.d.st[s].act.tx;
+            memcpy(k[s], S.n[s].p.s.key, 16);
+        }
+        for (int t = 0; t < 1000; t++) {
+            run(STEP);
+            for (int s = 1; s < 3; s++) {
+                struct rf_session *a = &S.n[s].p.s, *b = &S.d.st[s].act;
+                if ((a->tx != tx[s] || memcmp(a->key, k[s], 16)) && a->tx && nused < 40000) {
+                    memcpy(used[nused].key, a->key, 16);
+                    used[nused].type = RF_F_DATA;
+                    used[nused++].ctr = a->tx;
+                }
+                if (b->tx != dtx[s] && b->tx && nused < 40000) {
+                    memcpy(used[nused].key, b->key, 16);
+                    used[nused].type = RF_F_ACK;
+                    used[nused++].ctr = b->tx;
+                }
+                tx[s] = a->tx, dtx[s] = b->tx;
+                memcpy(k[s], a->key, 16);
+            }
+        }
+        if (i % 40 == 20) {
+            boot(1 + (int)(rnd() % 2));
+        }
+        if (i % 40 == 0 && S.dph == IDLE) {
+            dongle_boot(true);
+        }
+    }
+    qsort(used, (size_t)nused, sizeof(used[0]), cmp_use);
+    int dup = 0;
+    for (int i = 1; i < nused; i++) {
+        dup += !memcmp(&used[i], &used[i - 1], sizeof(used[0]));
+    }
+    CHECK(nused > 1000 && dup == 0, "再利用 %d / %d", dup, nused);
+}
+
+static void test_mode(void) {
+    sim_init(0.1);
+    run(500000);
+    rf_ptx_push(&S.n[2].p, RF_REC_MODE_BLE, NULL, 0, S.now);
+    int64_t t0 = S.now;
+    while (!S.mode_ack && S.now - t0 < 3000000) {
+        run(1000);
+    }
+    CHECK(S.mode_at_left == 1 && S.mode_ack == 1, "左への指示と受領 %d %d", S.mode_at_left,
+          S.mode_ack);
+    CHECK(S.now - t0 < 1500000, "無操作の左でも生存確認の間隔で届く");
+
+    /* 左がいない間に右が BLE へ戻った場合、左がつながった時点で伝える */
+    sim_init(0);
+    run(500000);
+    S.n[RF_LEFT].on = false;
+    run(5000000);
+    CHECK(S.left_link == 0, "左なし");
+    rf_ptx_push(&S.n[2].p, RF_REC_MODE_BLE, NULL, 0, S.now);
+    run(100000);
+    S.n[RF_RIGHT].on = false;
+    run(5000000);
+    boot(RF_LEFT);
+    run(500000);
+    CHECK(S.mode_at_left == 1, "後から起動した左にも BLE への指示が届く");
+
+    /* 右が ESB で起動し直したら、古い指示は取り消す */
+    S.n[RF_LEFT].on = false;
+    S.d.mode_pending = true;
+    run(1000000);
+    boot(RF_RIGHT);
+    run(500000);
+    boot(RF_LEFT);
+    run(500000);
+    CHECK(S.mode_at_left == 1, "取り消し済みの指示は届かない");
+}
+
+/* 左が「右がドングルにいるか」を正しく知る(左の追従の判断に使う) */
+static void test_peer(double loss) {
+    sim_init(loss);
+    run(3000000);
+    CHECK(S.n[RF_LEFT].p.up && S.n[RF_LEFT].p.peer, "右がいる");
+    S.n[RF_RIGHT].on = false;
+    run(4000000);
+    CHECK(S.n[RF_LEFT].p.up && !S.n[RF_LEFT].p.peer, "右がいない");
+    boot(RF_RIGHT);
+    run(4000000);
+    CHECK(S.n[RF_LEFT].p.up && S.n[RF_LEFT].p.peer, "右が戻った");
+    S.don = false;
+    run(5000000);
+    CHECK(!S.n[RF_LEFT].p.peer, "ドングルがなければ右もいない");
+}
+
+static void test_pairing(double loss) {
+    sim_init(loss);
+    dongle_boot(false);
+    S.n[RF_LEFT].on = false;
+    run(300000);
+    CHECK(!S.n[2].p.up, "鍵のないドングルとはつながらない");
+    while (S.n[2].ph != IDLE) {
+        run(STEP);
+    }
+    rf_ptx_pair(&S.n[2].p, NET, PUB_P, S.now, 60000000, false);
+    run(1000000);
+    CHECK(!S.pair_done, "ドングルが受付中でなければ成立しない");
+    rf_prx_pair_open(&S.d, PUB_D, S.now + 60000000);
+    int64_t t0 = S.now;
+    while (!S.n[2].p.up && S.now - t0 < 10000000) {
+        run(1000);
+    }
+    CHECK(S.pair_done == 1 && S.n[2].p.up, "ペアリング");
+    CHECK(!memcmp(S.dongle_net, NET, 16), "ネットワーク鍵が一致");
+    for (int i = 0; i < S.ncap; i++) {
+        for (int j = 0; j + 16 <= RF_FRAME_MAX; j++) {
+            CHECK(memcmp(&S.cap[i][j], NET, 16) != 0, "鍵が平文で流れない");
+        }
+    }
+    run(4000000);
+    CHECK(!S.d.pairing, "受付を閉じる");
+    printf("  ペアリングから接続まで %.0fms(損失 %.0f%%、鍵の計算 200ms と仮定)\n",
+           (S.now - 4000000 - t0) / 1000.0, loss * 100);
+}
+
+/* 右の無線使用時間から平均電流を見積もる(RF.md の表の元) */
+static void test_power(void) {
+    static const struct {
+        const char *name;
+        int64_t warm;
+        bool active;
+    } c[] = {{"操作中", 500000, true}, {"無操作 2〜30 秒", 4000000, false}, {"無操作 30 秒以降", 32000000, false}};
+    for (int i = 0; i < 3; i++) {
+        sim_init(0);
+        run(c[i].warm);
+        int64_t t0 = S.now, tx[3], rx[3];
+        uint32_t cnt[3];
+        for (int s = 1; s < 3; s++) {
+            tx[s] = S.n[s].tx_time, rx[s] = S.n[s].rx_time, cnt[s] = S.n[s].p.n_tx;
+        }
+        for (int j = 0; j < 500; j++) {
+            if (c[i].active) {
+                rf_ptx_activity(&S.n[2].p, S.now);
+            }
+            run(10000);
+        }
+        double T = (double)(S.now - t0);
+        for (int s = 2; s > 0; s--) {
+            double txd = (S.n[s].tx_time - tx[s]) / T, rxd = (S.n[s].rx_time - rx[s]) / T;
+            printf("  %s %s: 1 秒あたり %.0f 往復、送信 %.2f%% 受信 %.2f%%\n", s == 2 ? "右" : "左",
+                   c[i].name, (S.n[s].p.n_tx - cnt[s]) / T * 1e6, txd * 100, rxd * 100);
+        }
+    }
+}
+
+#define RUN(t)                                                                                     \
+    do {                                                                                           \
+        printf("%s\n", #t);                                                                        \
+        t;                                                                                         \
+    } while (0)
+
+int main(void) {
+    RUN(test_crypto());
+    RUN(test_queue());
+    RUN(test_typing(0, false));
+    RUN(test_typing(0, true));
+    RUN(test_typing(0.1, true));
+    RUN(test_typing(0.3, true));
+    RUN(test_right_latency(0));
+    RUN(test_right_latency(0.05));
+    RUN(test_first_key(1000000, 100));
+    RUN(test_first_key(5000000, 60));
+    RUN(test_first_key(35000000, 30));
+    RUN(test_dongle_restart());
+    RUN(test_dongle_absent());
+    RUN(test_jam());
+    RUN(test_left_lost());
+    RUN(test_busy());
+    RUN(test_replay());
+    RUN(test_nonce());
+    RUN(test_mode());
+    RUN(test_peer(0));
+    RUN(test_peer(0.1));
+    RUN(test_pairing(0));
+    RUN(test_pairing(0.2));
+    RUN(test_power());
+    printf("%d 件中 %d 件が失敗\n", checks, failures);
+    return failures != 0;
+}

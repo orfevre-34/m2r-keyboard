@@ -1,0 +1,445 @@
+/*
+ * M2R の USB ドングル。左右からの無線を受け、右の HID レポートを USB へ出し、左の入力を右へ中継する。
+ * 無線の処理は RADIO の割り込みで完結し、USB と設定の保存は main スレッドで行う。
+ */
+#include <string.h>
+#include <zephyr/drivers/clock_control/nrf_clock_control.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/kernel.h>
+#include <zephyr/settings/settings.h>
+#include <zephyr/storage/flash_map.h>
+#include <zephyr/usb/class/usb_hid.h>
+#include <zephyr/usb/usb_device.h>
+
+#include "rf_crypto_port.h"
+#include "rf_pair.h"
+#include "rf_prx.h"
+#include "rf_radio.h"
+
+/* ---------- HID 記述子 ----------
+ * レポート 1〜3 は ZMK の右側(HKRO 6 キー、コンシューマー 6 個、ポインティング)と同じ形にする。
+ * レポート 4 は診断用の feature report(tools/rf-stats.py が読む) */
+
+enum { ID_KBD = 1, ID_CONSUMER, ID_MOUSE, ID_STATS };
+#define STATS_LEN 44
+
+static const uint8_t hid_desc[] = {
+    0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, /* キーボード */
+    0x85, ID_KBD,                       /* */
+    0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01, /* 修飾キー 8 ビット */
+    0x75, 0x01, 0x95, 0x08, 0x81, 0x02, /* */
+    0x75, 0x08, 0x95, 0x01, 0x81, 0x03, /* 予約 */
+    0x05, 0x07, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x19, 0x00, 0x29, 0xFF, /* キー 6 個 */
+    0x75, 0x08, 0x95, 0x06, 0x81, 0x00, /* */
+    0xC0,
+
+    0x05, 0x0C, 0x09, 0x01, 0xA1, 0x01, /* コンシューマー */
+    0x85, ID_CONSUMER,                  /* */
+    0x15, 0x00, 0x26, 0xFF, 0x0F, 0x19, 0x00, 0x2A, 0xFF, 0x0F, /* 0〜0xFFF */
+    0x75, 0x10, 0x95, 0x06, 0x81, 0x00, /* */
+    0xC0,
+
+    0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, /* マウス */
+    0x85, ID_MOUSE,                     /* */
+    0x09, 0x01, 0xA1, 0x00,             /* */
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x05, 0x15, 0x00, 0x25, 0x01, /* ボタン 5 個 */
+    0x75, 0x01, 0x95, 0x05, 0x81, 0x02, /* */
+    0x75, 0x03, 0x95, 0x01, 0x81, 0x03, /* */
+    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x16, 0x00, 0x80, 0x26, 0xFF, 0x7F, /* X, Y */
+    0x75, 0x10, 0x95, 0x02, 0x81, 0x06, /* */
+    0x09, 0x38, 0x95, 0x01, 0x81, 0x06, /* 縦ホイール */
+    0x05, 0x0C, 0x0A, 0x38, 0x02, 0x81, 0x06, /* 横スクロール(AC Pan) */
+    0xC0, 0xC0,
+
+    0x06, 0x52, 0xFF, 0x09, 0x01, 0xA1, 0x01, /* ベンダー定義(診断) */
+    0x85, ID_STATS,                           /* */
+    0x09, 0x02, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, STATS_LEN, 0xB1, 0x02, /* */
+    0xC0,
+};
+
+/* ---------- 統計 ---------- */
+
+struct latency {
+    uint16_t n, max; /* max と sum は RF_AGE_UNIT_US 単位 */
+    uint32_t sum;
+} __packed;
+
+struct stats {
+    uint8_t version, chan, flags, left_battery;
+    struct latency left;  /* 左の打鍵 → 右が受け取るまで */
+    struct latency right; /* 右がレポートを作る → USB へ渡し終えるまで */
+    uint32_t n_rx, n_bad, n_retry, n_hop;
+    uint16_t turnaround_max; /* 受信の完了から返信の開始まで(us) */
+    uint16_t reserved[3];
+} __packed;
+BUILD_ASSERT(sizeof(struct stats) == STATS_LEN);
+
+static struct latency lat_left, lat_right;
+static uint32_t turn_max;
+
+static void lat_add(struct latency *l, uint32_t age) {
+    l->n++;
+    l->sum += age;
+    l->max = MAX(l->max, MIN(age, UINT16_MAX));
+}
+
+/* ---------- 無線 ---------- */
+
+static struct rf_prx prx;
+static uint8_t rx_buf[RF_FRAME_MAX + 1] __aligned(4), tx_buf[RF_FRAME_MAX + 1] __aligned(4);
+static bool transmitting;
+static uint8_t rx_chan;
+
+static void listen(void) {
+    uint8_t stations = (prx.have_net ? BIT(RF_LEFT) | BIT(RF_RIGHT) : 0) |
+                       (prx.pairing ? BIT(RF_PAIRING) : 0);
+
+    transmitting = false;
+    rx_chan = prx.chan;
+    rf_radio_rx(rx_buf, rx_chan, stations, 0);
+}
+
+static void on_radio(void) {
+    uint32_t t0 = k_cycle_get_32();
+    uint8_t station;
+
+    if (!transmitting && rf_radio_received(rx_buf, &station)) {
+        uint8_t chan = rx_chan;
+
+        if (rf_prx_frame(&prx, rf_now(), station, rx_buf, tx_buf)) {
+            transmitting = true;
+            rf_radio_tx(tx_buf, chan, station);
+            turn_max = MAX(turn_max, k_cycle_get_32() - t0);
+            return;
+        }
+    }
+    listen();
+}
+
+static void on_tick(struct k_timer *t);
+static K_TIMER_DEFINE(tick_timer, on_tick, NULL);
+
+static void on_tick(struct k_timer *t) {
+    unsigned int lock = irq_lock();
+    int64_t now = rf_now();
+    int64_t next = rf_prx_tick(&prx, now);
+
+    if (!transmitting && rx_chan != prx.chan) {
+        rf_radio_disable(); /* 割り込みで受信し直す。受信を終えたフレームがあれば処理される */
+    }
+    irq_unlock(lock);
+    k_timer_start(t, K_USEC(CLAMP(next - now, 500, 5000)), K_NO_WAIT);
+}
+
+/* ---------- USB への出力 ---------- */
+
+static const struct device *hid;
+static struct rf_queue out;
+static struct rf_rec last_kbd = {.type = RF_REC_KBD, .len = 8};
+static struct rf_rec last_consumer = {.type = RF_REC_CONSUMER, .len = 12};
+static K_SEM_DEFINE(wake, 0, 1);
+static atomic_t in_busy, configured, suspended, resend;
+static int64_t writing_since; /* 右の遅延を測る対象の時刻。0 なら測らない */
+
+static bool prx_room(void *ctx) { return out.count + 10 < RF_QUEUE_LEN; }
+
+static void out_push(uint8_t type, const void *data, uint8_t len, uint16_t age) {
+    unsigned int lock = irq_lock();
+    rf_queue_push(&out, type, data, len, rf_now(), age);
+    irq_unlock(lock);
+    k_sem_give(&wake);
+}
+
+static void prx_record(void *ctx, const struct rf_rec *r) {
+    static const uint8_t want[] = {
+        [RF_REC_KBD] = 8, [RF_REC_CONSUMER] = 12, [RF_REC_MOUSE] = sizeof(struct rf_mouse)};
+
+    if (r->type == RF_REC_STAT) {
+        struct latency l;
+
+        if (r->len == sizeof(l)) {
+            memcpy(&l, r->data, sizeof(l));
+            lat_left.n += l.n;
+            lat_left.sum += l.sum;
+            lat_left.max = MAX(lat_left.max, l.max);
+        }
+    } else if (r->type < ARRAY_SIZE(want) && r->len == want[r->type]) {
+        out_push(r->type, r->data, r->len, r->age);
+    }
+}
+
+/* 右が消えたら、押したままのキーとボタンをすべて離す */
+static void prx_right_down(void *ctx) {
+    static const uint8_t zero[12];
+
+    out_push(RF_REC_KBD, zero, 8, 0);
+    out_push(RF_REC_CONSUMER, zero, 12, 0);
+    out_push(RF_REC_MOUSE, zero, sizeof(struct rf_mouse), 0);
+}
+
+static void on_in_ready(const struct device *dev) {
+    if (writing_since) {
+        lat_add(&lat_right, (uint32_t)((rf_now() - writing_since) / RF_AGE_UNIT_US));
+        writing_since = 0;
+    }
+    atomic_clear(&in_busy);
+    k_sem_give(&wake);
+}
+
+static int on_get_report(const struct device *dev, struct usb_setup_packet *setup, int32_t *len,
+                         uint8_t **data) {
+    static uint8_t buf[1 + STATS_LEN];
+
+    if (setup->wValue != ((3 << 8) | ID_STATS)) { /* feature report だけ */
+        return -ENOTSUP;
+    }
+    unsigned int lock = irq_lock();
+    struct stats s = {
+        .version = 1,
+        .chan = rf_channels[prx.chan],
+        .flags = prx.st[RF_LEFT].up | prx.st[RF_RIGHT].up << 1 | prx.have_net << 2 |
+                 prx.pairing << 3,
+        .left_battery = prx.left_battery,
+        .left = lat_left,
+        .right = lat_right,
+        .n_rx = prx.n_rx,
+        .n_bad = prx.n_bad,
+        .n_retry = prx.n_retry,
+        .n_hop = prx.n_hop,
+        .turnaround_max = MIN(k_cyc_to_us_ceil32(turn_max), UINT16_MAX),
+    };
+    /* 遅延は、読むたびに集計し直す */
+    memset(&lat_left, 0, sizeof(lat_left));
+    memset(&lat_right, 0, sizeof(lat_right));
+    turn_max = 0;
+    irq_unlock(lock);
+    buf[0] = ID_STATS;
+    memcpy(&buf[1], &s, sizeof(s));
+    *data = buf;
+    *len = sizeof(buf);
+    return 0;
+}
+
+static const struct hid_ops ops = {.int_in_ready = on_in_ready, .get_report = on_get_report};
+
+static void on_usb(enum usb_dc_status_code status, const uint8_t *param) {
+    switch (status) {
+    case USB_DC_CONFIGURED:
+        atomic_clear(&suspended);
+        atomic_clear(&in_busy);
+        atomic_set(&configured, 1);
+        atomic_set(&resend, 1); /* 挿し直しや PC の再起動のあと、いま押しているキーを送る */
+        break;
+    case USB_DC_SUSPEND:
+        atomic_set(&suspended, 1);
+        break;
+    case USB_DC_RESUME:
+        atomic_clear(&suspended);
+        atomic_set(&resend, 1);
+        break;
+    case USB_DC_RESET:
+    case USB_DC_DISCONNECTED:
+    case USB_DC_ERROR:
+        atomic_clear(&configured);
+        atomic_clear(&in_busy);
+        break;
+    default:
+        return;
+    }
+    prx.usb_ready = atomic_get(&configured);
+    k_sem_give(&wake);
+}
+
+static bool write_report(const struct rf_rec *r) {
+    uint8_t buf[1 + 12];
+    static const uint8_t ids[] = {
+        [RF_REC_KBD] = ID_KBD, [RF_REC_CONSUMER] = ID_CONSUMER, [RF_REC_MOUSE] = ID_MOUSE};
+
+    buf[0] = ids[r->type];
+    memcpy(&buf[1], r->data, r->len);
+    writing_since = r->t ? r->t - (int64_t)r->age * RF_AGE_UNIT_US : 0;
+    atomic_set(&in_busy, 1);
+    if (hid_int_ep_write(hid, buf, 1 + r->len, NULL)) {
+        writing_since = 0;
+        atomic_clear(&in_busy);
+        return false;
+    }
+    return true;
+}
+
+/* 1 件ずつ送る。送れなければ false(少し待って呼び直す) */
+static bool pump(void) {
+    while (!atomic_get(&in_busy)) {
+        struct rf_rec r;
+
+        if (atomic_get(&configured) && !atomic_get(&suspended) && atomic_get(&resend)) {
+            r = atomic_get(&resend) == 1 ? last_kbd : last_consumer;
+            r.t = 0;
+            if (!write_report(&r)) {
+                return false;
+            }
+            atomic_set(&resend, atomic_get(&resend) == 1 ? 2 : 0);
+            continue;
+        }
+
+        unsigned int lock = irq_lock();
+        bool any = out.count > 0;
+        if (any) {
+            r = *rf_queue_at(&out, 0);
+            out.inflight = 1; /* 送っている間は、後から来た移動量を合算させない */
+        }
+        irq_unlock(lock);
+        if (!any) {
+            return true;
+        }
+        /* USB がつながっていない間と PC のスリープ中は、キーの最後の状態だけを覚える。溜めると
+         * 右が送り直しを続けて電池を使う */
+        if (atomic_get(&configured)) {
+            static const uint8_t none[12];
+
+            if (!atomic_get(&suspended)) {
+                if (!write_report(&r)) {
+                    return false;
+                }
+            } else if (r.type != RF_REC_MOUSE && memcmp(r.data, none, r.len)) {
+                usb_wakeup_request();
+            }
+        }
+        if (r.type == RF_REC_KBD) {
+            last_kbd = r;
+        } else if (r.type == RF_REC_CONSUMER) {
+            last_consumer = r;
+        }
+        lock = irq_lock();
+        rf_queue_pop(&out, 1);
+        irq_unlock(lock);
+    }
+    return true;
+}
+
+/* ---------- ペアリング ---------- */
+
+static const struct gpio_dt_spec button = GPIO_DT_SPEC_GET(DT_ALIAS(sw0), gpios);
+static const struct gpio_dt_spec led_link = GPIO_DT_SPEC_GET(DT_NODELABEL(led0_green), gpios);
+static const struct gpio_dt_spec led_pair = GPIO_DT_SPEC_GET(DT_NODELABEL(led1_blue), gpios);
+
+#define KEY_NAME "m2r_rf/net"
+static uint8_t new_key[RF_KEY_LEN];
+static atomic_t save_key;
+
+static void relisten(void) {
+    if (!transmitting) {
+        rf_radio_disable(); /* 受け付ける局の集合を反映する */
+    }
+}
+
+static void pair_ready(const uint8_t *pub) {
+    unsigned int lock = irq_lock();
+    /* 鍵がなければ待ち続ける。あれば 60 秒で閉じる */
+    rf_prx_pair_open(&prx, pub, prx.have_net ? rf_now() + 60000000 : INT64_MAX);
+    relisten();
+    irq_unlock(lock);
+}
+static void pair_kek(const uint8_t *kek) {
+    unsigned int lock = irq_lock();
+    rf_prx_pair_kek(&prx, kek);
+    irq_unlock(lock);
+}
+static void prx_pair_peer(void *ctx, const uint8_t *pub) { rf_pair_peer(pub, true, pair_kek); }
+static void prx_pair_done(void *ctx, const uint8_t *key) {
+    memcpy(new_key, key, sizeof(new_key));
+    rf_radio_set_net(&prx.net);
+    atomic_set(&save_key, 1);
+    k_sem_give(&wake);
+}
+
+static int load_key(const char *name, size_t len, settings_read_cb read, void *arg, void *param) {
+    if (name && !strcmp(name, "net") && len == RF_KEY_LEN &&
+        read(arg, new_key, RF_KEY_LEN) == RF_KEY_LEN) {
+        *(bool *)param = true;
+    }
+    return 0;
+}
+
+static const struct rf_prx_cb callbacks = {
+    .room = prx_room,
+    .record = prx_record,
+    .right_down = prx_right_down,
+    .pair_peer = prx_pair_peer,
+    .pair_done = prx_pair_done,
+};
+
+/* 50ms ごと: ボタンの 3 秒長押しでペアリングを受け付ける。LED は緑 = 右と接続、青の点滅 = 受付中 */
+static void poll_ui(void) {
+    static uint8_t held, blink;
+
+    held = gpio_pin_get_dt(&button) > 0 ? MIN(held + 1, 61) : 0;
+    if (held == 60) {
+        rf_pair_begin(pair_ready);
+    }
+    blink++;
+    gpio_pin_set_dt(&led_link, prx.st[RF_RIGHT].up);
+    gpio_pin_set_dt(&led_pair, prx.pairing && (blink & 4));
+}
+
+int main(void) {
+    struct onoff_client hf;
+    bool have_key = false;
+
+    gpio_pin_configure_dt(&button, GPIO_INPUT);
+    gpio_pin_configure_dt(&led_link, GPIO_OUTPUT_INACTIVE);
+    gpio_pin_configure_dt(&led_pair, GPIO_OUTPUT_INACTIVE);
+
+    hid = device_get_binding("HID_0");
+    usb_hid_register_device(hid, hid_desc, sizeof(hid_desc), &ops);
+    usb_hid_init(hid);
+
+    rf_crypto_port_init();
+    rf_prx_init(&prx, &callbacks, NULL);
+    if (settings_subsys_init()) { /* 前に入っていたソフトの内容が残っている */
+        const struct flash_area *fa;
+
+        if (flash_area_open(FIXED_PARTITION_ID(storage_partition), &fa) == 0) {
+            flash_area_erase(fa, 0, fa->fa_size);
+            flash_area_close(fa);
+        }
+        settings_subsys_init();
+    }
+    settings_load_subtree_direct("m2r_rf", load_key, &have_key);
+
+    /* 常に受信するので、水晶は止めない */
+    sys_notify_init_spinwait(&hf.notify);
+    onoff_request(z_nrf_clock_control_get_onoff(CLOCK_CONTROL_NRF_SUBSYS_HF), &hf);
+    int res;
+    while (sys_notify_fetch_result(&hf.notify, &res) == -EAGAIN) {
+        k_sleep(K_MSEC(1));
+    }
+
+    rf_radio_init(on_radio);
+    if (have_key) {
+        rf_prx_set_net(&prx, new_key);
+        rf_radio_set_net(&prx.net);
+    } else {
+        rf_pair_begin(pair_ready);
+    }
+    unsigned int lock = irq_lock();
+    listen();
+    irq_unlock(lock);
+    k_timer_start(&tick_timer, K_MSEC(1), K_NO_WAIT);
+    usb_enable(on_usb);
+
+    int64_t next_ui = k_uptime_get();
+    bool retry = false;
+    for (;;) {
+        k_sem_take(&wake, retry ? K_MSEC(2) : K_MSEC(50));
+        retry = !pump();
+        if (atomic_clear(&save_key)) {
+            settings_save_one(KEY_NAME, new_key, sizeof(new_key));
+        }
+        if (k_uptime_get() >= next_ui) {
+            next_ui = k_uptime_get() + 50;
+            poll_ui();
+        }
+    }
+    return 0;
+}

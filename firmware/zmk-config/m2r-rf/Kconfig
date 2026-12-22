@@ -1,0 +1,5 @@
+# ドングルのアプリ(dongle/)もこのモジュールのソースを使うが、この設定は使わない。
+config M2R_RF
+    bool "M2R 2.4GHz mode (switchable with BLE at runtime)"
+    default y
+    depends on DT_HAS_M2R_BEHAVIOR_RF_ENABLED && ZMK_SPLIT_BLE && BT_LL_SW_SPLIT
