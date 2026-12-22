@@ -17,6 +17,16 @@
   出力: m2r_rf_left.uf2, m2r_rf_right.uf2, m2r_dongle.hex, m2r_dongle.zip(Nordic DFU 用)。
   zip の作成には uv が要る。書き込みの手順は RF.md を参照。
 
+.PARAMETER Console
+  M2R Console が使う。左右を 2.4GHz 対応でビルドし、ドングルはビルドしない。
+  出力名は m2r_left.uf2 / m2r_right.uf2(settings_reset は settings_reset.uf2)。
+
+.PARAMETER ConfigRoot
+  config/ と out/ のあるフォルダ。既定はこのスクリプトのフォルダ。
+
+.PARAMETER RfModule
+  2.4GHz 用モジュールのフォルダ。既定は ConfigRoot の m2r-rf。
+
 .PARAMETER Clean
   ワークスペースのボリュームを削除して、取得からやり直す(再現性の確認用)。
 
@@ -33,12 +43,15 @@ param(
     [string]$Board = 'xiao_ble//zmk',
     [string[]]$Shields = @('m2r_left', 'm2r_right'),
     [switch]$Clean,
-    [switch]$Rf
+    [switch]$Rf,
+    [switch]$Console,
+    [string]$ConfigRoot = $PSScriptRoot,
+    [string]$RfModule = (Join-Path $ConfigRoot 'm2r-rf')
 )
 
 $ErrorActionPreference = 'Stop'
 
-$root = $PSScriptRoot
+$root = $ConfigRoot
 $configDir = Join-Path $root 'config'
 $outDir = Join-Path $root 'out'
 New-Item -ItemType Directory -Force $outDir | Out-Null
@@ -55,9 +68,9 @@ $mounts = @(
     '-v', "${Volume}:/ws"
 )
 
-if ($Rf) {
+if ($Rf -or $Console) {
     # config/ の外に置く。config/ の中身はすべて M2R Console に同梱されるため
-    $mounts += '-v', "$(Join-Path $root 'm2r-rf'):/ws/m2r-rf:ro"
+    $mounts += '-v', "${RfModule}:/ws/m2r-rf:ro"
 }
 
 function Invoke-InContainer {
@@ -84,20 +97,21 @@ printf 'Zephyr VERSION: '; grep -E '^(VERSION_MAJOR|VERSION_MINOR|PATCHLEVEL)' /
 Invoke-InContainer -Script $setup -LogFile (Join-Path $outDir 'west_update.log')
 
 # 2. 左右のビルド(-p always: 毎回ビルドディレクトリを作り直す)
-$modules = '/ws/config/m2r-layer-notify'
-$extra = ''
-$prefix = ''
-if ($Rf) {
-    $modules += ';/ws/m2r-rf'
-    $extra = ' -DEXTRA_DTC_OVERLAY_FILE=/ws/m2r-rf/m2r_rf.overlay'
-    $prefix = 'rf_'
-}
+$prefix = $Rf ? 'rf_' : ''
 foreach ($shield in $Shields) {
+    $modules = '/ws/config/m2r-layer-notify'
+    $extra = ''
+    # settings_reset には BT レイヤーがないので、2.4GHz の設定は加えない
+    if (($Rf -or $Console) -and $shield -ne 'settings_reset') {
+        $modules += ';/ws/m2r-rf'
+        $extra = ' -DEXTRA_DTC_OVERLAY_FILE=/ws/m2r-rf/m2r_rf.overlay'
+    }
     $side = $prefix + ($shield -replace '^m2r_', '')
+    $outName = $shield -eq 'settings_reset' ? 'settings_reset.uf2' : "m2r_$side.uf2"
     $build = @"
 west zephyr-export > /dev/null
 west build -p always -s zmk/app -d /ws/build/$side -b '$Board' -- -DSHIELD=$shield -DZMK_CONFIG=/ws/config '-DZMK_EXTRA_MODULES=$modules'$extra
-cp /ws/build/$side/zephyr/zmk.uf2 /out/m2r_$side.uf2
+cp /ws/build/$side/zephyr/zmk.uf2 /out/$outName
 "@
     Invoke-InContainer -Script $build -LogFile (Join-Path $outDir "build_$side.log")
 }

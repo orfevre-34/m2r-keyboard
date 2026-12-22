@@ -234,6 +234,8 @@ export const KEY_CATEGORIES: KeyCategory[] = [
       { code: "&bt BT_CLR", label: "BT Clr" },
       { code: "&bt BT_CLR_ALL", label: "全消去" },
       { code: "&out OUT_TOG", label: "USB/BT" },
+      { code: "&m2r_rf 0", label: "2.4G 切替" },
+      { code: "&m2r_rf 1", label: "2.4G 登録" },
       { code: "&bootloader", label: "Boot" },
       { code: "&studio_unlock", label: "Studio" },
     ],
@@ -613,6 +615,8 @@ export function formatBindingLabel(
     if (parts[1] === "OUT_USB") return { main: "USB", sub: "OUT" };
     if (parts[1] === "OUT_BLE") return { main: "BLE", sub: "OUT" };
   }
+  if (trimmed === "&m2r_rf 0") return { main: "2.4G", sub: "切替" };
+  if (trimmed === "&m2r_rf 1") return { main: "2.4G", sub: "登録" };
   if (trimmed === "&bootloader") return { main: "Boot", sub: "SYS" };
   if (trimmed === "&sys_reset") return { main: "Reset", sub: "SYS" };
   if (trimmed === "&soft_off") return { main: "電源OFF", sub: "SYS" };
@@ -768,8 +772,8 @@ export type StudioResolveResult =
   | { ok: true; binding: StudioBinding }
   | { ok: false; reason: string };
 
-/** Studio が返す引数の種類: HID はキーコード、layer はレイヤー ID、zero は 0 固定の予備 */
-type StudioArgKind = "hid" | "layer" | "zero";
+/** Studio が返す引数の種類: HID はキーコード、layer はレイヤー ID、zero は 0 固定の予備、number は数値 */
+type StudioArgKind = "hid" | "layer" | "zero" | "number";
 
 interface StudioBehaviorSpec {
   /** m2r.keymap などへ書ける DT ラベル */
@@ -783,6 +787,8 @@ const M2R_BEHAVIOR_BY_NODE: Record<string, StudioBehaviorSpec> = {
   behavior_m2r_os_kp: { label: "os_kp", args: ["hid", "hid"] },
   behavior_m2r_os_app_switch: { label: "os_app_switch", args: [] },
   behavior_lt_desk_gesture: { label: "lt_desk_gesture", args: ["layer", "zero"] },
+  // 2.4GHz ドングル (0: Bluetooth と切り替え、1: ドングルと組にし直す)
+  m2r_rf: { label: "m2r_rf", args: ["number"] },
 };
 
 const M2R_NODE_BY_LABEL: Record<string, string> = Object.fromEntries(
@@ -926,6 +932,12 @@ export function resolveStudioBinding(
       return { ok: false, reason: `lt_desk_gesture の引数を解決できません (${trimmed})` };
     }
     return { ok: true, binding: { behaviorId: bh.id, param1: layerId, param2: tapArg } };
+  }
+
+  if (head === "&m2r_rf" && parts.length === 2 && /^[01]$/.test(parts[1])) {
+    const bh = findExact(M2R_NODE_BY_LABEL.m2r_rf);
+    if (!bh) return { ok: false, reason: "2.4GHz ドングル対応のファームウェアが必要です（ビルド＆書込で反映されます）" };
+    return { ok: true, binding: { behaviorId: bh.id, param1: Number(parts[1]), param2: 0 } };
   }
 
   if (head === "&trans") {

@@ -1502,6 +1502,54 @@ pub fn prepare_for_build(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// BT レイヤーで切り替え (J) と組にし直す (L) を置く位置
+const RF_KEYS: [(usize, &str); 2] = [(18, "&m2r_rf 0"), (20, "&m2r_rf 1")];
+
+/// 2.4GHz 対応ビルドに加える overlay を、ユーザーのキーマップから作る。
+/// 戻り値の 2 つ目は、切り替えキーを置けなかったときにビルドログへ出す注意。
+///
+/// overlay の bindings は配列全体の置き換えになるため、今の BT レイヤーを写したうえで、
+/// 空いている (&trans / &none) J と L だけを変える。割り当て済みのキーは変えない。
+pub fn rf_overlay(keymap: &str) -> (String, Option<String>) {
+    let re_comment = Regex::new(r"/\*[\s\S]*?\*/|//[^\n]*").unwrap();
+    let layers = parse_keymap(&re_comment.replace_all(keymap, ""));
+    let has = |code: &str| layers.iter().any(|l| l.bindings.iter().any(|b| b == code));
+
+    let mut keymap_block = String::new();
+    let mut toggle_placed = has(RF_KEYS[0].1);
+    if let Some(bt) = layers.iter().find(|l| l.id == "bt_layer") {
+        let mut bindings = bt.bindings.clone();
+        for (pos, code) in RF_KEYS {
+            if !has(code) && matches!(bindings[pos].as_str(), "&trans" | "&none") {
+                bindings[pos] = code.to_string();
+            }
+        }
+        toggle_placed |= bindings[RF_KEYS[0].0] == RF_KEYS[0].1;
+        if bindings != bt.bindings {
+            keymap_block = format!(
+                "\n    keymap {{\n        bt_layer {{\n            bindings = <\n{}\n            >;\n        }};\n    }};\n",
+                bindings.join("\n")
+            );
+        }
+    }
+    let overlay = format!(
+        "/* M2R Console がビルドのたびに m2r.keymap から作る */\n/ {{\n    behaviors {{\n        m2r_rf: m2r_rf {{\n            compatible = \"m2r,behavior-rf\";\n            #binding-cells = <1>;\n        }};\n    }};\n{keymap_block}}};\n"
+    );
+    let warning = (!toggle_placed).then(|| {
+        "注意: BT レイヤーの J が使用中か、BT レイヤーがないため、Bluetooth と 2.4GHz の切り替えキーを置けませんでした。キーマップで「2.4G 切替」を空きキーに割り当ててください。".to_string()
+    });
+    (overlay, warning)
+}
+
+/// 2.4GHz 対応ビルドに使うファイルを dir へ用意する。戻り値は rf_overlay の注意。
+pub fn prepare_rf_build(root: &Path, dir: &Path) -> Result<Option<String>, String> {
+    let keymap = fs::read_to_string(shield_dir(root).join("m2r.keymap"))
+        .map_err(|e| format!("m2r.keymap の読み込みに失敗: {e}"))?;
+    let (overlay, warning) = rf_overlay(&keymap);
+    crate::settings::write_rf_build_files(dir, &overlay)?;
+    Ok(warning)
+}
+
 fn get_conf_u32(text: &str, key: &str, default: u32) -> u32 {
     let re = Regex::new(&format!(r"(?m)^{key}=(\d+)\s*$")).unwrap();
     re.captures(text)
@@ -2298,6 +2346,48 @@ mod tests {
         assert_eq!((parsed.scroll_scale_mul, parsed.scroll_scale_div), (1, 12));
     }
 
+    const BUNDLED_KEYMAP: &str =
+        include_str!("../../../firmware/zmk-config/config/boards/shields/m2r/m2r.keymap");
+
+    fn overlay_bt_layer(overlay: &str) -> Vec<String> {
+        parse_keymap(overlay).into_iter().find(|l| l.id == "bt_layer").unwrap().bindings
+    }
+
+    #[test]
+    fn rf_overlay_matches_the_released_firmware_for_the_bundled_keymap() {
+        let (overlay, warning) = rf_overlay(BUNDLED_KEYMAP);
+        assert!(warning.is_none());
+        let released = include_str!("../../../firmware/zmk-config/m2r-rf/m2r_rf.overlay")
+            .replace("&m2r_rf RF_TOG", "&m2r_rf 0")
+            .replace("&m2r_rf RF_PAIR", "&m2r_rf 1");
+        assert_eq!(overlay_bt_layer(&overlay), overlay_bt_layer(&released));
+    }
+
+    #[test]
+    fn rf_overlay_keeps_user_bindings() {
+        let edit = |changes: &[(usize, &str)]| {
+            let mut layers = parse_keymap(BUNDLED_KEYMAP);
+            let bt = layers.iter_mut().find(|l| l.id == "bt_layer").unwrap();
+            for (pos, code) in changes {
+                bt.bindings[*pos] = code.to_string();
+            }
+            render_keymap(&layers, true)
+        };
+        // 左手の編集は残し、J と L だけを加える
+        let (overlay, warning) = rf_overlay(&edit(&[(1, "&kp F7")]));
+        let bt = overlay_bt_layer(&overlay);
+        assert_eq!((bt[1].as_str(), bt[18].as_str(), bt[20].as_str()), ("&kp F7", "&m2r_rf 0", "&m2r_rf 1"));
+        assert!(warning.is_none());
+        // J が使用中なら変えずに知らせる
+        let (overlay, warning) = rf_overlay(&edit(&[(18, "&kp A")]));
+        assert_eq!(overlay_bt_layer(&overlay)[18], "&kp A");
+        assert!(warning.is_some());
+        // 別のキーへ割り当て済みなら、J には加えない
+        let (overlay, warning) = rf_overlay(&edit(&[(18, "&kp A"), (2, "&m2r_rf 0"), (3, "&m2r_rf 1")]));
+        assert!(!overlay.contains("bt_layer"));
+        assert!(warning.is_none());
+    }
+
     fn template_copy(name: &str) -> PathBuf {
         let tmp = std::env::temp_dir().join(format!("m2r-prepare-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
@@ -2405,5 +2495,7 @@ mod tests {
     fn prepare_directory_from_env() {
         let dir = std::env::var("M2R_PREPARE_DIR").expect("M2R_PREPARE_DIR");
         prepare_for_build(Path::new(&dir)).expect("prepare_for_build");
+        let warning = prepare_rf_build(Path::new(&dir), &Path::new(&dir).join("rf-build")).expect("prepare_rf_build");
+        println!("{warning:?}");
     }
 }

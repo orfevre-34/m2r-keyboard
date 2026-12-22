@@ -138,6 +138,65 @@ const ZMK_TEMPLATE_FILES: &[(&str, &str)] = &[
     ),
 ];
 
+/// 2.4GHz ドングル対応のモジュール (左右のビルドに必要なファイルだけ)。
+/// ビルドのたびに作業フォルダへ展開し、ユーザーの zmk-config には置かない。
+const RF_MODULE_FILES: &[(&str, &str)] = &[
+    ("CMakeLists.txt", include_str!("../../../firmware/zmk-config/m2r-rf/CMakeLists.txt")),
+    ("Kconfig", include_str!("../../../firmware/zmk-config/m2r-rf/Kconfig")),
+    ("core/rf_crypto.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_crypto.c")),
+    ("core/rf_crypto.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_crypto.h")),
+    ("core/rf_proto.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_proto.c")),
+    ("core/rf_proto.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_proto.h")),
+    ("core/rf_prx.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_prx.c")),
+    ("core/rf_prx.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_prx.h")),
+    ("core/rf_ptx.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_ptx.c")),
+    ("core/rf_ptx.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_ptx.h")),
+    ("core/rf_queue.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_queue.c")),
+    ("core/rf_queue.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_queue.h")),
+    ("dts/bindings/behaviors/m2r,behavior-rf.yaml", include_str!("../../../firmware/zmk-config/m2r-rf/dts/bindings/behaviors/m2r,behavior-rf.yaml")),
+    ("m2r_rf.overlay", include_str!("../../../firmware/zmk-config/m2r-rf/m2r_rf.overlay")),
+    ("src/m2r_rf.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf.c")),
+    ("src/m2r_rf.h", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf.h")),
+    ("src/m2r_rf_cmd.h", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf_cmd.h")),
+    ("src/m2r_rf_left.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf_left.c")),
+    ("src/m2r_rf_link.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf_link.c")),
+    ("src/m2r_rf_right.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf_right.c")),
+    ("src/rf_crypto_port.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/rf_crypto_port.c")),
+    ("src/rf_crypto_port.h", include_str!("../../../firmware/zmk-config/m2r-rf/src/rf_crypto_port.h")),
+    ("src/rf_led_color.h", include_str!("../../../firmware/zmk-config/m2r-rf/src/rf_led_color.h")),
+    ("src/rf_pair.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/rf_pair.c")),
+    ("src/rf_pair.h", include_str!("../../../firmware/zmk-config/m2r-rf/src/rf_pair.h")),
+    ("src/rf_radio.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/rf_radio.c")),
+    ("src/rf_radio.h", include_str!("../../../firmware/zmk-config/m2r-rf/src/rf_radio.h")),
+    ("zephyr/module.yml", include_str!("../../../firmware/zmk-config/m2r-rf/zephyr/module.yml")),
+];
+
+/// アプリ同梱の build.ps1 と 2.4GHz モジュールを dir へ展開する。
+/// overlay にはユーザーのキーマップから作った m2r_rf.overlay を渡す。
+pub fn write_rf_build_files(dir: &Path, overlay: &str) -> Result<(), String> {
+    let script = ZMK_TEMPLATE_FILES
+        .iter()
+        .find(|(rel, _)| *rel == "build.ps1")
+        .ok_or("build.ps1 が同梱されていません")?;
+    let module = RF_MODULE_FILES.iter().map(|(rel, content)| {
+        let content = if *rel == "m2r_rf.overlay" { overlay } else { *content };
+        (format!("m2r-rf/{rel}"), content)
+    });
+    for (rel, content) in std::iter::once((script.0.to_string(), script.1)).chain(module) {
+        let dst = dir.join(&rel);
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("{rel} のフォルダを作れません: {e}"))?;
+        }
+        fs::write(&dst, content).map_err(|e| format!("{rel} を書き込めません: {e}"))?;
+    }
+    Ok(())
+}
+
+/// write_rf_build_files の展開先
+pub fn rf_build_dir() -> PathBuf {
+    app_data_dir().join("build")
+}
+
 fn default_true() -> bool {
     true
 }
@@ -558,6 +617,31 @@ mod tests {
         actual.push("build.ps1".to_string());
         actual.push("build.yaml".to_string());
         let mut listed: Vec<String> = ZMK_TEMPLATE_FILES.iter().map(|(rel, _)| rel.to_string()).collect();
+        actual.sort();
+        listed.sort();
+        assert_eq!(listed, actual);
+    }
+
+    /// m2r-rf のうち、左右のビルドに使うファイルがすべて同梱されていること (tests と dongle は対象外)
+    #[test]
+    fn rf_files_cover_the_keyboard_module() {
+        fn collect(dir: &Path, base: &Path, out: &mut Vec<String>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                let rel = path.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/");
+                if path.is_dir() {
+                    if rel != "tests" && rel != "dongle" {
+                        collect(&path, base, out);
+                    }
+                } else {
+                    out.push(rel);
+                }
+            }
+        }
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../firmware/zmk-config/m2r-rf");
+        let mut actual = Vec::new();
+        collect(&base, &base, &mut actual);
+        let mut listed: Vec<String> = RF_MODULE_FILES.iter().map(|(rel, _)| rel.to_string()).collect();
         actual.sort();
         listed.sort();
         assert_eq!(listed, actual);

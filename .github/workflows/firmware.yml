@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # release-* だけがリリースに載る。標準の構成は M2R Console の「左右ビルド」と同じで、
+        # release-* だけがリリースに載る。残りは 2.4GHz を含まない構成(build.ps1 の既定)が
         # ビルドできることの確認用。
         include:
           - artifact: m2r_left

@@ -170,6 +170,7 @@ export function FirmwareView({
             </div>
           </div>
 
+          <div className="row-desc">左右とも、Bluetooth と 2.4GHz ドングルの両方に対応したファームウェアを作ります。</div>
           <div className="stage-footer-actions" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
             <div className="row-control">
               <button

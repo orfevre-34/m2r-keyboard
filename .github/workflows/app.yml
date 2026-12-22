@@ -6,11 +6,15 @@ on:
     paths:
       - "app/**"
       - "firmware/zmk-config/config/**"
+      - "firmware/zmk-config/m2r-rf/**"
+      - "firmware/zmk-config/build.ps1"
       - ".github/workflows/app.yml"
   pull_request:
     paths:
       - "app/**"
       - "firmware/zmk-config/config/**"
+      - "firmware/zmk-config/m2r-rf/**"
+      - "firmware/zmk-config/build.ps1"
       - ".github/workflows/app.yml"
   workflow_dispatch:
 

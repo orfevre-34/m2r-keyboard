@@ -4,7 +4,9 @@ BLE と独自の 2.4GHz 通信を、書き換えなしで切り替えるファ�
 
 ## 入手
 
-v0.13.1 以降の [GitHub Release](https://github.com/orfevre-34/m2r-keyboard/releases/latest) にある `m2r_left.uf2`、`m2r_right.uf2`、`m2r_dongle.zip` は、このファームウェアです。左右の中身は、下の手順で作る `m2r_rf_left.uf2`、`m2r_rf_right.uf2` と同じ構成です。`-Rf` を付けないビルドと M2R Console の「左右ビルド」は BLE 専用なので、書き込むとドングルは使えなくなります。
+v0.13.1 以降の [GitHub Release](https://github.com/orfevre-34/m2r-keyboard/releases/latest) にある `m2r_left.uf2`、`m2r_right.uf2`、`m2r_dongle.zip` は、このファームウェアです。左右の中身は、下の手順で作る `m2r_rf_left.uf2`、`m2r_rf_right.uf2` と同じ構成です。M2R Console(v0.14.0 以降)の「左右ビルド」も同じく両対応です。BT レイヤーの J・L が空いているときだけ切り替えキーを加え、ほかの割り当ては変えません。J が使用中なら、キー割り当ての「2.4G 切替」を空きキーに置いてください。
+
+`-Rf` を付けない `build.ps1` と、v0.13.1 以前の Console で作ったものは BLE 専用です。書き込むとドングルは使えなくなります。
 
 ## ビルド
 
@@ -52,7 +54,7 @@ ZIP は Nordic 純正の `nrfutil` 6 系で作ります。`adafruit-nrfutil` の
 - つながったときの LED は、BLE では青、2.4GHz では紫です(左右とも)。
 - 書き込み直後の起動では、ドングルにつながらないことがあります(USB をつないだ起動で確認。原因は未特定)。USB を外してリセットを 1 回押すとつながります。
 - USB ケーブルと無線の優先順位は、これまでどおり OUT_TOG(H)で変わります。
-- M2R Console で J・L の位置を編集済みなら、保存済みの割り当てが優先されます。その場合は、Studio の RPC などで `m2r_rf` を空きキーに割り当てます(値 0 = 切り替え、1 = 組にし直す)。
+- M2R Console で J・L の位置を編集済みなら、保存済みの割り当てが優先されます。その場合は、「2.4G 切替」「2.4G 登録」を空きキーに割り当てます(v0.14.0 以降)。
 
 ## 設計
 

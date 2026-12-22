@@ -190,20 +190,30 @@ pub async fn run_build(
         }
     }
 
+    // 左右は Bluetooth と 2.4GHz ドングルの両方に対応させる
+    let rf_dir = crate::settings::rf_build_dir();
+    let warning = crate::zmk_config::prepare_rf_build(&config_root, &rf_dir)?;
+    if let Some(line) = warning.filter(|_| shields.iter().any(|s| s == "m2r_right")) {
+        let _ = app.emit(
+            "build-log",
+            BuildLogEvent { line, is_error: true, finished: false, success: None },
+        );
+    }
+
     #[cfg(windows)]
     let mut child = {
-        let script = config_root.join("build.ps1");
-        if !script.exists() {
-            return Err(format!("build.ps1 が見つかりません: {}", script.display()));
-        }
+        // 古い zmk-config フォルダでもビルドできるよう、同梱の build.ps1 を使う
+        let quote = |p: PathBuf| p.to_string_lossy().replace('\'', "''");
         let shield_arr = shields
             .iter()
             .map(|s| format!("'{s}'"))
             .collect::<Vec<_>>()
             .join(",");
         let ps_cmd = format!(
-            "& '{}' -Shields @({})",
-            script.to_string_lossy().replace('\'', "''"),
+            "& '{}' -Console -ConfigRoot '{}' -RfModule '{}' -Shields @({})",
+            quote(rf_dir.join("build.ps1")),
+            quote(config_root.clone()),
+            quote(rf_dir.join("m2r-rf")),
             shield_arr
         );
 
@@ -246,6 +256,7 @@ pub async fn run_build(
 DOCKER_BIN="$1"
 CONFIG_DIR="$2"
 OUT_DIR="$3"
+RF_DIR="$4"
 VOLUME="{volume}"
 IMAGE="{image}"
 BOARD="{board}"
@@ -267,21 +278,26 @@ for shield in {shields_arg}; do
   side="${{shield#m2r_}}"
   if [ "$shield" = "settings_reset" ]; then
     out_name="settings_reset.uf2"
+    modules="/ws/config/m2r-layer-notify"
+    extra=""
   else
     out_name="m2r_${{side}}.uf2"
+    modules="/ws/config/m2r-layer-notify;/ws/m2r-rf"
+    extra="-DEXTRA_DTC_OVERLAY_FILE=/ws/m2r-rf/m2r_rf.overlay"
   fi
   echo "[2/2] Building $shield -> $out_name..."
   "$DOCKER_BIN" run --rm \
     -v "$CONFIG_DIR:/ws/config:ro" \
     -v "$OUT_DIR:/out" \
     -v "$VOLUME:/ws" \
+    -v "$RF_DIR:/ws/m2r-rf:ro" \
     -w /ws \
     "$IMAGE" bash -euo pipefail -c "
       west zephyr-export >/dev/null
       west build -p always -s zmk/app -d /ws/build/$side -b '$BOARD' -- \
         -DSHIELD=$shield \
         -DZMK_CONFIG=/ws/config \
-        -DZMK_EXTRA_MODULES=/ws/config/m2r-layer-notify
+        '-DZMK_EXTRA_MODULES=$modules' $extra
       cp /ws/build/$side/zephyr/zmk.uf2 /out/$out_name
     "
 done
@@ -307,6 +323,7 @@ ls -lh "$OUT_DIR"/*.uf2
                 &docker_bin,
                 &config_dir.to_string_lossy(),
                 &out_dir.to_string_lossy(),
+                &rf_dir.join("m2r-rf").to_string_lossy(),
             ])
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
