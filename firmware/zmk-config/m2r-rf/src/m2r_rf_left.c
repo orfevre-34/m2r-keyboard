@@ -114,6 +114,7 @@ void m2r_rf_on_event(const struct m2r_rf_event *ev) {
 
     if (ev->type == M2R_RF_EV_LINK) {
         if (ev->on) {
+            m2r_rf_trial_passed();
             send_state();
         }
         if (ev->on != was_up) {
@@ -165,7 +166,7 @@ int m2r_rf_on_behavior(uint32_t param1, uint32_t param2, uint32_t step) {
     struct m2r_rf_cfg c = m2r_rf_cfg;
 
     c.rf = 1;
-    c.flags = M2R_RF_HAVE_KEY;
+    c.flags = M2R_RF_HAVE_KEY | M2R_RF_TRIAL;
     memcpy(c.net_key, part, sizeof(c.net_key));
     memset(part, 0, sizeof(part));
     have = 0;

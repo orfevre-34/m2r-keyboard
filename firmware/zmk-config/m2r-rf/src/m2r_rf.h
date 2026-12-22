@@ -11,6 +11,7 @@
 #define M2R_RF_HAVE_KEY 0x01
 #define M2R_RF_PAIRED 0x02   /* ドングルに鍵を渡し終えた(右だけが使う) */
 #define M2R_RF_PAIR_REQ 0x04 /* 次の起動時に、ドングルと組にし直す(右だけが使う) */
+#define M2R_RF_TRIAL BIT(3) /* 切り替えた直後。1 度もつながらなければ BLE に戻る */
 
 struct m2r_rf_cfg {
     uint8_t version;
@@ -24,6 +25,7 @@ extern struct m2r_rf_cfg m2r_rf_cfg;
 /* この起動が 2.4GHz モードか。起動中は変わらない */
 bool m2r_rf_active(void);
 int m2r_rf_save(void);
+void m2r_rf_trial_passed(void); /* 初めてつながったときに呼ぶ */
 /* 保存してから、delay_ms 後に再起動する。保存できなければ再起動しない */
 int m2r_rf_save_and_reboot(const struct m2r_rf_cfg *cfg, uint32_t delay_ms);
 void m2r_rf_reboot_in(uint32_t delay_ms);

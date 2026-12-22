@@ -270,12 +270,13 @@ static int go_rf(bool new_pair) {
     }
     next_cfg = m2r_rf_cfg;
     next_cfg.rf = 1;
+    next_cfg.flags |= M2R_RF_TRIAL;
     if (new_pair || !(next_cfg.flags & M2R_RF_HAVE_KEY)) {
         int err = sys_csrand_get(next_cfg.net_key, sizeof(next_cfg.net_key));
         if (err) {
             return err;
         }
-        next_cfg.flags = M2R_RF_HAVE_KEY | M2R_RF_PAIR_REQ;
+        next_cfg.flags = M2R_RF_HAVE_KEY | M2R_RF_PAIR_REQ | M2R_RF_TRIAL;
     }
     memcpy(k, next_cfg.net_key, sizeof(k));
 
@@ -358,6 +359,7 @@ void m2r_rf_on_event(const struct m2r_rf_event *ev) {
     switch (ev->type) {
     case M2R_RF_EV_LINK:
         if (ev->on) {
+            m2r_rf_trial_passed();
             send_hid_state();
         } else {
             usb_ready = false;

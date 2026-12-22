@@ -11,6 +11,8 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/sys/reboot.h>
+#include <zephyr/fatal.h>
+#include <nrf.h>
 #include <zmk/behavior.h>
 #include <zmk/event_manager.h>
 #include <zmk/events/activity_state_changed.h>
@@ -20,7 +22,7 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #define CFG_TREE "m2r_rf"
 #define CFG_KEY CFG_TREE "/cfg"
-#define CFG_VERSION 1
+#define CFG_VERSION 2
 
 BUILD_ASSERT(sizeof(DT_NODE_FULL_NAME(DT_DRV_INST(0))) <= 9,
              "左右間の BLE で送れるビヘイビア名は 8 文字まで");
@@ -61,6 +63,65 @@ static int load(const char *key, size_t len, settings_read_cb read, void *arg, v
     return 0;
 }
 
+/* ---------- 異常時に BLE へ戻す ----------
+ * 2.4GHz モードで停止すると、キー入力も復帰操作も受け付けられなくなる。致命的エラーと、
+ * システムワークキュー(キー入力の処理もここで動く)の停止を見つけたら、印を付けて再起動し、
+ * 次の起動を BLE にする。GPREGRET はブートローダーが使うので GPREGRET2 を使う */
+#define FALLBACK_MAGIC 0xB7
+#define STALL_LIMIT_S 8
+#define TRIAL_LIMIT K_SECONDS(60)
+
+/* Zephyr の kernel/fatal.c。公開ヘッダーに宣言がない */
+FUNC_NORETURN void arch_system_halt(unsigned int reason);
+
+static FUNC_NORETURN void fallback_reset(void) {
+    NRF_POWER->GPREGRET2 = FALLBACK_MAGIC;
+    __DSB();
+    NVIC_SystemReset();
+    CODE_UNREACHABLE;
+}
+
+void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf) {
+    if (active) {
+        fallback_reset();
+    }
+    arch_system_halt(reason); /* BLE モードは、これまでと同じく停止する */
+}
+
+static atomic_t beats_missed;
+static void beat(struct k_work *work) { atomic_clear(&beats_missed); }
+static K_WORK_DEFINE(beat_work, beat);
+static void check_stall(struct k_timer *t) {
+    if (atomic_inc(&beats_missed) >= STALL_LIMIT_S) {
+        fallback_reset();
+    }
+    k_work_submit(&beat_work);
+}
+static K_TIMER_DEFINE(stall_timer, check_stall, NULL);
+
+/* 切り替えた直後に 1 度もつながらなければ、操作なしで BLE に戻る */
+static void trial_over(struct k_work *work) {
+    struct m2r_rf_cfg c = m2r_rf_cfg;
+
+    if (c.flags & M2R_RF_TRIAL) {
+        c.rf = 0;
+        c.flags &= ~M2R_RF_TRIAL;
+        m2r_rf_save_and_reboot(&c, 0);
+    }
+}
+static K_WORK_DELAYABLE_DEFINE(trial_work, trial_over);
+
+void m2r_rf_trial_passed(void) {
+    if (m2r_rf_cfg.flags & M2R_RF_TRIAL) {
+        k_work_cancel_delayable(&trial_work);
+        m2r_rf_cfg.flags &= ~M2R_RF_TRIAL;
+        m2r_rf_save();
+    }
+}
+
+/* Zephyr の host/gatt.c。bt_enable の中で呼ばれる */
+void bt_gatt_init(void);
+
 /* BLE の起動(APPLICATION / CONFIG_ZMK_BLE_INIT_PRIORITY)と split transport の選択より前に、
  * モードを決める。main() の settings_load() を待つと間に合わない */
 static int m2r_rf_init(void) {
@@ -72,8 +133,25 @@ static int m2r_rf_init(void) {
     if (err) {
         LOG_ERR("無線モードを読めないため BLE で起動します (%d)", err);
     }
+    if (NRF_POWER->GPREGRET2 == FALLBACK_MAGIC) {
+        NRF_POWER->GPREGRET2 = 0;
+        if (!err && m2r_rf_cfg.rf) {
+            LOG_ERR("2.4GHz モードで停止したため BLE に戻します");
+            m2r_rf_cfg.rf = 0;
+            m2r_rf_cfg.flags &= ~M2R_RF_TRIAL;
+            m2r_rf_save();
+        }
+    }
     active = !err && m2r_rf_cfg.rf && (m2r_rf_cfg.flags & M2R_RF_HAVE_KEY);
     if (active) {
+        /* main() の settings_load() は、bt_enable を呼んでいなくても "bt/hash" の後処理を実行し、
+         * GATT の遅延ワークを予約する。未初期化のままだと NULL を呼んで全体が停止するので、
+         * GATT の表とワークだけは初期化しておく(コントローラーは使わない) */
+        bt_gatt_init();
+        k_timer_start(&stall_timer, K_SECONDS(1), K_SECONDS(1));
+        if (m2r_rf_cfg.flags & M2R_RF_TRIAL) {
+            k_work_schedule(&trial_work, TRIAL_LIMIT);
+        }
         m2r_rf_link_init(IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL) ? RF_RIGHT : RF_LEFT);
     }
     return 0;
