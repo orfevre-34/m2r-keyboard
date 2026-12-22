@@ -9,7 +9,7 @@
 | ボタン(ロゴの丸) | `out/button.stl` | つばが下 |
 
 `out/dongle-case.3mf` は全部品を配置済みです。PLA・単色・サポートなしで印刷できます。
-`dongle-case-A1-0.2mm-PLA.3mf` は Bambu Studio の設定入りプロジェクトです(A1、0.2 mm ノズル、積層 0.14 mm、PLA Matte)。形状を変えたときは作り直してください。
+`dongle-case-A1-0.2mm-PLA.3mf` は Bambu Studio の設定入りプロジェクトです(A1、0.2 mm ノズル、積層 0.14 mm、PLA Matte)。`lid-only-A1-0.2mm-PLA.3mf` はふただけを印刷するものです。形状を変えたときは作り直してください。
 
 ## 組み立て
 

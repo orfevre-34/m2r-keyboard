@@ -40,6 +40,7 @@ FRONT_X = 33.9             # これより先は USB ポートに入る (12.1 mm)
 BOTTOM_Z = -PCB_T - FLOOR
 HOLD_GAP = 0.12            # 基板を押さえる面と基板のすき間
 FIT = 0.1                  # ふたと本体のすき間
+SLIDE_FIT = 0.05           # ふたの前後のずれを止める面のすき間
 EDGE = 0.6                 # 外周の面取り
 
 TABS_X = [(3.0, 11.0), (21.0, 29.0)]
@@ -161,7 +162,13 @@ def make_lid(dot_r):
             lo, hi = sorted((side * (y1 - TAB_T), side * y1))
             lid += box(x0, x1, lo, hi, HOLD_GAP, CEIL_Z + 0.2)
             lid += ridge(x0, x1, side)
-    lid += box(-CLR + FIT, 0.9, -6, 0.5, HOLD_GAP, CEIL_Z + 0.2)    # 後端の位置決め
+    # 前後のずれ止め。後端の板はアンテナ側へ、左右のストッパーは本体の 45° の絞りに当たって USB 側へのずれを止める
+    lid += box(-CLR + SLIDE_FIT, 0.9, -6, 0.5, HOLD_GAP, CEIL_Z + 0.2)
+    stop = prism(outline(CLR - SLIDE_FIT, FRONT_X - 1.2), 0.8, CEIL_Z + 0.2)    # 下端は FB2 をよける高さ
+    stop -= box(-5, 29.6, -10, 10, 0, 5)
+    stop -= box(0, 40, -5.3, 5.3, 0, 5)
+    for s in stop.solids():
+        lid += s
     b = USB_HALF_W + CLR - FIT
     lid += box(FRONT_X - 1.3, FRONT_X, -b, b, HOLD_GAP, CEIL_Z + 0.2)
     lid -= cyl(*SW1, dot_r + BTN_CLR, 0, TOP_Z + 1)
