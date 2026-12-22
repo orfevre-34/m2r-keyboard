@@ -3,6 +3,7 @@
 
 #include <string.h>
 #include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/hci.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/random/random.h>
@@ -220,11 +221,8 @@ int __wrap_zmk_ble_prof_disconnect(uint8_t index) {
 /* ---------- モードの切り替え ---------- */
 
 static void go_ble(struct k_work *work) {
-    struct m2r_rf_cfg c = m2r_rf_cfg;
-
-    c.rf = 0;
     zmk_endpoint_clear_reports();
-    m2r_rf_save_and_reboot(&c, 100);
+    m2r_rf_go_ble(100);
 }
 static K_WORK_DELAYABLE_DEFINE(go_ble_work, go_ble);
 
@@ -246,8 +244,22 @@ static bt_security_t left_security(void) {
 static struct m2r_rf_cfg next_cfg;
 static int64_t switch_deadline;
 
+/* 左は鍵を保存した後に自分から切断する。電波の途切れによる切断は、受け取った合図とみなさない。
+ * 区別しないと、右だけが 2.4GHz に切り替わる */
+static bool left_accepted;
+
+static void on_disconnected(struct bt_conn *conn, uint8_t reason) {
+    struct bt_conn_info info;
+
+    if (reason == BT_HCI_ERR_REMOTE_USER_TERM_CONN && bt_conn_get_info(conn, &info) == 0 &&
+        info.role == BT_CONN_ROLE_CENTRAL) {
+        left_accepted = true;
+    }
+}
+BT_CONN_CB_DEFINE(m2r_rf_conn_cb) = {.disconnected = on_disconnected};
+
 static void wait_left(struct k_work *work) {
-    if (left_security() == 0) { /* 左が鍵を保存して切断した */
+    if (left_accepted) {
         zmk_endpoint_clear_reports();
         m2r_rf_save_and_reboot(&next_cfg, 100);
     } else if (k_uptime_get() < switch_deadline) {
@@ -280,6 +292,7 @@ static int go_rf(bool new_pair) {
     }
     memcpy(k, next_cfg.net_key, sizeof(k));
 
+    left_accepted = false;
     const uint32_t step[3][2] = {{k[0], k[1]}, {k[2], k[3]}, {m2r_rf_key_check(k), 0}};
     for (int i = 0; i < 3; i++) {
         struct zmk_behavior_binding b = {
@@ -319,6 +332,7 @@ static void on_record(const struct rf_rec *r) {
     case RF_REC_LEFT_LINK:
         if (r->data[0]) {
             left_linked = true;
+            m2r_rf_trial_passed();
         } else {
             left_down();
         }
@@ -359,7 +373,6 @@ void m2r_rf_on_event(const struct m2r_rf_event *ev) {
     switch (ev->type) {
     case M2R_RF_EV_LINK:
         if (ev->on) {
-            m2r_rf_trial_passed();
             send_hid_state();
         } else {
             usb_ready = false;
@@ -381,10 +394,15 @@ void m2r_rf_on_event(const struct m2r_rf_event *ev) {
     }
 }
 
+bool m2r_rf_alone(void) { return !left_linked; }
+
 void m2r_rf_on_overflow(void) {
     uint8_t keys[M2R_RF_KEYS_LEN];
 
     m2r_rf_link_latest(keys, sizeof(keys), &left_linked, &usb_ready);
+    if (left_linked) {
+        m2r_rf_trial_passed();
+    }
     apply_left_keys(keys);
     update_ready();
 }

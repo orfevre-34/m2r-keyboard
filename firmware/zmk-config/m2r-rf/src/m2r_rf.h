@@ -29,6 +29,10 @@ void m2r_rf_trial_passed(void); /* 初めてつながったときに呼ぶ */
 /* 保存してから、delay_ms 後に再起動する。保存できなければ再起動しない */
 int m2r_rf_save_and_reboot(const struct m2r_rf_cfg *cfg, uint32_t delay_ms);
 void m2r_rf_reboot_in(uint32_t delay_ms);
+/* 次の起動を BLE にして再起動する。設定を保存できなくても BLE で起動する */
+void m2r_rf_go_ble(uint32_t delay_ms);
+/* もう片方と 2.4GHz でつながっていないか。左右がそれぞれ実装する */
+bool m2r_rf_alone(void);
 
 /* ビヘイビアの本体。右はキー操作、左は右からの鍵の受け渡し */
 int m2r_rf_on_behavior(uint32_t param1, uint32_t param2, uint32_t position);

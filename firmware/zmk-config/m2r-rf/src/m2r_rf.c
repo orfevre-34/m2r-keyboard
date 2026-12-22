@@ -88,6 +88,16 @@ void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf) 
     arch_system_halt(reason); /* BLE モードは、これまでと同じく停止する */
 }
 
+void m2r_rf_go_ble(uint32_t delay_ms) {
+    struct m2r_rf_cfg c = m2r_rf_cfg;
+
+    c.rf = 0;
+    c.flags &= ~M2R_RF_TRIAL;
+    if (m2r_rf_save_and_reboot(&c, delay_ms)) {
+        fallback_reset();
+    }
+}
+
 static atomic_t beats_missed;
 static void beat(struct k_work *work) { atomic_clear(&beats_missed); }
 static K_WORK_DEFINE(beat_work, beat);
@@ -99,14 +109,10 @@ static void check_stall(struct k_timer *t) {
 }
 static K_TIMER_DEFINE(stall_timer, check_stall, NULL);
 
-/* 切り替えた直後に 1 度もつながらなければ、操作なしで BLE に戻る */
+/* 切り替えた直後に 1 度もつながらなければ(右は左ともつながらなければ)、操作なしで BLE に戻る */
 static void trial_over(struct k_work *work) {
-    struct m2r_rf_cfg c = m2r_rf_cfg;
-
-    if (c.flags & M2R_RF_TRIAL) {
-        c.rf = 0;
-        c.flags &= ~M2R_RF_TRIAL;
-        m2r_rf_save_and_reboot(&c, 0);
+    if (m2r_rf_cfg.flags & M2R_RF_TRIAL) {
+        m2r_rf_go_ble(0);
     }
 }
 static K_WORK_DELAYABLE_DEFINE(trial_work, trial_over);
@@ -182,7 +188,8 @@ int __real_bt_enable(bt_ready_cb_t cb);
 int __wrap_bt_enable(bt_ready_cb_t cb) { return active ? 0 : __real_bt_enable(cb); }
 
 /* ---------- 復帰操作 ----------
- * 起動から 6 秒以内に、左は Z + X + B、右は N + M + / を押し、3 秒押し続けると BLE に戻る。
+ * 左は Z + X + B、右は N + M + / を 3 秒押し続けると BLE に戻る。受け付けるのは、起動から
+ * 6 秒以内か、もう片方とつながっていない間。切り替えキーは左右がそろわないと押せないため。
  * 無線にもう片方の半分にも頼らない。起動時 DFU(上段と中段のキー)とは重ならない */
 #define RECOVER_WINDOW_MS 6000
 #define RECOVER_HOLD K_SECONDS(3)
@@ -194,12 +201,7 @@ static const uint8_t recover_keys[] = {22, 23, 26};
 #endif
 static uint8_t recover_held;
 
-static void recover(struct k_work *work) {
-    struct m2r_rf_cfg c = m2r_rf_cfg;
-
-    c.rf = 0;
-    m2r_rf_save_and_reboot(&c, 0);
-}
+static void recover(struct k_work *work) { m2r_rf_go_ble(0); }
 static K_WORK_DELAYABLE_DEFINE(recover_work, recover);
 
 static int m2r_rf_listener(const zmk_event_t *eh) {
@@ -224,7 +226,7 @@ static int m2r_rf_listener(const zmk_event_t *eh) {
         if (ev->position == recover_keys[i]) {
             WRITE_BIT(recover_held, i, ev->state);
             if (recover_held == BIT_MASK(ARRAY_SIZE(recover_keys)) &&
-                k_uptime_get() < RECOVER_WINDOW_MS) {
+                (k_uptime_get() < RECOVER_WINDOW_MS || m2r_rf_alone())) {
                 k_work_schedule(&recover_work, RECOVER_HOLD);
             } else {
                 k_work_cancel_delayable(&recover_work);

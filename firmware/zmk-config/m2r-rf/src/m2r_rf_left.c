@@ -125,14 +125,12 @@ void m2r_rf_on_event(const struct m2r_rf_event *ev) {
     } else if (ev->type == M2R_RF_EV_RECORD && ev->rec.type == RF_REC_CMD) {
         run_command(&ev->rec);
     } else if (ev->type == M2R_RF_EV_RECORD && ev->rec.type == RF_REC_MODE_BLE) {
-        struct m2r_rf_cfg c = m2r_rf_cfg;
-
-        c.rf = 0;
-        if (m2r_rf_save_and_reboot(&c, 300) == 0) {
-            m2r_rf_link_push(RF_REC_MODE_BLE, NULL, 0); /* 再起動の前に、受け取ったことを返す */
-        }
+        m2r_rf_go_ble(300);
+        m2r_rf_link_push(RF_REC_MODE_BLE, NULL, 0); /* 再起動の前に、受け取ったことを返す */
     }
 }
+
+bool m2r_rf_alone(void) { return !m2r_rf_link_up(); }
 
 void m2r_rf_on_overflow(void) { send_state(); }
 
