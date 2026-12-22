@@ -42,7 +42,7 @@ struct rf_ptx {
     int64_t last_ok, fail_since, last_activity, not_before, burst_at, burst_end, stage_start, ack_at;
     uint32_t prng;
     uint8_t station, state, chan, home, sweep, fails, burst_left;
-    bool up, usb, held, have_r, resume;
+    bool up, usb, peer, held, have_r, resume;
     uint8_t r[8];
     /* ペアリング */
     uint8_t pub[RF_PUB_LEN], net_key[RF_KEY_LEN];

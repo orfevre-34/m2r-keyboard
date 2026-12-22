@@ -829,6 +829,22 @@ static void test_mode(void) {
     CHECK(S.mode_at_left == 1, "取り消し済みの指示は届かない");
 }
 
+/* 左が「右がドングルにいるか」を正しく知る(左の追従の判断に使う) */
+static void test_peer(double loss) {
+    sim_init(loss);
+    run(3000000);
+    CHECK(S.n[RF_LEFT].p.up && S.n[RF_LEFT].p.peer, "右がいる");
+    S.n[RF_RIGHT].on = false;
+    run(4000000);
+    CHECK(S.n[RF_LEFT].p.up && !S.n[RF_LEFT].p.peer, "右がいない");
+    boot(RF_RIGHT);
+    run(4000000);
+    CHECK(S.n[RF_LEFT].p.up && S.n[RF_LEFT].p.peer, "右が戻った");
+    S.don = false;
+    run(5000000);
+    CHECK(!S.n[RF_LEFT].p.peer, "ドングルがなければ右もいない");
+}
+
 static void test_pairing(double loss) {
     sim_init(loss);
     dongle_boot(false);
@@ -915,6 +931,8 @@ int main(void) {
     RUN(test_replay());
     RUN(test_nonce());
     RUN(test_mode());
+    RUN(test_peer(0));
+    RUN(test_peer(0.1));
     RUN(test_pairing(0));
     RUN(test_pairing(0.2));
     RUN(test_power());

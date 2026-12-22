@@ -28,9 +28,10 @@ BUILD_ASSERT(sizeof(DT_NODE_FULL_NAME(DT_DRV_INST(0))) <= 9,
              "左右間の BLE で送れるビヘイビア名は 8 文字まで");
 
 struct m2r_rf_cfg m2r_rf_cfg = {.version = CFG_VERSION};
-static bool active;
+static bool active, probing;
 
 bool m2r_rf_active(void) { return active; }
+bool m2r_rf_probing(void) { return probing; }
 
 int m2r_rf_save(void) { return settings_save_one(CFG_KEY, &m2r_rf_cfg, sizeof(m2r_rf_cfg)); }
 
@@ -38,6 +39,7 @@ static void reboot(struct k_work *work) { sys_reboot(SYS_REBOOT_WARM); }
 static K_WORK_DELAYABLE_DEFINE(reboot_work, reboot);
 
 void m2r_rf_reboot_in(uint32_t delay_ms) { k_work_schedule(&reboot_work, K_MSEC(delay_ms)); }
+bool m2r_rf_rebooting(void) { return k_work_delayable_is_pending(&reboot_work); }
 
 int m2r_rf_save_and_reboot(const struct m2r_rf_cfg *cfg, uint32_t delay_ms) {
     struct m2r_rf_cfg old = m2r_rf_cfg;
@@ -68,18 +70,21 @@ static int load(const char *key, size_t len, settings_read_cb read, void *arg, v
  * システムワークキュー(キー入力の処理もここで動く)の停止を見つけたら、印を付けて再起動し、
  * 次の起動を BLE にする。GPREGRET はブートローダーが使うので GPREGRET2 を使う */
 #define FALLBACK_MAGIC 0xB7
+#define PROBE_MAGIC 0xB8
 #define STALL_LIMIT_S 8
 #define TRIAL_LIMIT K_SECONDS(60)
 
 /* Zephyr の kernel/fatal.c。公開ヘッダーに宣言がない */
 FUNC_NORETURN void arch_system_halt(unsigned int reason);
 
-static FUNC_NORETURN void fallback_reset(void) {
-    NRF_POWER->GPREGRET2 = FALLBACK_MAGIC;
+static FUNC_NORETURN void reset_with(uint8_t magic) {
+    NRF_POWER->GPREGRET2 = magic;
     __DSB();
     NVIC_SystemReset();
     CODE_UNREACHABLE;
 }
+static FUNC_NORETURN void fallback_reset(void) { reset_with(FALLBACK_MAGIC); }
+void m2r_rf_probe_other(void) { reset_with(PROBE_MAGIC); }
 
 void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf) {
     if (active) {
@@ -148,7 +153,11 @@ static int m2r_rf_init(void) {
             m2r_rf_save();
         }
     }
-    active = !err && m2r_rf_cfg.rf && (m2r_rf_cfg.flags & M2R_RF_HAVE_KEY);
+    if (NRF_POWER->GPREGRET2 == PROBE_MAGIC) {
+        NRF_POWER->GPREGRET2 = 0;
+        probing = true;
+    }
+    active = !err && (m2r_rf_cfg.rf != 0) != probing && (m2r_rf_cfg.flags & M2R_RF_HAVE_KEY);
     if (active) {
         /* main() の settings_load() は、bt_enable を呼んでいなくても "bt/hash" の後処理を実行し、
          * GATT の遅延ワークを予約する。未初期化のままだと NULL を呼んで全体が停止するので、

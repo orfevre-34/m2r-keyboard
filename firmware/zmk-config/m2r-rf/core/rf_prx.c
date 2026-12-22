@@ -172,6 +172,9 @@ static size_t on_data(struct rf_prx *p, uint8_t st, const uint8_t *f, uint8_t *r
     }
 
     uint8_t flags = p->usb_ready ? RF_ACK_USB : 0;
+    if (p->st[st == RF_LEFT ? RF_RIGHT : RF_LEFT].up) {
+        flags |= RF_ACK_PEER;
+    }
     if (!(body[0] & RF_DATA_RESUME)) {
         s->restart = false;
     }

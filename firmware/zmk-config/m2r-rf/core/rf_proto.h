@@ -46,6 +46,7 @@ enum rf_frame_type {
 #define RF_ACK_BUSY 0x01
 #define RF_ACK_USB 0x02
 #define RF_ACK_RESTART 0x04 /* 続きを知らない(再起動した)ので、通し番号を最初からやり直す */
+#define RF_ACK_PEER 0x08    /* もう片方もドングルとつながっている */
 
 #define RF_HINT_UNIT_US 4000
 #define RF_LINK_TIMEOUT_US 300000

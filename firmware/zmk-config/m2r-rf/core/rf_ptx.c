@@ -35,7 +35,7 @@ static void start_hello(struct rf_ptx *p, int64_t now) {
 static void link_down(struct rf_ptx *p) {
     if (p->up) {
         p->up = false;
-        p->usb = false;
+        p->usb = p->peer = false;
         rf_arq_reset(&p->arq, false);
         p->cb->link(p->ctx, false);
     }
@@ -206,6 +206,7 @@ static void accept_ack(struct rf_ptx *p, int64_t now, const uint8_t *body, int l
         /* PC が受け取らない状態が続いても、無操作なら間隔を空ける */
         p->not_before = now + (now - p->last_activity > RF_ACTIVE_US ? RF_POLL_IDLE_US : 2000);
     }
+    p->peer = body[0] & RF_ACK_PEER;
     bool usb = body[0] & RF_ACK_USB;
     if (usb != p->usb) {
         p->usb = usb;

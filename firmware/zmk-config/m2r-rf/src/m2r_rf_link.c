@@ -265,6 +265,7 @@ void m2r_rf_link_stop(void) {
 }
 
 bool m2r_rf_link_up(void) { return ptx.up; }
+bool m2r_rf_link_peer(void) { return ptx.up && ptx.peer; }
 
 void m2r_rf_link_push(uint8_t type, const void *data, uint8_t len) {
     unsigned int lock = irq_lock();

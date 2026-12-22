@@ -29,10 +29,15 @@ void m2r_rf_trial_passed(void); /* 初めてつながったときに呼ぶ */
 /* 保存してから、delay_ms 後に再起動する。保存できなければ再起動しない */
 int m2r_rf_save_and_reboot(const struct m2r_rf_cfg *cfg, uint32_t delay_ms);
 void m2r_rf_reboot_in(uint32_t delay_ms);
+bool m2r_rf_rebooting(void);
 /* 次の起動を BLE にして再起動する。設定を保存できなくても BLE で起動する */
 void m2r_rf_go_ble(uint32_t delay_ms);
 /* もう片方と 2.4GHz でつながっていないか。左右がそれぞれ実装する */
 bool m2r_rf_alone(void);
+/* 再起動して、保存済みとは逆のモードを 1 回だけ試す。設定は書き換えない(左が右を探すときに使う) */
+void m2r_rf_probe_other(void);
+/* この起動が、逆のモードを試しているところか */
+bool m2r_rf_probing(void);
 
 /* ビヘイビアの本体。右はキー操作、左は右からの鍵の受け渡し */
 int m2r_rf_on_behavior(uint32_t param1, uint32_t param2, uint32_t position);
@@ -56,6 +61,8 @@ void m2r_rf_link_init(uint8_t station);
 void m2r_rf_link_start(void);
 void m2r_rf_link_stop(void);
 bool m2r_rf_link_up(void);
+/* もう片方もドングルとつながっているか */
+bool m2r_rf_link_peer(void);
 void m2r_rf_link_push(uint8_t type, const void *data, uint8_t len);
 void m2r_rf_link_held(bool held);
 void m2r_rf_link_activity(void);

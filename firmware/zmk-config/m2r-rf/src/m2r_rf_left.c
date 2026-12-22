@@ -4,11 +4,13 @@
 #include <string.h>
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/hci.h>
+#include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zmk/battery.h>
 #include <zmk/behavior.h>
 #include <zmk/event_manager.h>
+#include <zmk/events/position_state_changed.h>
 #include <zmk/events/split_peripheral_status_changed.h>
 #include <zmk/split/transport/peripheral.h>
 
@@ -76,6 +78,7 @@ static const struct zmk_split_transport_peripheral_api transport_api = {
 ZMK_SPLIT_TRANSPORT_PERIPHERAL_REGISTER(m2r_rf_peripheral, &transport_api, 0);
 BUILD_ASSERT(CONFIG_ZMK_SPLIT_BLE_PRIORITY > 0);
 
+bool zmk_split_bt_peripheral_is_connected(void);
 bool __real_zmk_split_bt_peripheral_is_connected(void);
 bool __wrap_zmk_split_bt_peripheral_is_connected(void) {
     return m2r_rf_active() ? m2r_rf_link_up() : __real_zmk_split_bt_peripheral_is_connected();
@@ -130,9 +133,79 @@ void m2r_rf_on_event(const struct m2r_rf_event *ev) {
     }
 }
 
-bool m2r_rf_alone(void) { return !m2r_rf_link_up(); }
+bool m2r_rf_alone(void) { return !m2r_rf_link_peer(); }
 
 void m2r_rf_on_overflow(void) { send_state(); }
+
+/* ---------- 右への追従 ----------
+ * モードを決めるのは右だけ。左は、右が見つからない状態で打鍵があると、もう一方のモードで起動し直して
+ * 右を探す。見つかればそのモードを保存し、見つからなければ元のモードに戻る。
+ * 打鍵がなければ探さないので、右の電源が切れていても電池を使い続けない */
+#define LOST_RF_MS 5000
+#define LOST_BLE_MS 10000 /* BLE は通常の再接続にも数秒かかる */
+#define PROBE_MS 10000
+#define TOUCH_MS 30000
+
+static int64_t last_seen, last_touch = -TOUCH_MS;
+static uint64_t held_keys;
+
+static bool right_found(void) {
+    return m2r_rf_active() ? m2r_rf_link_peer() : zmk_split_bt_peripheral_is_connected();
+}
+
+static void follow(struct k_work *work) {
+    int64_t now = k_uptime_get(), lost;
+    uint8_t mode = m2r_rf_active();
+
+    if (m2r_rf_rebooting()) {
+        return; /* 次のモードは保存済み。切れる前の接続を見て上書きしない */
+    }
+    k_work_schedule(k_work_delayable_from_work(work), K_SECONDS(1));
+    if (right_found()) {
+        last_seen = now;
+        if (m2r_rf_probing() && m2r_rf_cfg.rf != mode) {
+            m2r_rf_cfg.rf = mode;
+            m2r_rf_cfg.flags &= ~M2R_RF_TRIAL;
+            m2r_rf_save();
+        }
+        return;
+    }
+    lost = now - last_seen;
+    if (m2r_rf_probing() && m2r_rf_cfg.rf != mode) {
+        if (lost > PROBE_MS) {
+            m2r_rf_reboot_in(0); /* 見つからないので、保存済みのモードに戻る */
+        }
+        return;
+    }
+    /* 押している間は再起動しない。起動時 DFU のキーと重なるのも避ける */
+    if ((m2r_rf_cfg.flags & M2R_RF_HAVE_KEY) && !held_keys && now - last_touch < TOUCH_MS &&
+        lost > (mode ? LOST_RF_MS : LOST_BLE_MS)) {
+        m2r_rf_probe_other();
+    }
+}
+static K_WORK_DELAYABLE_DEFINE(follow_work, follow);
+
+static int follow_init(void) {
+    k_work_schedule(&follow_work, K_SECONDS(1));
+    return 0;
+}
+SYS_INIT(follow_init, APPLICATION, 99);
+
+static int follow_listener(const zmk_event_t *eh) {
+    const struct zmk_position_state_changed *ev = as_zmk_position_state_changed(eh);
+
+    if (ev && ev->source == ZMK_POSITION_STATE_CHANGE_SOURCE_LOCAL && ev->position < 64) {
+        last_touch = k_uptime_get();
+        if (ev->state) {
+            held_keys |= BIT64(ev->position);
+        } else {
+            held_keys &= ~BIT64(ev->position);
+        }
+    }
+    return ZMK_EV_EVENT_BUBBLE;
+}
+ZMK_LISTENER(m2r_rf_follow, follow_listener);
+ZMK_SUBSCRIPTION(m2r_rf_follow, zmk_position_state_changed);
 
 /* ---------- BLE で右から鍵を受け取る ---------- */
 
