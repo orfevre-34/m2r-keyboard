@@ -121,6 +121,10 @@ static void deliver(struct rf_prx *p, uint8_t st, const struct rf_rec *r, int64_
             rf_queue_push(&p->st[RF_LEFT].arq.q, r->type, r->data, r->len, now, r->age);
         }
         break;
+    case RF_REC_BATTERY:
+        p->right_battery = r->data[0];
+        p->right_battery_ok = true;
+        break;
     case RF_REC_KBD:
     case RF_REC_CONSUMER:
     case RF_REC_MOUSE:

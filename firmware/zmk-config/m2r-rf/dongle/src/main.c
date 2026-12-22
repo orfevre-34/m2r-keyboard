@@ -18,10 +18,12 @@
 
 /* ---------- HID 記述子 ----------
  * レポート 1〜3 は ZMK の右側(HKRO 6 キー、コンシューマー 6 個、ポインティング)と同じ形にする。
- * レポート 4 は診断用の feature report(tools/rf-stats.py が読む) */
+ * レポート 4 は診断用(tools/rf-stats.py が読む。読むたびに遅延の集計をやり直す)、
+ * レポート 5 は接続と電池の状態(M2R Console が読む)で、どちらも feature report */
 
-enum { ID_KBD = 1, ID_CONSUMER, ID_MOUSE, ID_STATS };
+enum { ID_KBD = 1, ID_CONSUMER, ID_MOUSE, ID_STATS, ID_STATUS };
 #define STATS_LEN 44
+#define STATUS_LEN 8
 
 static const uint8_t hid_desc[] = {
     0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, /* キーボード */
@@ -54,6 +56,7 @@ static const uint8_t hid_desc[] = {
     0x06, 0x52, 0xFF, 0x09, 0x01, 0xA1, 0x01, /* ベンダー定義(診断) */
     0x85, ID_STATS,                           /* */
     0x09, 0x02, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, STATS_LEN, 0xB1, 0x02, /* */
+    0x85, ID_STATUS, 0x09, 0x03, 0x95, STATUS_LEN, 0xB1, 0x02, /* 状態 */
     0xC0,
 };
 
@@ -186,10 +189,33 @@ static void on_in_ready(const struct device *dev) {
     k_sem_give(&wake);
 }
 
+/* [版数 = 1, フラグ, 左の残量, 右の残量, 予約 4]
+ * フラグ: 0 左と接続、1 右と接続、2 鍵あり、3 ペアリング受付中、4 左の残量が有効、5 右の残量が有効 */
+static void fill_status(uint8_t *b) {
+    bool left = prx.st[RF_LEFT].up, right = prx.st[RF_RIGHT].up;
+
+    memset(b, 0, STATUS_LEN);
+    b[0] = 1;
+    b[1] = left | right << 1 | prx.have_net << 2 | prx.pairing << 3 |
+           (left && prx.left_battery) << 4 | (right && prx.right_battery_ok) << 5;
+    b[2] = prx.left_battery;
+    b[3] = prx.right_battery;
+}
+
 static int on_get_report(const struct device *dev, struct usb_setup_packet *setup, int32_t *len,
                          uint8_t **data) {
     static uint8_t buf[1 + STATS_LEN];
 
+    if (setup->wValue == ((3 << 8) | ID_STATUS)) {
+        unsigned int key = irq_lock();
+
+        buf[0] = ID_STATUS;
+        fill_status(&buf[1]);
+        irq_unlock(key);
+        *data = buf;
+        *len = 1 + STATUS_LEN;
+        return 0;
+    }
     if (setup->wValue != ((3 << 8) | ID_STATS)) { /* feature report だけ */
         return -ENOTSUP;
     }

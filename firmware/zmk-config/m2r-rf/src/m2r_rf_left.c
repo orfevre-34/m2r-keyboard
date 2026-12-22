@@ -141,7 +141,7 @@ void m2r_rf_on_overflow(void) { send_state(); }
  * モードを決めるのは右だけ。左は、右が見つからない状態で打鍵があると、もう一方のモードで起動し直して
  * 右を探す。見つかればそのモードを保存し、見つからなければ元のモードに戻る。
  * 打鍵がなければ探さないので、右の電源が切れていても電池を使い続けない */
-#define LOST_RF_MS 5000
+#define LOST_RF_MS 8000 /* 切り替えでは右が数秒遅れて来ることがある */
 #define LOST_BLE_MS 10000 /* BLE は通常の再接続にも数秒かかる */
 #define PROBE_MS 10000
 #define TOUCH_MS 30000
@@ -241,7 +241,7 @@ int m2r_rf_on_behavior(uint32_t param1, uint32_t param2, uint32_t step) {
     memcpy(c.net_key, part, sizeof(c.net_key));
     memset(part, 0, sizeof(part));
     have = 0;
-    int err = m2r_rf_save_and_reboot(&c, 300);
+    int err = m2r_rf_save_and_reboot(&c, 1000); /* 切断の通知が届くまで待つ */
     if (err == 0) {
         /* 切断が、右への「受け取った」の合図になる */
         bt_conn_foreach(BT_CONN_TYPE_LE, disconnect, NULL);
