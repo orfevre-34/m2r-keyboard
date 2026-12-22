@@ -1,0 +1,178 @@
+/* 左: ZMK の split transport(peripheral)と、右からの鍵の受け取り */
+#include "m2r_rf.h"
+
+#include <string.h>
+#include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/hci.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zmk/battery.h>
+#include <zmk/behavior.h>
+#include <zmk/event_manager.h>
+#include <zmk/events/split_peripheral_status_changed.h>
+#include <zmk/split/transport/peripheral.h>
+
+#include "m2r_rf_cmd.h"
+
+LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
+
+/* ---------- 送信 ---------- */
+
+static uint8_t keys[M2R_RF_KEYS_LEN];
+static bool enabled;
+
+static int report_event(const struct zmk_split_transport_peripheral_event *ev) {
+    switch (ev->type) {
+    case ZMK_SPLIT_TRANSPORT_PERIPHERAL_EVENT_TYPE_KEY_POSITION_EVENT: {
+        static const uint8_t none[sizeof(keys)];
+        uint8_t pos = ev->data.key_position_event.position;
+
+        if (pos >= sizeof(keys) * 8) {
+            return -EINVAL;
+        }
+        WRITE_BIT(keys[pos / 8], pos % 8, ev->data.key_position_event.pressed);
+        m2r_rf_link_held(memcmp(keys, none, sizeof(keys)) != 0);
+        m2r_rf_link_push(RF_REC_KEYS, keys, sizeof(keys));
+        return 0;
+    }
+    case ZMK_SPLIT_TRANSPORT_PERIPHERAL_EVENT_TYPE_SENSOR_EVENT: {
+        struct rf_sensor s = {
+            .index = ev->data.sensor_event.sensor_index,
+            .channel = ev->data.sensor_event.channel_data.channel,
+            .v = {ev->data.sensor_event.channel_data.value.val1,
+                  ev->data.sensor_event.channel_data.value.val2},
+        };
+        m2r_rf_link_push(RF_REC_SENSOR, &s, sizeof(s));
+        return 0;
+    }
+    case ZMK_SPLIT_TRANSPORT_PERIPHERAL_EVENT_TYPE_BATTERY_EVENT:
+        m2r_rf_link_push(RF_REC_BATTERY, &ev->data.battery_event.level, 1);
+        return 0;
+    default:
+        return -ENOTSUP;
+    }
+}
+
+static int set_enabled(bool en) {
+    enabled = en;
+    return 0;
+}
+
+static struct zmk_split_transport_status get_status(void) {
+    return (struct zmk_split_transport_status){
+        .available = m2r_rf_active(),
+        .enabled = enabled,
+        .connections = m2r_rf_link_up() ? ZMK_SPLIT_TRANSPORT_CONNECTIONS_STATUS_ALL_CONNECTED
+                                        : ZMK_SPLIT_TRANSPORT_CONNECTIONS_STATUS_DISCONNECTED,
+    };
+}
+
+static const struct zmk_split_transport_peripheral_api transport_api = {
+    .report_event = report_event,
+    .set_enabled = set_enabled,
+    .get_status = get_status,
+};
+/* BLE(優先度 1)より先に選ばれる。BLE モードでは available が false なので選ばれない */
+ZMK_SPLIT_TRANSPORT_PERIPHERAL_REGISTER(m2r_rf_peripheral, &transport_api, 0);
+BUILD_ASSERT(CONFIG_ZMK_SPLIT_BLE_PRIORITY > 0);
+
+bool __real_zmk_split_bt_peripheral_is_connected(void);
+bool __wrap_zmk_split_bt_peripheral_is_connected(void) {
+    return m2r_rf_active() ? m2r_rf_link_up() : __real_zmk_split_bt_peripheral_is_connected();
+}
+
+/* ---------- 受信 ---------- */
+
+static void send_state(void) {
+    uint8_t battery = zmk_battery_state_of_charge();
+
+    m2r_rf_link_push(RF_REC_BATTERY, &battery, 1);
+    m2r_rf_link_push(RF_REC_KEYS, keys, sizeof(keys));
+}
+
+static void run_command(const struct rf_rec *r) {
+    struct m2r_rf_cmd c;
+
+    if (r->len != sizeof(c)) {
+        return;
+    }
+    memcpy(&c, r->data, sizeof(c));
+    struct zmk_split_transport_central_command cmd = {
+        .type = ZMK_SPLIT_TRANSPORT_CENTRAL_CMD_TYPE_INVOKE_BEHAVIOR,
+        .data.invoke_behavior = {.param1 = c.param1,
+                                 .param2 = c.param2,
+                                 .position = c.position,
+                                 .event_source = c.source,
+                                 .state = c.state},
+    };
+    memcpy(cmd.data.invoke_behavior.behavior_dev, c.behavior, sizeof(c.behavior) - 1);
+    zmk_split_transport_peripheral_command_handler(&m2r_rf_peripheral, cmd);
+}
+
+void m2r_rf_on_event(const struct m2r_rf_event *ev) {
+    static bool was_up;
+
+    if (ev->type == M2R_RF_EV_LINK) {
+        if (ev->on) {
+            send_state();
+        }
+        if (ev->on != was_up) {
+            was_up = ev->on;
+            raise_zmk_split_peripheral_status_changed(
+                (struct zmk_split_peripheral_status_changed){.connected = ev->on});
+        }
+    } else if (ev->type == M2R_RF_EV_RECORD && ev->rec.type == RF_REC_CMD) {
+        run_command(&ev->rec);
+    } else if (ev->type == M2R_RF_EV_RECORD && ev->rec.type == RF_REC_MODE_BLE) {
+        struct m2r_rf_cfg c = m2r_rf_cfg;
+
+        c.rf = 0;
+        if (m2r_rf_save_and_reboot(&c, 300) == 0) {
+            m2r_rf_link_push(RF_REC_MODE_BLE, NULL, 0); /* 再起動の前に、受け取ったことを返す */
+        }
+    }
+}
+
+void m2r_rf_on_overflow(void) { send_state(); }
+
+/* ---------- BLE で右から鍵を受け取る ---------- */
+
+static void disconnect(struct bt_conn *conn, void *arg) {
+    bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+}
+
+/* 鍵を書く characteristic は暗号化した接続でしか受け付けない(BT_GATT_PERM_WRITE_ENCRYPT)ので、
+ * ここに届いた鍵は平文では流れていない */
+int m2r_rf_on_behavior(uint32_t param1, uint32_t param2, uint32_t step) {
+    static uint32_t part[4];
+    static uint8_t have;
+
+    if (m2r_rf_active()) {
+        return -EBUSY;
+    }
+    if (step == M2R_RF_STEP_KEY0 || step == M2R_RF_STEP_KEY1) {
+        int i = step == M2R_RF_STEP_KEY0 ? 0 : 2;
+
+        part[i] = param1;
+        part[i + 1] = param2;
+        have = i ? have | 2 : 1;
+        return 0;
+    }
+    if (step != M2R_RF_STEP_COMMIT || have != 3 || param1 != m2r_rf_key_check(part)) {
+        have = 0;
+        return -EINVAL;
+    }
+    struct m2r_rf_cfg c = m2r_rf_cfg;
+
+    c.rf = 1;
+    c.flags = M2R_RF_HAVE_KEY;
+    memcpy(c.net_key, part, sizeof(c.net_key));
+    memset(part, 0, sizeof(part));
+    have = 0;
+    int err = m2r_rf_save_and_reboot(&c, 300);
+    if (err == 0) {
+        /* 切断が、右への「受け取った」の合図になる */
+        bt_conn_foreach(BT_CONN_TYPE_LE, disconnect, NULL);
+    }
+    return err;
+}
