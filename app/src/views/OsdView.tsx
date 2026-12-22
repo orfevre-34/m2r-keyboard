@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Bluetooth, Usb } from "lucide-react";
+import { Bluetooth, RadioReceiver, Usb } from "lucide-react";
 import type { OsdNotice } from "../types";
 
 type Phase = "hidden" | "visible" | "leaving";
@@ -81,6 +81,7 @@ export function OsdView() {
   }
 
   const isUsb = notice.kind === "usb";
+  const isDongle = notice.kind === "dongle";
   const isBleSelected = notice.selectedTransport === "ble";
   const slots =
     notice.profiles.length > 0
@@ -97,7 +98,9 @@ export function OsdView() {
       <div className={`osd-card ${phase} tone-${notice.stateKind}`}>
         <div className="osd-main-row">
           <div key={`icon-${notice.seq}`} className={`osd-icon-box tone-${notice.stateKind}`}>
-            {isUsb ? (
+            {isDongle ? (
+              <RadioReceiver size={16} strokeWidth={1.5} aria-hidden="true" />
+            ) : isUsb ? (
               <Usb size={16} strokeWidth={1.5} aria-hidden="true" />
             ) : (
               <Bluetooth size={16} strokeWidth={1.5} aria-hidden="true" />
@@ -115,7 +118,7 @@ export function OsdView() {
 
         <div className="osd-foot-row">
           <div className="osd-slot-strip" aria-hidden="true">
-            {slots.map((slot) => {
+            {!isDongle && slots.map((slot) => {
               const cls = [
                 "osd-slot-chip",
                 slot.active ? (isBleSelected ? "active-ble" : "active-standby") : "",
@@ -134,7 +137,7 @@ export function OsdView() {
 
           <span className={`osd-state-chip tone-${notice.stateKind}`}>
             <span className="osd-state-dot" aria-hidden="true" />
-            {notice.selectedTransport === "usb" ? "USB" : "BLE"} · {notice.stateLabel}
+            {isDongle ? "ドングル" : notice.selectedTransport === "usb" ? "USB" : "BLE"} · {notice.stateLabel}
           </span>
         </div>
       </div>

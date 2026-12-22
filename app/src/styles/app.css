@@ -208,6 +208,55 @@ select {
   background: var(--status-amber);
 }
 
+/* 接続モード (サイドバーに常に表示) */
+.link-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  text-align: left;
+  cursor: pointer;
+}
+
+.link-status:hover {
+  background: var(--surface-subtle);
+}
+
+.link-status-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.link-status-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.link-status-detail {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.link-now {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.link-now-label {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
 /* サイドバー左右分割バッテリーストリップ */
 .dual-bat {
   display: grid;

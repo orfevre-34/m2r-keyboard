@@ -103,7 +103,21 @@ export interface HostOsState {
   btOs: (HostOsSlotValue | string)[];
 }
 
+/** 2.4GHz USB ドングルの状態 */
+export interface DongleState {
+  left: boolean;
+  right: boolean;
+  paired: boolean;
+  leftBattery: number | null;
+  rightBattery: number | null;
+}
+
+/** いま入力に使っている経路。空文字は未接続 */
+export type LinkMode = "dongle" | "ble" | "usb" | "";
+
 export interface KeyboardStatus {
+  linkMode: LinkMode;
+  dongle: DongleState | null;
   found: boolean;
   connected: boolean;
   deviceName: string;
@@ -267,7 +281,7 @@ export interface OsdProfileDot {
 
 export interface OsdNotice {
   seq: number;
-  kind: "usb" | "ble" | "bt-profile" | string;
+  kind: "usb" | "ble" | "bt-profile" | "dongle" | string;
   title: string;
   subtitle: string;
   osLabel: string | null;

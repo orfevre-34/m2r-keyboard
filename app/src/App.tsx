@@ -13,6 +13,7 @@ import {
   Layers,
   Lightbulb,
   RotateCcw,
+  RadioReceiver,
   Settings,
   Terminal,
   Usb,
@@ -49,6 +50,7 @@ import {
 } from "./data/m2rLayout";
 import { M2rIcon } from "./components/M2rIcon";
 import { BatteryView } from "./views/BatteryView";
+import { LinkStatus } from "./components/LinkStatus";
 import { TrackballView } from "./views/TrackballView";
 import {
   TrackballLiveSender,
@@ -93,6 +95,8 @@ const DEFAULT_SETTINGS: AppSettings = {
 };
 
 const EMPTY_STATUS: KeyboardStatus = {
+  linkMode: "",
+  dongle: null,
   found: false,
   connected: false,
   deviceName: "M2R",
@@ -1217,6 +1221,8 @@ export function App() {
           />
         </div>
 
+        <LinkStatus status={status} onOpen={() => setTab("battery")} />
+
         {/* 左右分割デュアルバッテリーストリップ */}
         <div className="dual-bat" aria-label="左右バッテリー残量">
           <div className="dual-bat-cell">
@@ -1334,7 +1340,18 @@ export function App() {
               {usbLive ? "BLE 接続へ" : "USB 接続へ"}
             </button>
             <div className="topbar-status-group">
-              {status.transportBt.available && (
+              {status.linkMode === "dongle" && (
+                <button
+                  type="button"
+                  className="status-chip"
+                  title="接続の詳細を開く"
+                  onClick={() => setTab("battery")}
+                >
+                  <RadioReceiver size={14} strokeWidth={1.5} />
+                  <span>ドングル</span>
+                </button>
+              )}
+              {status.linkMode !== "dongle" && status.transportBt.available && (
                 <button
                   type="button"
                   className="status-chip"

@@ -150,6 +150,12 @@ pub struct KeyboardStatus {
     /// M2R ホスト OS (Windows / macOS) プロファイル状態
     #[serde(default)]
     pub host_os: HostOsState,
+    /// いま入力に使っている経路: "dongle" | "ble" | "usb" | "" (未接続)
+    #[serde(default)]
+    pub link_mode: String,
+    /// 2.4GHz ドングルの状態 (挿さっていなければ None)
+    #[serde(default)]
+    pub dongle: Option<crate::dongle::DongleState>,
     /// 最終更新 UNIX 秒
     pub updated_at: u64,
     /// 直近の取得エラー（なければ None）

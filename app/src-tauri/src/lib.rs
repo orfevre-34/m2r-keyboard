@@ -1,4 +1,5 @@
 mod ble;
+mod dongle;
 mod flasher;
 mod settings;
 mod studio;
@@ -52,7 +53,7 @@ pub struct OsdProfileDot {
 #[serde(rename_all = "camelCase")]
 pub struct OsdNotice {
     pub seq: u64,
-    /// "usb" | "ble" | "bt-profile"
+    /// "usb" | "ble" | "bt-profile" | "dongle"
     pub kind: String,
     pub title: String,
     pub subtitle: String,
@@ -99,6 +100,10 @@ struct AppState {
     poll_lock: tokio::sync::Mutex<()>,
     osd_seq: AtomicU64,
     active_osd: Mutex<Option<OsdNotice>>,
+    /// 監視スレッドが最後に読んだドングルの状態
+    dongle: Mutex<Option<dongle::DongleState>>,
+    /// 最後に使っていた経路 (切り替わりの通知に使う)
+    last_link: Mutex<String>,
 }
 
 fn show_settings(app: &AppHandle) {
@@ -629,6 +634,15 @@ fn sync_widget_and_emit(app: &AppHandle, state: &AppState) {
         let _ = tray.set_title(Some(title));
     }
     update_taskbar_widget(render_state);
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let pct = |v: Option<u8>| v.map_or("--".into(), |v| format!("{v}%"));
+        let _ = tray.set_tooltip(Some(format!(
+            "M2R Console\n{}\n電池 左 {} · 右 {}",
+            link_label(&st),
+            pct(st.left_battery),
+            pct(st.right_battery)
+        )));
+    }
     let _ = app.emit("keyboard-status", &st);
 }
 
@@ -908,15 +922,126 @@ async fn select_usb(app: AppHandle, state: State<'_, Arc<AppState>>, enabled: bo
     Ok(poll_once(app, state.inner().clone()).await)
 }
 
+/// 経路の表示名
+fn link_label(status: &KeyboardStatus) -> String {
+    match status.link_mode.as_str() {
+        "dongle" => "ドングル接続".into(),
+        "usb" => "USB 接続".into(),
+        "ble" if status.transport_bt.available => {
+            format!("Bluetooth 接続 #{}", status.transport_bt.active_profile)
+        }
+        "ble" => "Bluetooth 接続".into(),
+        _ => "未接続".into(),
+    }
+}
+
+/// ドングルにつながっている間は BLE が止まっているので、BLE を探さずドングルの情報を使う
+fn dongle_status(d: dongle::DongleState) -> KeyboardStatus {
+    KeyboardStatus {
+        found: true,
+        connected: true,
+        device_name: "M2R".into(),
+        left_battery: d.left_battery,
+        right_battery: d.right_battery,
+        updated_at: ble::now_unix_sec(),
+        ..Default::default()
+    }
+}
+
+/// 経路を決める。ZMK からはドングルも BLE の宛先に見えるので、出力先が USB 以外で右手が
+/// ドングルにいれば、ドングル接続とみなす
+fn apply_link(status: &mut KeyboardStatus, d: Option<dongle::DongleState>) {
+    status.dongle = d;
+    let selected = status.transport_bt.selected_transport.as_str();
+    let on_dongle = d.is_some_and(|d| d.right);
+    status.link_mode = match (status.connected, selected) {
+        (false, _) => "",
+        (_, "usb") => "usb",
+        _ if on_dongle => "dongle",
+        (_, "none") => "",
+        _ => "ble",
+    }
+    .into();
+    if let Some(d) = d.filter(|d| d.right) {
+        status.left_battery = status.left_battery.or(d.left_battery);
+        status.right_battery = status.right_battery.or(d.right_battery);
+    }
+}
+
+/// ドングルとの間で経路が切り替わったときの通知。USB と BLE の間の切り替えは
+/// `detect_transport_bt_osd` が知らせる
+fn detect_link_osd(prev: &str, status: &KeyboardStatus, settings: &AppSettings) -> Option<OsdNotice> {
+    let next = status.link_mode.as_str();
+    if prev.is_empty() || next.is_empty() || prev == next || (prev != "dongle" && next != "dongle") {
+        return None;
+    }
+    let pct = |v: Option<u8>| v.map_or("--".into(), |v| format!("{v}%"));
+    Some(OsdNotice {
+        seq: 0,
+        kind: next.into(),
+        title: link_label(status),
+        subtitle: format!("電池 左 {} · 右 {}", pct(status.left_battery), pct(status.right_battery)),
+        os_label: None,
+        state_kind: "connected".into(),
+        state_label: "接続中".into(),
+        selected_transport: next.into(),
+        active_profile: status.transport_bt.active_profile,
+        profiles: status
+            .transport_bt
+            .profiles
+            .iter()
+            .map(|p| OsdProfileDot {
+                index: p.index,
+                paired: p.paired,
+                connected: p.connected,
+                active: p.active,
+            })
+            .collect(),
+        theme: settings.theme.clone(),
+        duration_ms: OSD_DEFAULT_DURATION_MS,
+    })
+}
+
+/// ドングルの状態が変わったらすぐ画面へ反映する。BLE へ戻った直後は再接続に数秒かかるので、
+/// つながるまで短い間隔で確認する
+fn start_dongle_watch(app: AppHandle, state: Arc<AppState>) {
+    dongle::watch(move |d| {
+        let right_moved = {
+            let mut cur = state.dongle.lock().unwrap();
+            let moved = cur.is_some_and(|c| c.right) != d.is_some_and(|d| d.right);
+            *cur = d;
+            moved
+        };
+        let (app, state) = (app.clone(), state.clone());
+        tauri::async_runtime::spawn(async move {
+            for _ in 0..8 {
+                let status = poll_once(app.clone(), state.clone()).await;
+                if status.connected || !right_moved {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            }
+        });
+    });
+}
+
 async fn poll_once(app: AppHandle, state: Arc<AppState>) -> KeyboardStatus {
     let _poll = state.poll_lock.lock().await;
     let filter = state.settings.lock().unwrap().device_name_filter.clone();
-    let mut status = tokio::task::spawn_blocking(move || usb::poll().unwrap_or_else(|| ble::poll_keyboard_status(&filter)))
+    let on_dongle = (*state.dongle.lock().unwrap()).filter(|d| d.right);
+    let mut status = tokio::task::spawn_blocking(move || {
+        usb::poll().unwrap_or_else(|| match on_dongle {
+            Some(d) => dongle_status(d),
+            None => ble::poll_keyboard_status(&filter),
+        })
+    })
         .await
         .unwrap_or_default();
 
     ensure_layer_subscription(&app, &state, &mut status).await;
     maybe_auto_sync_host_os(&state, &mut status).await;
+    let dongle_now = *state.dongle.lock().unwrap();
+    apply_link(&mut status, dongle_now);
 
     let cfg = state.settings.lock().unwrap().clone();
     let osd_notice = {
@@ -938,6 +1063,14 @@ async fn poll_once(app: AppHandle, state: Arc<AppState>) -> KeyboardStatus {
             );
         }
         *st_guard = status.clone();
+        notice
+    };
+    let osd_notice = {
+        let mut last = state.last_link.lock().unwrap();
+        let notice = detect_link_osd(&last, &status, &cfg).or(osd_notice);
+        if !status.link_mode.is_empty() {
+            *last = status.link_mode.clone();
+        }
         notice
     };
 
@@ -1800,6 +1933,8 @@ pub fn run() {
         poll_lock: tokio::sync::Mutex::new(()),
         osd_seq: AtomicU64::new(0),
         active_osd: Mutex::new(None),
+        dongle: Mutex::new(None),
+        last_link: Mutex::new(String::new()),
     });
 
     let app = tauri::Builder::default()
@@ -1906,6 +2041,8 @@ pub fn run() {
                 },
             );
 
+            start_dongle_watch(handle.clone(), app_state.clone());
+
             // バックグラウンド BLE バッテリー定期ポーリング（併せて OS タスクバーテーマ変化へトレイアイコンを追従）
             let h_poll = handle.clone();
             let st_poll = app_state.clone();
@@ -2010,6 +2147,61 @@ pub fn run() {
             let _ = (app_handle, event);
         }
     });
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    const ON: dongle::DongleState = dongle::DongleState {
+        left: true,
+        right: true,
+        paired: true,
+        left_battery: Some(90),
+        right_battery: Some(80),
+    };
+
+    fn live(selected: &str) -> KeyboardStatus {
+        let mut st = KeyboardStatus { connected: true, ..Default::default() };
+        st.transport_bt.available = true;
+        st.transport_bt.selected_transport = selected.into();
+        st
+    }
+
+    #[test]
+    fn link_mode_follows_dongle_and_output() {
+        let mode = |mut st: KeyboardStatus, d| {
+            apply_link(&mut st, d);
+            st.link_mode
+        };
+        let off = dongle::DongleState { right: false, ..ON };
+        assert_eq!(mode(dongle_status(ON), Some(ON)), "dongle");
+        assert_eq!(mode(live("ble"), Some(off)), "ble");
+        assert_eq!(mode(live("ble"), None), "ble");
+        assert_eq!(mode(live("usb"), Some(ON)), "usb");
+        assert_eq!(mode(KeyboardStatus::default(), Some(off)), "");
+    }
+
+    #[test]
+    fn usb_live_uses_dongle_batteries() {
+        let mut st = live("usb");
+        apply_link(&mut st, Some(ON));
+        assert_eq!((st.left_battery, st.right_battery), (Some(90), Some(80)));
+    }
+
+    #[test]
+    fn osd_only_when_dongle_is_involved() {
+        let cfg = AppSettings::default();
+        let mut st = dongle_status(ON);
+        apply_link(&mut st, Some(ON));
+        assert!(detect_link_osd("", &st, &cfg).is_none());
+        assert!(detect_link_osd("dongle", &st, &cfg).is_none());
+        assert_eq!(detect_link_osd("ble", &st, &cfg).unwrap().title, "ドングル接続");
+        let mut ble = live("ble");
+        apply_link(&mut ble, None);
+        assert!(detect_link_osd("usb", &ble, &cfg).is_none());
+        assert!(detect_link_osd("dongle", &ble, &cfg).is_some());
+    }
 }
 
 #[cfg(test)]

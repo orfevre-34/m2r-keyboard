@@ -1,4 +1,5 @@
 import { Bluetooth, Laptop, RefreshCw, Trash2, Usb } from "lucide-react";
+import { linkInfo } from "../components/LinkStatus";
 import type {
   AppSettings,
   BatteryHistoryPoint,
@@ -72,6 +73,8 @@ export function BatteryView({
   onSetUsbHostOs,
   onSetMacInvertScroll,
 }: BatteryViewProps) {
+  const link = linkInfo(status);
+  const onDongle = status.linkMode === "dongle";
   const updatedStr =
     status.updatedAt > 0
       ? new Date(status.updatedAt * 1000).toLocaleTimeString("ja-JP")
@@ -100,6 +103,31 @@ export function BatteryView({
 
   return (
     <>
+      {/* いまの接続モード */}
+      <div className="stage">
+        <div className="section-row wrap-row">
+          <div className="link-now">
+            <link.Icon size={24} strokeWidth={1.5} aria-hidden="true" />
+            <div className="row-label">
+              <span className="link-now-label">{link.label}</span>
+              <span className="row-desc">{link.detail}</span>
+            </div>
+          </div>
+          {status.dongle && (status.dongle.left || status.dongle.right) && (
+            <div className="row-control" aria-label="ドングルとの接続">
+              <span className="status-chip">
+                <span className={`status-dot${status.dongle.left ? " online" : ""}`} aria-hidden="true" />
+                左 {status.dongle.left ? "ドングル接続中" : "ドングル未接続"}
+              </span>
+              <span className="status-chip">
+                <span className={`status-dot${status.dongle.right ? " online" : ""}`} aria-hidden="true" />
+                右 {status.dongle.right ? "ドングル接続中" : "ドングル未接続"}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
       <div className="stat-pair">
         {/* 左ハーフ */}
         <div className="stage">
@@ -154,7 +182,9 @@ export function BatteryView({
           <div className="row-label">
             <span className="row-title">出力モード (USB / Bluetooth)</span>
             <span className="row-desc">
-              {tb.available
+              {onDongle && !tb.available
+                ? "ドングル接続中は Bluetooth が止まっています"
+                : tb.available
                 ? `現在: ${outputLabel}（ZMK Studio の BLE 接続は Bluetooth 時のみ有効）`
                 : "出力モードと BT スロット管理を使うには最新の右ファームウェアを書き込んでください"}
             </span>
@@ -193,7 +223,9 @@ export function BatteryView({
 
         {!tb.available ? (
           <div className="notice-inline" style={{ marginTop: 10 }}>
-            カスタム GATT 状態サービス (7d2e0002) が見つかりません。ビルド & 書込タブから右ファームウェアを再ビルド・書き込み後、再接続すると出力モードと BT 登録スロット 0〜4 が表示されます。
+            {onDongle
+              ? "Bluetooth の接続先と出力の設定は、キーボードの切り替えキーで Bluetooth に戻すか、右手を USB でつないで「USB 接続へ」を押すと変更できます。"
+              : "カスタム GATT 状態サービス (7d2e0002) が見つかりません。ビルド & 書込タブから右ファームウェアを再ビルド・書き込み後、再接続すると出力モードと BT 登録スロット 0〜4 が表示されます。"}
           </div>
         ) : (
           <>
@@ -385,7 +417,9 @@ export function BatteryView({
           <div className="row-label">
             <span className="row-title">BLE デバイス接続状態</span>
             <span className="row-desc mono">
-              {status.found
+              {onDongle && !tb.available
+                ? "ドングル接続中は停止しています"
+                : status.found
                 ? `${status.deviceName} (${status.bluetoothAddress}) / 最終更新 ${updatedStr}`
                 : status.lastError ?? "未検出"}
             </span>
@@ -393,10 +427,10 @@ export function BatteryView({
           <div className="row-control">
             <span className="status-chip">
               <span
-                className={`status-dot${status.connected ? " online" : ""}`}
+                className={`status-dot${status.connected && !onDongle ? " online" : ""}`}
                 aria-hidden="true"
               />
-              {status.connected ? "接続中" : "未接続"}
+              {onDongle ? "停止中" : status.connected ? "接続中" : "未接続"}
             </span>
             <button type="button" className="btn btn-sm" onClick={onRefresh} disabled={refreshing}>
               <RefreshCw size={14} strokeWidth={1.5} /> 今すぐ更新
