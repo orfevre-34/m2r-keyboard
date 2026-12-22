@@ -11,60 +11,8 @@ permissions:
 
 jobs:
   build-firmware:
-    name: Build Firmware (${{ matrix.shield }})
-    runs-on: ubuntu-latest
-    container:
-      image: zmkfirmware/zmk-build-arm:stable
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - board: xiao_ble//zmk
-            shield: m2r_left
-          - board: xiao_ble//zmk
-            shield: m2r_right
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Configure git safe directory
-        run: git config --global --add safe.directory '*'
-
-      - name: Cache west workspace
-        uses: actions/cache@v6
-        with:
-          path: /tmp/zmk-ws
-          key: zmk-west-${{ hashFiles('firmware/zmk-config/config/west.yml') }}
-
-      - name: Initialize and update west workspace
-        run: |
-          mkdir -p /tmp/zmk-ws
-          rm -rf /tmp/zmk-ws/config
-          cp -r "$GITHUB_WORKSPACE/firmware/zmk-config/config" /tmp/zmk-ws/config
-          cd /tmp/zmk-ws
-          if [ ! -d .west ]; then
-            west init -l config
-          fi
-          west update --narrow
-          west zephyr-export
-
-      - name: Build ${{ matrix.shield }}
-        run: |
-          cd /tmp/zmk-ws
-          west build -p always -s zmk/app -d "/tmp/zmk-build/${{ matrix.shield }}" -b "${{ matrix.board }}" -- \
-            -DSHIELD="${{ matrix.shield }}" \
-            -DZMK_CONFIG="$GITHUB_WORKSPACE/firmware/zmk-config/config" \
-            -DZMK_EXTRA_MODULES="$GITHUB_WORKSPACE/firmware/zmk-config/config/m2r-layer-notify"
-          mkdir -p "$GITHUB_WORKSPACE/out"
-          cp "/tmp/zmk-build/${{ matrix.shield }}/zephyr/zmk.uf2" "$GITHUB_WORKSPACE/out/${{ matrix.shield }}.uf2"
-
-      - name: Upload firmware artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-${{ matrix.shield }}
-          path: out/${{ matrix.shield }}.uf2
-          if-no-files-found: error
+    name: Build Firmware
+    uses: ./.github/workflows/firmware.yml
 
   build-app:
     name: Build M2R Console (Windows NSIS)
@@ -223,6 +171,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           path: release-assets
+          pattern: release-*
           merge-multiple: true
 
       - name: Generate updater manifest
@@ -259,6 +208,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          for f in m2r_left.uf2 m2r_right.uf2 m2r_dongle.hex m2r_dongle.zip; do
+            test -s "release-assets/$f"
+          done
+          cat >> notes.md <<EOF
+
+          ## Firmware
+
+          - \`m2r_left.uf2\` / \`m2r_right.uf2\`: 左右用。Bluetooth と 2.4GHz ドングルの両方に対応(初回の起動は Bluetooth)
+          - \`m2r_dongle.zip\`: nRF52840 ドングル(PCA10059)用。ドングルを使う場合は左右と同じリリースのものを書き込む
+
+          手順: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/firmware/zmk-config/RF.md
+          EOF
           gh release create "$GITHUB_REF_NAME" release-assets/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" \

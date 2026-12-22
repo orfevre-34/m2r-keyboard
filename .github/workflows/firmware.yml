@@ -11,21 +11,32 @@ on:
       - "firmware/zmk-config/**"
       - ".github/workflows/firmware.yml"
   workflow_dispatch:
+  # release.yml から呼び出す
+  workflow_call:
 
 jobs:
   build:
-    name: Build ${{ matrix.shield }}
+    name: Build ${{ matrix.artifact }}
     runs-on: ubuntu-latest
     container:
       image: zmkfirmware/zmk-build-arm:stable
     strategy:
       fail-fast: false
       matrix:
+        # release-* だけがリリースに載る。標準の構成は M2R Console の「左右ビルド」と同じで、
+        # ビルドできることの確認用。
         include:
-          - board: xiao_ble//zmk
+          - artifact: m2r_left
             shield: m2r_left
-          - board: xiao_ble//zmk
+          - artifact: m2r_right
             shield: m2r_right
+          - artifact: release-m2r_left
+            shield: m2r_left
+            rf: true
+          - artifact: release-m2r_right
+            shield: m2r_right
+            rf: true
+          - artifact: release-m2r_dongle
 
     steps:
       - name: Checkout repository
@@ -33,6 +44,10 @@ jobs:
 
       - name: Configure git safe directory
         run: git config --global --add safe.directory '*'
+
+      - name: Check the 2.4GHz keymap overlay
+        if: matrix.rf
+        run: python3 firmware/zmk-config/m2r-rf/tests/check_overlay.py
 
       - name: Cache west workspace
         id: west-cache
@@ -54,19 +69,50 @@ jobs:
           west zephyr-export
 
       - name: Build ${{ matrix.shield }}
+        if: matrix.shield
+        run: |
+          src="$GITHUB_WORKSPACE/firmware/zmk-config"
+          modules="$src/config/m2r-layer-notify"
+          set --
+          if [ "${{ matrix.rf }}" = "true" ]; then
+            modules="$modules;$src/m2r-rf"
+            set -- "-DEXTRA_DTC_OVERLAY_FILE=$src/m2r-rf/m2r_rf.overlay"
+          fi
+          cd /tmp/zmk-ws
+          west build -p always -s zmk/app -d /tmp/zmk-build -b xiao_ble//zmk -- \
+            -DSHIELD="${{ matrix.shield }}" \
+            -DZMK_CONFIG="$src/config" \
+            "-DZMK_EXTRA_MODULES=$modules" "$@"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp /tmp/zmk-build/zephyr/zmk.uf2 "$GITHUB_WORKSPACE/out/${{ matrix.shield }}.uf2"
+
+      - name: Build dongle
+        if: ${{ !matrix.shield }}
         run: |
           cd /tmp/zmk-ws
-          west build -p always -s zmk/app -d "/tmp/zmk-build/${{ matrix.shield }}" -b "${{ matrix.board }}" -- \
-            -DSHIELD="${{ matrix.shield }}" \
-            -DZMK_CONFIG="$GITHUB_WORKSPACE/firmware/zmk-config/config" \
-            -DZMK_EXTRA_MODULES="$GITHUB_WORKSPACE/firmware/zmk-config/config/m2r-layer-notify"
+          west build -p always -s "$GITHUB_WORKSPACE/firmware/zmk-config/m2r-rf/dongle" \
+            -d /tmp/zmk-build -b nrf52840dongle/nrf52840
           mkdir -p "$GITHUB_WORKSPACE/out"
-          cp "/tmp/zmk-build/${{ matrix.shield }}/zephyr/zmk.uf2" "$GITHUB_WORKSPACE/out/${{ matrix.shield }}.uf2"
-          ls -lh "$GITHUB_WORKSPACE/out/${{ matrix.shield }}.uf2"
+          cp /tmp/zmk-build/zephyr/zephyr.hex "$GITHUB_WORKSPACE/out/m2r_dongle.hex"
+
+      - name: Setup uv
+        if: ${{ !matrix.shield }}
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+
+      # build.ps1 -Rf と同じ形式(Nordic Open DFU)
+      - name: Package dongle DFU zip
+        if: ${{ !matrix.shield }}
+        run: |
+          uv run --no-project --python 3.10 --with nrfutil==6.1.7 nrfutil pkg generate \
+            --hw-version 52 --sd-req 0x00 --application-version 1 \
+            --application out/m2r_dongle.hex out/m2r_dongle.zip
+          test -s out/m2r_dongle.zip
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.shield }}
-          path: out/${{ matrix.shield }}.uf2
+          name: ${{ matrix.artifact }}
+          path: out/
           if-no-files-found: error

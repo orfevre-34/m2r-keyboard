@@ -2,6 +2,10 @@
 
 BLE と独自の 2.4GHz 通信を、書き換えなしで切り替えるファームウェアです。BLE との往復と打鍵は実機で確認済みです。未確認の項目は末尾にあります。
 
+## 入手
+
+v0.13.1 以降の [GitHub Release](https://github.com/orfevre-34/m2r-keyboard/releases/latest) にある `m2r_left.uf2`、`m2r_right.uf2`、`m2r_dongle.zip` は、このファームウェアです。左右の中身は、下の手順で作る `m2r_rf_left.uf2`、`m2r_rf_right.uf2` と同じ構成です。`-Rf` を付けないビルドと M2R Console の「左右ビルド」は BLE 専用なので、書き込むとドングルは使えなくなります。
+
 ## ビルド
 
 ```powershell
