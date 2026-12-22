@@ -68,8 +68,8 @@ pub struct OsdNotice {
 }
 
 /// OS のタスクバー／メニューバー向けのトレイアイコンを返す
-/// macOS は `icon_as_template(true)` 用にボール穴あきシルエットを返し、
-/// Windows 等はライト／ダーク共通で視認性の高いマットスレートグレー版を返す
+/// macOS は `icon_as_template(true)` 用に黒一色のロゴマークを返し、
+/// Windows 等はタスクバーの明暗に合わせて濃色／淡色の単色ロゴマークを返す
 fn tray_icon_for_theme(light_taskbar: bool) -> tauri::image::Image<'static> {
     #[cfg(target_os = "macos")]
     {
