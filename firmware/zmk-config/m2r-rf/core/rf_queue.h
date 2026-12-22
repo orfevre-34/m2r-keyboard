@@ -18,7 +18,7 @@
 enum rf_rec_type {
     RF_REC_KEYS = 1,  /* 左 → 右: 左の押下中キーのビットマップ */
     RF_REC_SENSOR,    /* 左 → 右: struct rf_sensor(差分) */
-    RF_REC_BATTERY,   /* 左 → 右: 残量 1 バイト */
+    RF_REC_BATTERY,   /* 左 → 右、右 → ドングル: 残量 1 バイト */
     RF_REC_KBD,       /* 右 → PC: HID キーボードレポート本体 */
     RF_REC_CONSUMER,  /* 右 → PC: HID コンシューマーレポート本体 */
     RF_REC_MOUSE,     /* 右 → PC: struct rf_mouse(移動は差分) */

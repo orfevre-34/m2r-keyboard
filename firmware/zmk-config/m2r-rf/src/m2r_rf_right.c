@@ -3,14 +3,15 @@
 
 #include <string.h>
 #include <zephyr/bluetooth/conn.h>
-#include <zephyr/bluetooth/hci.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/random/random.h>
+#include <zmk/battery.h>
 #include <zmk/behavior.h>
 #include <zmk/ble.h>
 #include <zmk/endpoints.h>
 #include <zmk/event_manager.h>
+#include <zmk/events/battery_state_changed.h>
 #include <zmk/events/ble_active_profile_changed.h>
 #include <zmk/hid.h>
 #include <zmk/hog.h>
@@ -200,6 +201,21 @@ static void send_hid_state(void) {
     }
 }
 
+/* 右の電池残量をドングルへ知らせる(M2R Console が表示する) */
+static void send_battery(void) {
+    uint8_t level = zmk_battery_state_of_charge();
+
+    m2r_rf_link_push(RF_REC_BATTERY, &level, 1);
+}
+static int battery_listener(const zmk_event_t *eh) {
+    if (m2r_rf_active() && as_zmk_battery_state_changed(eh)) {
+        send_battery();
+    }
+    return ZMK_EV_EVENT_BUBBLE;
+}
+ZMK_LISTENER(m2r_rf_battery, battery_listener);
+ZMK_SUBSCRIPTION(m2r_rf_battery, zmk_battery_state_changed);
+
 /* 2.4GHz モードでは BLE のホスト側が動いていないので、ボンドを消すと ZMK の記録とだけ食い違う */
 void __real_zmk_ble_clear_bonds(void);
 void __wrap_zmk_ble_clear_bonds(void) {
@@ -244,15 +260,15 @@ static bt_security_t left_security(void) {
 static struct m2r_rf_cfg next_cfg;
 static int64_t switch_deadline;
 
-/* 左は鍵を保存した後に自分から切断する。電波の途切れによる切断は、受け取った合図とみなさない。
- * 区別しないと、右だけが 2.4GHz に切り替わる */
+/* 鍵を渡した後に左が切断したか。左は鍵を保存すると自分から切断して再起動する。切断の通知が
+ * 届かず時間切れ(4 秒)になることもあるので、理由は問わない。左が受け取っていなかった場合は、
+ * 左の追従か、右の 60 秒の時間切れでそろう */
 static bool left_accepted;
 
 static void on_disconnected(struct bt_conn *conn, uint8_t reason) {
     struct bt_conn_info info;
 
-    if (reason == BT_HCI_ERR_REMOTE_USER_TERM_CONN && bt_conn_get_info(conn, &info) == 0 &&
-        info.role == BT_CONN_ROLE_CENTRAL) {
+    if (bt_conn_get_info(conn, &info) == 0 && info.role == BT_CONN_ROLE_CENTRAL) {
         left_accepted = true;
     }
 }
@@ -307,7 +323,7 @@ static int go_rf(bool new_pair) {
             return err;
         }
     }
-    switch_deadline = k_uptime_get() + 6000;
+    switch_deadline = k_uptime_get() + 8000;
     k_work_schedule(&wait_left_work, K_MSEC(50));
     return 0;
 }
@@ -373,6 +389,7 @@ void m2r_rf_on_event(const struct m2r_rf_event *ev) {
     switch (ev->type) {
     case M2R_RF_EV_LINK:
         if (ev->on) {
+            send_battery();
             send_hid_state();
         } else {
             usb_ready = false;

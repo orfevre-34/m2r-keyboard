@@ -834,6 +834,11 @@ static void test_peer(double loss) {
     sim_init(loss);
     run(3000000);
     CHECK(S.n[RF_LEFT].p.up && S.n[RF_LEFT].p.peer, "右がいる");
+    uint8_t level = 77;
+    CHECK(!S.d.right_battery_ok, "右の残量は未受信");
+    rf_ptx_push(&S.n[RF_RIGHT].p, RF_REC_BATTERY, &level, 1, S.now);
+    run(500000);
+    CHECK(S.d.right_battery_ok && S.d.right_battery == 77 && S.d.left_battery != 77, "右の残量");
     S.n[RF_RIGHT].on = false;
     run(4000000);
     CHECK(S.n[RF_LEFT].p.up && !S.n[RF_LEFT].p.peer, "右がいない");

@@ -39,6 +39,8 @@ struct rf_prx {
     int16_t loss;
     bool have_net, usb_ready, mode_pending;
     uint8_t left_keys[RF_LEFT_KEYS_MAX], left_keys_len, left_battery;
+    uint8_t right_battery; /* right_battery_ok なら有効 */
+    bool right_battery_ok;
     /* ペアリング */
     bool pairing, have_kek, peer_ok;
     int64_t pair_until, peer_at;
