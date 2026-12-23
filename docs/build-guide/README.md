@@ -264,7 +264,7 @@ M2×6 なべネジで留めます(左 5 本、右 4 本)。ノブが動くこと
 1. [最新の Release](https://github.com/orfevre-34/m2r-keyboard/releases/latest) から M2R Console をダウンロードしてインストールする。ファイル名の末尾は、Windows 用が `x64-setup.exe`、macOS 用が `aarch64.dmg`
 2. M2R を PC につないだまま起動する
 
-できることは [M2R Console の説明](../../README.md#設定アプリapp--m2r-console)にあります。
+できることは [M2R Console の使い方](../console.md)にあります。
 
 ### 充電
 
@@ -274,7 +274,7 @@ M2×6 なべネジで留めます(左 5 本、右 4 本)。ノブが動くこと
 
 ケースに入れたあとも、分解せずに書き直せます。XIAO のカバーにある小さなくぼみを素早く 2 回押すと、リセットボタンが押され、手順 6 と同じドライブが現れます。
 
-2.4GHz ドングルを使うときは [RF.md](../../firmware/zmk-config/RF.md) を参照してください。
+ほかの更新方法は[ファームウェア](../firmware.md)にあります。2.4GHz ドングルを使うときは [RF.md](../../firmware/zmk-config/RF.md) を参照してください。
 
 ## 困ったとき
 
