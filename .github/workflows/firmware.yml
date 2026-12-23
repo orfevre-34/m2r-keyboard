@@ -36,6 +36,9 @@ jobs:
           - artifact: release-m2r_right
             shield: m2r_right
             rf: true
+          # 左右がつながらないときに、保存された接続情報を消す
+          - artifact: release-settings_reset
+            shield: settings_reset
           - artifact: release-m2r_dongle
 
     steps:

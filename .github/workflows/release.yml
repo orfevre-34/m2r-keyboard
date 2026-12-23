@@ -208,7 +208,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          for f in m2r_left.uf2 m2r_right.uf2 m2r_dongle.hex m2r_dongle.zip; do
+          for f in m2r_left.uf2 m2r_right.uf2 settings_reset.uf2 m2r_dongle.hex m2r_dongle.zip; do
             test -s "release-assets/$f"
           done
           cat >> notes.md <<EOF
@@ -216,6 +216,7 @@ jobs:
           ## Firmware
 
           - \`m2r_left.uf2\` / \`m2r_right.uf2\`: 左右用。Bluetooth と 2.4GHz ドングルの両方に対応(初回の起動は Bluetooth)
+          - \`settings_reset.uf2\`: 左右がつながらないときに、保存された接続情報を消す。使ったあとは左右用を書き込み直す
           - \`m2r_dongle.zip\`: nRF52840 ドングル(PCA10059)用。ドングルを使う場合は左右と同じリリースのものを書き込む
 
           手順: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/firmware/zmk-config/RF.md
