@@ -8,9 +8,21 @@ ZMK firmware configuration and cross-platform desktop utility (**M2R Console** f
 m2r-keyboard/
 ├── firmware/
 │   └── zmk-config/          # ZMK shield, keymap, custom BLE layer-notify module, Docker build script
+├── hardware/                # Board outlines, 3D-printable case, BOM, dongle case
+├── docs/build-guide/        # Illustrated build guide (Japanese)
 ├── app/                     # M2R Console (Tauri v2 + React + TypeScript + Rust / WinRT & CoreBluetooth BLE)
 └── .github/workflows/       # Automated ZMK firmware & Windows/macOS Tauri release builds
 ```
+
+## Hardware
+
+![M2R](docs/build-guide/images/01-finished.jpg)
+
+- [Build guide](docs/build-guide/README.md) (Japanese, fully CG-illustrated)
+- [Bill of materials](hardware/bom/README.md) with purchase links
+- [Case and board outline data](hardware/README.md)
+
+The schematic, routing and Gerber files are not published, so the main PCB cannot be manufactured from this repository alone. Licenses are listed in [LICENSE.md](LICENSE.md).
 
 ## Firmware (`firmware/zmk-config`)
 

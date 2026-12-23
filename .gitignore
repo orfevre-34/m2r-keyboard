@@ -18,3 +18,12 @@ app/src-tauri/gen/
 
 # ZMK firmware build outputs
 firmware/zmk-config/out/
+
+# 非公開の回路データ(tools/hardware/check_public.py でも検査する)
+*.kicad_*
+*.gbr
+*.gbrjob
+*.drl
+*gerber*
+
+__pycache__/

@@ -1,0 +1,11 @@
+# ライセンス
+
+| 対象 | ライセンス |
+|---|---|
+| `app/`、`firmware/`、`tools/`、`hardware/**/*.py` | [MIT](LICENSES/MIT.txt) |
+| `hardware/` の形状データ(DXF、SVG、STEP、STL、3MF)と部品表 | [CERN-OHL-P-2.0](LICENSES/CERN-OHL-P-2.0.txt) |
+| `docs/` の文章と画像 | [CC BY 4.0](LICENSES/CC-BY-4.0.txt) |
+
+- メイン基板の回路図・配線・製造データは、このリポジトリに含まれず、上のライセンスの対象でもありません。
+- ZMK などの外部モジュールは、それぞれのライセンスに従います。
+- `assets/logo/` のロゴと M2R の名称は、改変品が公式品だと誤解される使い方をしないでください。
