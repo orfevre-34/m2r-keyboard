@@ -131,7 +131,7 @@ def xiao_battery():
     x, y = g.part("xiao")["x"], g.part("xiao")["y"]
     g.place(flip=True, about=x)
     return dict(view=(-66, 40), focus=(g.point(x, y - 3, 7), 34), labels=[
-        ("リード線を裏から挿す", g.point(x - .99, y - 5.52, 1.5)), ("はんだを流してから切る", g.point(x + 1.01, y - 5.52, 8.9)),
+        ("2. 温めながらリード線を挿す", g.point(x - .99, y - 5.52, 1.5)), ("1. 先にはんだを流す", g.point(x + 1.01, y - 5.52, 8.9)),
         ("電池コネクタ J1", g.point(84, 2, 4))])
 
 
