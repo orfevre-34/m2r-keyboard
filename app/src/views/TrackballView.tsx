@@ -445,7 +445,7 @@ export function TrackballView({
                 <span className="row-desc">
                   {precision
                     ? "しばらく触れていないときのボールの動き出しを速くします。速くするほど待機中の電池の消費が増えます"
-                    : "この機能には、最新のファームウェア（右）が必要です。ファームウェアの更新が必要です"}
+                    : "使うには、右側のファームウェアを最新に更新してください"}
                 </span>
               </div>
               <div className="segment" role="group" aria-label="動き出しの速さ">

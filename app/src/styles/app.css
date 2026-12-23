@@ -846,6 +846,11 @@ button.status-chip:hover {
   row-gap: 8px;
 }
 
+/* 説明文がこの幅を下回るときは、縮めずに操作部品を次の行へ送る */
+.section-row.wrap-row > .row-label {
+  flex-basis: 200px;
+}
+
 .section-row.stack-row {
   flex-direction: column;
   align-items: stretch;
