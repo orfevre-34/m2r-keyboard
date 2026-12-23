@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/m2r-wordmark-dark.svg">
+    <img src="assets/logo/m2r-wordmark.svg" alt="M2R" width="320">
+  </picture>
+</p>
+
 # M2R Keyboard — ZMK ファームウェアと M2R Console
 
 moNa2 に影響を受けた 43 キーの無線分割キーボード **M2R** のリポジトリです。ZMK ファームウェア、Windows / macOS 用の設定アプリ **M2R Console**、ケースなどのハードウェアデータを収めています。
