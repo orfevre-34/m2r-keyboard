@@ -201,8 +201,8 @@ def battery():
     pins = [1.01, -.99]                       # 裏返すと 1.01 が左に見える
     dots, cones, stubs, tops, irons = [], [], [], [], []
     for u in pins:
-        dots.append(Part(g, lambda: g.joint(x + u, y, PCB_BOT - .05, .7, 0, .28, down=True)).show(False))
-        cones.append(Part(g, lambda: g.joint(x + u, y, PCB_BOT - .05, .72, .3, .75, down=True)).show(False))
+        dots.append(Part(g, lambda: g.joint(x + u, y, PCB_BOT - .05, .63, 0, .28, down=True, long=1.15)).show(False))
+        cones.append(Part(g, lambda: g.joint(x + u, y, PCB_BOT - .05, .63, .3, .75, down=True, long=1.15)).show(False))
         stubs.append(Part(g, lambda: g.cyl(x + u, y, .3, PCB_BOT - 1.1, PCB_TOP, "gold")).show(False))
         tops.append(Part(g, lambda: g.cyl(x + u, y, .3, PCB_BOT - 10, PCB_BOT - 1.1, "gold")).show(False))
         s = 1 if u > 0 else -1
@@ -262,18 +262,18 @@ def section():
     g.solid([(4.5, 0), (4.5, 4), (-4.5, 4), (-4.5, 0), *half(.45)[::-1]], 0, 1.6, "pcb")
     g.solid(ring(.4, .45), 0, 1.6, "gold")
     for z in (-.05, 1.6):
-        g.solid(ring(.4, .75), z, z + .05, "gold")
+        g.solid(ring(.4, .65), z, z + .05, "gold")
     g.solid(rect(-4.5, 0, 4.5, 4), -1.35, -.17, "dark")
     g.solid(rect(-.75, 0, .75, 1.6), -.17, -.09, "gold")
     column = lambda z0, z1: g.solid(half(.395), z0, z1, "tin")
-    low = Part(g, lambda: (column(-.09, .75), g.solid(half(.72), -.09, -.05, "tin"))).show(False)
+    low = Part(g, lambda: (column(-.09, .75), g.solid(half(.62), -.09, -.05, "tin"))).show(False)
     high = Part(g, lambda: column(.75, 1.66)).show(False)
 
     def cap(r0, h):
         """基板の上に出たはんだ。切り口もふさぐ。"""
-        g.joint(0, 0, 1.65, .72, r0, h, half=True)
+        g.joint(0, 0, 1.65, .63, r0, h, half=True)
         ts = [pi / 2 * n / 12 for n in range(13)]
-        edge = [(.72 - (.72 - r0) * sin(t), h * (1 - cos(t))) for t in ts] if r0 else [(.72 * cos(t), h * sin(t) ** 1.6) for t in ts]
+        edge = [(.63 - (.63 - r0) * sin(t), h * (1 - cos(t))) for t in ts] if r0 else [(.63 * cos(t), h * sin(t) ** 1.6) for t in ts]
         g._own(g._mesh([(u, w + 1.65) for u, w in edge] + [(-u, w + 1.65) for u, w in edge[::-1]], 0, .01, None), "tin")
         ob = g.objects[-1]
         ob.rotation_euler.x = pi / 2             # 輪郭 (左右, 高さ) を立てる

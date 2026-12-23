@@ -13,6 +13,7 @@ SENSOR = json.loads((Path(__file__).parent / "sensor_board.json").read_text())
 MM = 0.1                       # 1 mm = 0.1 Blender 単位
 
 PCB_BOT, PCB_TOP, PLATE_TOP = 9.5, 11.1, 13.3
+NOTCH = .5                     # XIAO の端子にある半円の切り欠きの半径
 CUP_DROP = -2.04               # ボール受けの STL は 2.04mm 浮いた位置にあるので、台座に載る高さまで下げる
 BALL = (51.0, -62.5, 24.2 + CUP_DROP)
 SUPPORT_BALLS = [(13.009, 0, 3.608), (-4.0, 9.2, -9.033), (-4.0, -9.2, -9.033)]
@@ -167,7 +168,21 @@ class Group:
         for k in self.d["keys"]:
             for x, y, r in ((0, 0, 2.52), (-5.5, 0, .95), (5.5, 0, .95), (0, 5.9, 1.52), (5, 3.8, 1.52), (-5, -5.15, .8)):
                 holes.append(turn(circle(x, y, r, 24), k))
-        self.solid(self.d["outline"], PCB_BOT, PCB_TOP, "pcb", holes, dz)
+        # 貫通穴 (x, y, 穴の直径, パッドの幅, 奥行き, 角の丸み)
+        through = []
+        for p in self.d["parts"]:
+            if p["kind"] == "xiao":
+                through += [(p["x"] + u, p["y"] - 5.52, .8, 1.3, 2.5, .3) for u in (-.99, 1.01)]
+                through += [(p["x"] + s * 8.65, p["y"] + 6.35 - 2.54 * i, .5, 1.23, .95, .2) for i in range(6) for s in (-1, 1) if s < 0 or i > 2]
+            if p["kind"] == "encoder":
+                through += [(p["x"] + u, p["y"] + v, 1.1, 2, 2, .05 if (u, v) == (0, -7.5) else 1) for u, v in ((-2.5, -7.5), (0, -7.5), (2.5, -7.5), (-2.5, 7), (2.5, 7))]
+        self.solid(self.d["outline"], PCB_BOT, PCB_TOP, "pcb", holes + [circle(x, y, d / 2, 24) for x, y, d, *_ in through], dz)
+        for x, y, d, w, h, r in through:
+            pad = [(x + sx * (w / 2 - r) + r * cos(a), y + sy * (h / 2 - r) + r * sin(a)) for sx, sy, a0 in ((1, 1, 0), (-1, 1, 90), (-1, -1, 180), (1, -1, 270))
+                   for a in (radians(a0 + 15 * t) for t in range(7))]
+            for z in (PCB_BOT - .05, PCB_TOP):
+                self.solid(pad, z, z + .05, "gold", [circle(x, y, d / 2 - .04, 24)], dz)
+            self.solid(circle(x, y, d / 2, 24), PCB_BOT, PCB_TOP, "gold", [circle(x, y, d / 2 - .04, 24)], dz)
         for k in self.d["keys"]:
             for x, y in ((-3.5, 6.0), (8.5, 3.8)):
                 self.solid(turn(rect(x - 1.27, y - 1.25, x + 1.27, y + 1.25), k), PCB_BOT - .05, PCB_BOT, "gold", dz=dz)
@@ -181,17 +196,6 @@ class Group:
                     for s in (-1, 1):
                         yy = y + 7.62 - 2.54 * i
                         self.solid(rect(x + s * 8.26 - 1, yy - .48, x + s * 8.26 + 1, yy + .48), PCB_TOP, PCB_TOP + .05, "gold", dz=dz)
-                for i in range(6):
-                    for s in (-1, 1):
-                        if s < 0 or i > 2:
-                            self.cyl(x + s * 8.65, y + 6.35 - 2.54 * i, .5, PCB_BOT - .05, PCB_BOT, "gold", dz)
-                for xx in (-.99, 1.01):
-                    self.solid(rect(x + xx - .65, y - 6.77, x + xx + .65, y - 4.27), PCB_TOP, PCB_TOP + .05, "gold", dz=dz)
-                    self.cyl(x + xx, y - 5.52, .7, PCB_BOT - .05, PCB_BOT, "gold", dz)
-            if p["kind"] == "encoder":
-                for xx, yy in ((-2.5, -7.5), (0, -7.5), (2.5, -7.5), (-2.5, 7), (2.5, 7)):
-                    for z in (PCB_BOT - .05, PCB_TOP):
-                        self.cyl(x + xx, y + yy, 1, z, z + .05, "gold", dz)
 
     def diodes(self, dz=0, only=None):
         for d in self.d["diodes"]:
@@ -254,13 +258,22 @@ class Group:
         p = self.part("xiao")
         x, y, z = p["x"], p["y"], PCB_TOP + .08 + dz
         r, w, h = 2, 8.9, 10.5
-        body = [(x + sx * (w - r) + r * cos(a), y + sy * (h - r) + r * sin(a)) for sx, sy, a0 in ((1, 1, 0), (-1, 1, 90), (-1, -1, 180), (1, -1, 270))
-                for a in (radians(a0 + t) for t in range(0, 91, 15))]
+        rows = [y + 7.62 - 2.54 * i for i in range(7)]
+        arc = lambda q, a0, a1, n=12: [(q * cos(radians(a0 + (a1 - a0) * i / n)), q * sin(radians(a0 + (a1 - a0) * i / n))) for i in range(n + 1)]
+        corner = lambda sx, sy, a0: [(x + sx * (w - r) + u, y + sy * (h - r) + v) for u, v in arc(r, a0, a0 + 90, 6)]
+        # 両脇の端子は、縁に半円の切り欠きがある
+        cut = lambda s, yy, q: [(x + s * (w - u), yy + v) for u, v in arc(q, 90, -90)]
+        body = [*corner(1, 1, 0), *corner(-1, 1, 90), *(q for yy in rows for q in cut(-1, yy, NOTCH)), *corner(-1, -1, 180), *corner(1, -1, 270),
+                *(q for yy in rows[::-1] for q in cut(1, yy, NOTCH)[::-1])]
         self.solid(body, z, z + 1.2, "dark")
-        for i in range(7):
+        for u in (-.99, 1.01):                          # 裏の電池端子
+            self.solid(rect(x + u - .6, y - 6.7, x + u + .6, y - 4.3), z - .03, z, "gold")
+        for yy in rows:
             for s in (-1, 1):
-                yy = y + 7.62 - 2.54 * i
-                self.solid(rect(*sorted((x + s * 7.2, x + s * 8.95))[:1], yy - .6, max(x + s * 7.2, x + s * 8.95), yy + .6), z + .02, z + 1.25, "gold")
+                pad = [(x + s * w, yy - .8), *((x + s * (w - .9 - u), yy + v) for u, v in arc(.8, -90, 90)), (x + s * w, yy + .8), *cut(s, yy, NOTCH)]
+                for a in (z - .03, z + 1.2):
+                    self.solid(pad, a, a + .03, "gold")
+                self.solid([*cut(s, yy, NOTCH), *cut(s, yy, NOTCH - .04)[::-1]], z - .03, z + 1.23, "gold")
         self.solid(rect(x - 5.6, y - 5.4, x + 5.6, y + 3.4), z + 1.2, z + 3.15, "steel", bevel=.25)
         self.solid(rect(x - 4.5, y + 4.6, x + 4.5, y + 11.9), z + 1.2, z + 4.4, "steel", bevel=1.2)
         self.solid(rect(x - 3.6, y + 11.8, x + 3.6, y + 11.95), z + 2.1, z + 3.5, "black")
@@ -364,14 +377,16 @@ class Group:
         p = self.part("xiao")
         for s, i in spots:
             grid = []
-            for a in range(-10, 11):
-                v = sin(pi / 2 * a / 10)
-                k = max(1 - v ** 6, 0) ** .5             # 左右の端へ向かって薄くなり、端子に密着する
-                film = min(1, 3 * k)
-                row = [(-.5 * k, 1.275), (-.36 * k, 1.28 + .03 * k), (-.12 * k, 1.28 + .045 * k), (0, 1.28 + .035 * film), (.03 * film, 1.28)]
-                row += [(.035 * film + .275 * k * (n / 14) ** 2.4, 1.2 * (1 - n / 14)) for n in range(15)]
-                grid.append([(s * u, v * (.48 + .07 * w / 1.3), w) for u, w in row])
-            self.skin(grid, (p["x"] + s * 8.95, p["y"] + 7.62 - 2.54 * i, PCB_TOP + .05), "tin")
+            for a in range(-12, 13):
+                t = pi / 2 * a / 12
+                v = sin(t)
+                pad = .31 * max(1 - v ** 6, 0) ** .5      # 基板のパッドの縁
+                row = [(-q * cos(t), q * v, 1.262 + w * cos(t) ** .5) for q, w in ((NOTCH + .2, 0), (NOTCH + .15, .025), (NOTCH + .06, .035), (NOTCH - .02, .02), (NOTCH - .06, 0))]
+                for n in range(1, 17):                   # 切り欠きの壁から、パッドの縁へなだらかに下りる
+                    m = (n / 16) ** 2.2
+                    row.append((-(NOTCH - .06) * cos(t) * (1 - m) + pad * m, (NOTCH - .06 + .04 * m) * v, 1.26 * (1 - n / 16)))
+                grid.append([(s * u, vv, w) for u, vv, w in row])
+            self.skin(grid, (p["x"] + s * 8.9, p["y"] + 7.62 - 2.54 * i, PCB_TOP + .05), "tin")
 
     def skin(self, grid, at, mat, dz=0, loop=False):
         """点の格子を面で張る。loop は最後の列を最初の列につなぐ。"""
@@ -386,13 +401,17 @@ class Group:
         bpy.context.collection.objects.link(ob)
         return self._own(ob, mat, dz)
 
-    def joint(self, x, y, z, r1, r0, h, dz=0, down=False, half=False):
-        """穴のはんだ。r0 が 0 なら線のない状態(浅い山)、それ以外は半径 r0 の線へ這い上がる、すそ広がりの形。"""
+    def joint(self, x, y, z, r1, r0, h, dz=0, down=False, half=False, long=None):
+        """穴のはんだ。r0 が 0 なら線のない状態(浅い山)、それ以外は半径 r0 の線へ這い上がる、すそ広がりの形。long は縦長のパッドの奥行き方向の半径。"""
         ts = [pi / 2 * n / 12 for n in range(13)]
-        prof = [(r1 - (r1 - r0) * sin(t), h * (1 - cos(t))) for t in ts] if r0 else [(r1 * cos(t), h * sin(t) ** 1.6) for t in ts]
-        k = -1 if down else 1
+        k, ry = -1 if down else 1, long or r1
         turns = [pi * n / 24 for n in range(25)] if half else [2 * pi * n / 48 for n in range(48)]
-        return self.skin([[(r * cos(a), r * sin(a), k * w) for r, w in prof] for a in turns], (x, y, z), "tin", dz, not half)
+        grid = []
+        for a in turns:
+            e = r1 * ry / ((ry * cos(a)) ** 2 + (r1 * sin(a)) ** 2) ** .5
+            prof = [(e - (e - r0) * sin(t), h * (1 - cos(t))) for t in ts] if r0 else [(e * cos(t), h * sin(t) ** 1.6) for t in ts]
+            grid.append([(r * cos(a), r * sin(a), k * w) for r, w in prof])
+        return self.skin(grid, (x, y, z), "tin", dz, not half)
 
     def probe(self, tip, away, mat):
         """テスターの棒。tip に先端を当て、away の向きへ伸ばす。"""
