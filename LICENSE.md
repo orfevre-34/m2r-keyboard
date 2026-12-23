@@ -7,5 +7,6 @@
 | `docs/` の文章と画像 | [CC BY 4.0](LICENSES/CC-BY-4.0.txt) |
 
 - メイン基板の回路図・配線・製造データは、このリポジトリに含まれず、上のライセンスの対象でもありません。
+- `tools/build-guide/sensor_board.json` は [siderakb/pmw3610-pcb](https://github.com/siderakb/pmw3610-pcb) から書き出したデータで、CERN-OHL-P-2.0 に従います。
 - ZMK などの外部モジュールは、それぞれのライセンスに従います。
 - `assets/logo/` のロゴと M2R の名称は、改変品が公式品だと誤解される使い方をしないでください。

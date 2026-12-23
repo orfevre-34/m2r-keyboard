@@ -40,7 +40,7 @@ def finished():
     for g in (left := Group("left"), right := Group("right")):
         s = g.side
         g.stl(f"{s}_bottom_case", "case")
-        g.stl("left_top_plate_encoder19" if s == "left" else "right_top_plate", "plate")
+        g.stl("left_top_plate_encoder14" if s == "left" else "right_top_plate", "plate")
         g.xiao(); g.knob(); g.plate_screws(); g.keys(0, 0)
     left.encoder(); right.holder(); right.trackball()
     left.place(-70); right.place(70)
@@ -51,15 +51,15 @@ def finished():
 def exploded():
     g = Group("right")
     g.sensor_screws(-34); g.stl("right_bottom_case", "case"); g.legs(dz=-18); g.battery(22); g.sensor(24)
-    g.holder(38, 46, 54); g.pcb(62); g.sockets(62); g.diodes(62); g.back_parts(62); g.xiao(62)
+    g.holder(38, None, 50); g.pcb(62); g.sockets(62); g.diodes(62); g.back_parts(62); g.xiao(62)
     g.stl("right_top_plate", "plate", 84); g.plate_screws(98); g.keys(112, 128); g.trackball(84)
     g.place()
     p = g.point
     return dict(view=(-68, 20), size=(1500, 1500), labels=[
-        ("キーキャップ", p(85, -12, 147)), ("キースイッチ", p(85, -30, 127)), ("M2×5 ネジ(H1 だけ ×8)", p(79.5, -2.5, 111)),
+        ("キーキャップ", p(85, -12, 147)), ("キースイッチ", p(85, -30, 127)), ("M2×6 なべネジ", p(79.5, -2.5, 111)),
         ("トッププレート", p(94, -40, 97)), ("メイン基板", p(94, -40, 73)), ("ボール 25mm", p(51, -75, 108)),
-        ("ボール受け・スペーサー・台座", p(36, -66, 62)), ("センサー基板", p(36, -72, 29)), ("電池", p(12, -40, 27)),
-        ("ボトムケース", p(-10, -30, 9)), ("テント脚", p(-8, -60, -15)), ("M2×16 皿ネジ", p(38, -71, -28))])
+        ("ボール受けと台座", p(36, -66, 62)), ("センサー基板", p(36, -72, 29)), ("電池", p(12, -40, 27)),
+        ("ボトムケース", p(-10, -30, 9)), ("テント脚", p(-8, -60, -15)), ("M2×12 皿ネジ", p(38, -71, -28))])
 
 
 @scene("03", "diodes")
@@ -103,42 +103,82 @@ def sockets():
 @scene("06", "xiao")
 def xiao():
     g = Group("left")
-    g.pcb(); g.xiao(17)
+    g.pcb(); g.xiao(); g.tape(); g.solder([(-1, 0), (1, 6)])
     x, y = g.part("xiao")["x"], g.part("xiao")["y"]
-    for s in (-1, 1):
-        g.arrow((x + s * 13.2, y - 2, 26), (x + s * 13.2, y - 2, 13.5), .5)
-    g.place()
-    b = Group("left")
-    b.pcb(); b.back_parts(); b.xiao()
-    for xx in (-.99, 1.01):
-        b.sphere(x + xx, y - 5.52, 9.3, .75, "steel")
-    b.place(38, 0, 21, flip=True, about=x)
     g.place(about=x)
-    return dict(view=(-90, 50), focus=(Vector((1.9, 4.3, 1.4)), 92), labels=[
-        ("USB を基板の外へ", g.point(x - 3, y + 11.8, 31)), ("両脇の端子をはんだ付け", g.point(x - 8.3, y - 7.6, 11.2)),
-        ("裏:電池の穴 2 個にはんだ", b.point(x - .99, y - 5.52, 8.6))])
+    return dict(view=(-78, 48), focus=(g.point(x - 1, y - 2, 11), 50), labels=[
+        ("USB は基板の外", g.point(x - 3, y + 11, 15.4)), ("カプトンテープで仮止め", g.point(x - 2, y - 15, 11.4)),
+        ("1. 角を 1 か所", g.point(x - 9, y + 7.62, 11.8)), ("2. 対角を 1 か所", g.point(x + 9, y - 7.62, 11.8)),
+        ("3. 残りを 1 か所ずつ", g.point(x + 8.6, y + 2.54, 12.4))])
+
+
+@scene("06b", "xiao-test")
+def xiao_test():
+    g = Group("left")
+    g.pcb(); g.xiao(); g.solder([(s, i) for s in (-1, 1) for i in range(7)])
+    x, y = g.part("xiao")["x"], g.part("xiao")["y"]
+    yy = y + 7.62 - 2.54 * 4
+    g.probe((x - 7.7, yy, 12.45), (.25, -.55, 1), "red"); g.probe((x - 9.25, yy, 11.2), (-1, -.45, .8), "black")
+    g.place(about=x)
+    return dict(view=(-112, 42), focus=(g.point(x - 7, yy, 13), 26), labels=[
+        ("XIAO の端子", g.point(x - 7.7, yy, 12.5)), ("基板のパッド", g.point(x - 9.25, yy, 11.2)), ("はんだ", g.point(x - 9.2, yy + 5.08, 11.6))])
+
+
+@scene("06c", "xiao-battery")
+def xiao_battery():
+    g = Group("left")
+    g.pcb(); g.xiao(); g.back_parts(); g.leads()
+    x, y = g.part("xiao")["x"], g.part("xiao")["y"]
+    g.place(flip=True, about=x)
+    return dict(view=(-66, 40), focus=(g.point(x, y - 3, 7), 34), labels=[
+        ("リード線を裏から挿す", g.point(x - .99, y - 5.52, 1.5)), ("はんだを流してから切る", g.point(x + 1.01, y - 5.52, 8.9)),
+        ("電池コネクタ J1", g.point(84, 2, 4))])
 
 
 @scene("07", "encoder")
 def encoder():
     g = Group("left")
-    g.pcb(); g.xiao(); g.encoder(20)
+    g.pcb(); g.xiao(); g.encoder(16)
     p = g.part("encoder")
-    g.arrow((p["x"] + 13, p["y"], 34), (p["x"] + 13, p["y"], 14), .6)
+    g.arrow((p["x"] - 14, p["y"], 34), (p["x"] - 14, p["y"], 16), .6)
     g.place()
-    return dict(view=(-62, 34), focus=(g.point(p["x"] - 6, p["y"] + 4, 20), 58), labels=[
-        ("ローラーエンコーダ CKW12", g.point(p["x"] - 8, p["y"] - 6, 43)), ("ピン 3 本は手前", g.point(p["x"] - 2.5, p["y"] - 7.5, 29.5)),
-        ("ピン 2 本は XIAO 側", g.point(p["x"] + 2.5, p["y"] + 7, 11.2))])
+    return dict(view=(-118, 26), focus=(g.point(p["x"], p["y"], 27), 62), labels=[
+        ("組み立てた CKW12", g.point(p["x"] - 2, p["y"] - 5, 38.6)), ("ピン 3 本は手前", g.point(p["x"] - 2.5, p["y"] - 7.8, 25)),
+        ("ピン 2 本は XIAO 側", g.point(p["x"] - 2.5, p["y"] + 7, 11.2))])
 
 
-@scene("08", "sensor-cable")
+@scene("08", "sensor-front")
+def sensor_front():
+    g = Group("right")
+    g.sensor(wires=False)
+    x, y, _ = BALL
+    g.place(flip=True, about=x)
+    at = lambda u, v, z: g.point(x + v, y + u, z)
+    return dict(view=(0, 58), focus=(at(0, 0, 3), 50), labels=[
+        ("PMW3610(黒い部品)", at(-2, -7, .9)), ("JP1 の 1 と 2 をつなぐ", at(8.5, 4.9, 3.5)), ("J1(ケーブル用の穴)", at(-10.25, 1.27, 3.8))])
+
+
+@scene("08b", "sensor-cable")
 def sensor_cable():
     g = Group("right")
-    g.sensor()
-    g.place()
+    g.sensor(loose=True)
     x, y, _ = BALL
-    return dict(view=(-78, 46), focus=(g.point(x + 6, y - 1, 5), 66), labels=[
-        ("レンズ(上)", g.point(x, y, 9.5)), ("6 本を上から挿してはんだ付け", g.point(x - 6.35, y - 10.25, 6)), ("J2 へ挿すプラグ", g.point(76, -63.5, 9))])
+    g.place()
+    at = lambda u, v, z: g.point(x + v, y + u, z)
+    return dict(view=(180, 62), focus=(at(-10, 0, 5), 62), labels=[
+        ("レンズの面が上", at(-1, 5.5, 9.4)), ("1 番は VIN(四角いパッド)", at(-10.25, 6.35, 6.2)), ("6 番は Mot", at(-10.25, -6.35, 6.2)),
+        ("プラグは J2 へ", at(-30, 0, 6.6))])
+
+
+@scene("08c", "sensor-connector")
+def sensor_connector():
+    g = Group("right")
+    g.pcb(); g.back_parts(); g.sensor_plug()
+    j = g.part("sensor_connector")
+    g.place(flip=True, about=j["x"])
+    return dict(view=(-90, 80), focus=(g.point(j["x"], j["y"] - .5, 8), 34), labels=[
+        ("1 番 VIN は左端", g.point(j["x"] + 2.5, j["y"] + 2.3, 9.1)), ("6 番 Mot は右端", g.point(j["x"] - 2.5, j["y"] + 2.3, 9.1)),
+        ("差し込み口は手前", g.point(j["x"] - 3, j["y"] - 2.4, 6.7)), ("足は USB 側", g.point(j["x"] + .5, j["y"] + 2.6, 9.1))])
 
 
 @scene("09", "case-prep")
@@ -174,8 +214,8 @@ def ball_holder():
     x, y, _ = BALL
     return dict(view=(-66, 20), size=(1500, 1500), focus=(g.point(x - 6, y + 4, 45), 146), labels=[
         ("支持球 2mm × 3", g.point(x + 13, y, 110)), ("ボール受け + インサート 4 個", g.point(x + 14, y - 6, 88)),
-        ("スペーサー 0 番", g.point(x + 15, y - 9, 56)), ("台座", g.point(x + 16, y - 10, 43)), ("センサー基板", g.point(x - 15, y - 11, 22.5)),
-        ("ボトムケース", g.point(-10, -78, 6)), ("M2×16 皿ネジ × 4", g.point(x - 12.75, y - 8.75, -18))])
+        ("高さ調整スペーサー(必要なときだけ)", g.point(x + 15, y - 9, 56)), ("台座", g.point(x + 16, y - 10, 43)), ("センサー基板", g.point(x - 15, y - 11, 22.5)),
+        ("ボトムケース", g.point(-10, -78, 6)), ("M2×12 皿ネジ × 4", g.point(x - 12.75, y - 8.75, -18))])
 
 
 @scene("12", "battery")
@@ -200,7 +240,7 @@ def plate():
         g.arrow((h["x"], h["y"], 76), (h["x"], h["y"], 62), .7)
     g.place()
     return dict(view=(-76, 36), labels=[
-        ("H1:M2×8", g.point(79.5, -2.5, 57)), ("ほかは M2×5", g.point(73.5, -51.5, 57)), ("トッププレート", g.point(-15, -70, 37)),
+        ("M2×6 なべネジ", g.point(73.5, -51.5, 57)), ("トッププレート", g.point(-15, -70, 37)),
         ("メイン基板", g.point(-17, -70, 11))])
 
 
@@ -209,7 +249,7 @@ def switches():
     g = Group("left")
     up = {"SW12", "SW13", "SW14"}
     rest = {k["ref"] for k in g.d["keys"]} - up
-    g.stl("left_bottom_case", "case"); g.pcb(); g.xiao(); g.encoder(); g.stl("left_top_plate_encoder19", "plate"); g.plate_screws()
+    g.stl("left_bottom_case", "case"); g.pcb(); g.xiao(); g.encoder(); g.stl("left_top_plate_encoder14", "plate"); g.plate_screws()
     g.keys(0, 0, only=rest); g.keys(16, 32, only=up)
     g.place()
     return dict(view=(-104, 38), labels=[

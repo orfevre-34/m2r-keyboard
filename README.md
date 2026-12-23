@@ -1,114 +1,130 @@
-# M2R Keyboard — ZMK Firmware & M2R Console
+# M2R Keyboard — ZMK ファームウェアと M2R Console
 
-ZMK firmware configuration and cross-platform desktop utility (**M2R Console** for Windows & macOS) for **M2R**, a custom 43-key wireless split keyboard inspired by moNa2 (Seeed XIAO nRF52840 Plus, right-hand PMW3610 25 mm trackball, left-hand rotary encoder).
+moNa2 に影響を受けた 43 キーの無線分割キーボード **M2R** のリポジトリです。ZMK ファームウェア、Windows / macOS 用の設定アプリ **M2R Console**、ケースなどのハードウェアデータを収めています。
 
-## Repository Structure
+構成は Seeed XIAO nRF52840 Plus、右手側の PMW3610 と 25mm トラックボール、左手側のロータリーエンコーダです。
+
+![M2R](docs/build-guide/images/01-finished.jpg)
+
+## リポジトリの構成
 
 ```text
 m2r-keyboard/
 ├── firmware/
-│   └── zmk-config/          # ZMK shield, keymap, custom BLE layer-notify module, Docker build script
-├── hardware/                # Board outlines, 3D-printable case, BOM, dongle case
-├── docs/build-guide/        # Illustrated build guide (Japanese)
-├── app/                     # M2R Console (Tauri v2 + React + TypeScript + Rust / WinRT & CoreBluetooth BLE)
-└── .github/workflows/       # Automated ZMK firmware & Windows/macOS Tauri release builds
+│   └── zmk-config/          # ZMK shield、キーマップ、BLE レイヤー通知モジュール、Docker ビルドスクリプト
+├── hardware/                # 基板外形、3D プリント用ケース、部品表、ドングルケース
+├── docs/build-guide/        # 図入りのビルドガイド
+├── app/                     # M2R Console(Tauri v2 + React + TypeScript + Rust / WinRT・CoreBluetooth)
+└── .github/workflows/       # ファームウェアとアプリの自動ビルド・リリース
 ```
 
-## Hardware
+## ハードウェア
 
-![M2R](docs/build-guide/images/01-finished.jpg)
+- [ビルドガイド](docs/build-guide/README.md)
+- [部品表](hardware/bom/README.md)(購入リンク付き)
+- [ケースと基板外形のデータ](hardware/README.md)
 
-- [Build guide](docs/build-guide/README.md) (Japanese, fully CG-illustrated)
-- [Bill of materials](hardware/bom/README.md) with purchase links
-- [Case and board outline data](hardware/README.md)
+回路図、配線、ガーバーは公開していません。このリポジトリのデータだけでは、メイン基板を製造できません。ライセンスは [LICENSE.md](LICENSE.md) にあります。
 
-The schematic, routing and Gerber files are not published, so the main PCB cannot be manufactured from this repository alone. Licenses are listed in [LICENSE.md](LICENSE.md).
+## ファームウェア(`firmware/zmk-config`)
 
-## Firmware (`firmware/zmk-config`)
+- **ボード**:`xiao_ble//zmk`(Seeed XIAO nRF52840 / Plus)
+- **shield**:`m2r_left`(ペリフェラル、ロータリーエンコーダ)、`m2r_right`(セントラル、PMW3610 トラックボール)
+- **機能**:
+  - 左右分割の BLE 接続。左の電池残量は右が取得して中継する(`CONFIG_ZMK_SPLIT_BLE_CENTRAL_BATTERY_LEVEL_PROXY`)
+  - BLE GATT 経由の ZMK Studio(`CONFIG_ZMK_STUDIO`)
+  - PMW3610 トラックボール。オートマウスレイヤー、スクロールレイヤー、4 方向ジェスチャーに対応(`zmk-pmw3610-driver`、`zmk-mouse-gesture`)
+  - 本体の RGB LED による状態表示(`zmk-rgbled-widget`)
+  - 独自の Zephyr モジュール `m2r-layer-notify`。有効なレイヤーの通知、出力先と BT プロファイルの操作、Alt を押し続けるウィンドウ切り替え、ロータリーエンコーダのライブ設定を BLE GATT で提供する
 
-- **Board**: `xiao_ble//zmk` (Seeed XIAO nRF52840 / Plus)
-- **Shields**: `m2r_left` (peripheral, rotary encoder) / `m2r_right` (central, PMW3610 trackball)
-- **Features**:
-  - Split BLE with central battery fetching & proxy (`CONFIG_ZMK_SPLIT_BLE_CENTRAL_BATTERY_LEVEL_PROXY`)
-  - ZMK Studio over BLE GATT (`CONFIG_ZMK_STUDIO`)
-  - PMW3610 trackball with auto-mouse layer, scroll layer, and 4-way gesture support (`zmk-pmw3610-driver`, `zmk-mouse-gesture`)
-  - On-board RGB LED status widget (`zmk-rgbled-widget`)
-  - Custom `m2r-layer-notify` Zephyr module exposing active layer notifications, output/BT profile control, Alt-hold window switcher, and live rotary encoder customization over BLE GATT
-
-### Build Locally (Docker + PowerShell 7)
+### ローカルでのビルド(Docker + PowerShell 7)
 
 ```powershell
 pwsh -File firmware\zmk-config\build.ps1
 ```
 
-Built `.uf2` images are written to `firmware/zmk-config/out/`:
+`.uf2` は `firmware/zmk-config/out/` にできます。
+
 - `m2r_left.uf2`
 - `m2r_right.uf2`
 
-Use `-Clean` to recreate the west Docker volume from scratch:
+west の Docker ボリュームを最初から作り直すときは `-Clean` を付けます。
 
 ```powershell
 pwsh -File firmware\zmk-config\build.ps1 -Clean
 ```
 
-## USB live editing and application DFU (v0.11.0)
+## USB でのライブ設定とアプリからの DFU(v0.11.0)
 
-Install the matching firmware on each half first, using a computer that permits UF2 storage. Check your XIAO bootloader and USB descriptors on that computer before use on managed equipment. Double reset, an invalid image or an interrupted transfer may expose a storage device. Follow your organization's USB and Bluetooth policies.
+先に、UF2 の書き込みが許可されている PC で、対応するファームウェアを左右それぞれに入れてください。会社などが管理する PC で使う前に、XIAO のブートローダーと USB ディスクリプタを、その許可された PC で確認します。リセットの 2 回押し、不正なイメージ、転送の中断があると、ストレージデバイスとして認識されることがあります。USB と Bluetooth の利用は、所属組織の規定に従ってください。
 
-For live editing, connect only the right half by USB data cable, select **USB 接続へ**, and set keyboard output to USB in the battery view for Studio. Console expects two ZMK serial ports (M2R settings and Studio). Encoder, trackball, macros and host settings use the first protocol. Active layer notifications still require BLE; battery levels come from BLE or the 2.4GHz dongle. Select **BLE 接続へ** to return to Bluetooth.
+**ライブ設定**では、右だけをデータ通信対応の USB ケーブルでつなぎ、**USB 接続へ** を選びます。Studio を使うときは、バッテリー画面でキーボードの出力先を USB にします。Console は ZMK のシリアルポートが 2 つ(M2R 設定用と Studio 用)あることを前提にしています。エンコーダ、トラックボール、マクロ、接続先の設定は前者を使います。有効なレイヤーの通知には、USB 接続中も BLE が必要です。電池残量は BLE か 2.4GHz ドングルから取得します。**BLE 接続へ** を選ぶと Bluetooth に戻ります。
 
-For an application update, install [uv](https://docs.astral.sh/uv/) and allow it to fetch the pinned adafruit-nrfutil and Bleak packages on first use. Build the desired half or place its release UF2 in the configured workspace's **out** directory. Put only that half in DFU mode. Within six seconds of power-on or a single reset, hold the indicated physical top-row keys for three seconds.
+**アプリからの更新**には [uv](https://docs.astral.sh/uv/) が必要です。初回は、バージョンを固定した adafruit-nrfutil と Bleak を uv が取得します。更新する側をビルドするか、Release の UF2 を、設定したワークスペースの **out** フォルダに置きます。更新する側だけを DFU モードにしてください。電源投入か 1 回のリセットから 6 秒以内に、次の最上段の物理キーを 3 秒間押し続けます。
 
-| Mode | Left | Right | Target |
+| モード | 左 | 右 | 更新先 |
 | --- | --- | --- | --- |
-| USB serial DFU | Q W T | Y U P | XIAO serial port (2886:0044, 0045 or 0064) |
-| Bluetooth OTA | Q R T | Y O P | AdaDFU with XIAO nRF52840 model, on battery power |
+| USB シリアル DFU | Q W T | Y U P | XIAO のシリアルポート(2886:0044、0045、0064) |
+| Bluetooth OTA | Q R T | Y O P | AdaDFU(モデル名 XIAO nRF52840)、電池で動作中 |
 
-In **ビルド & 書込**, choose the mode, select **更新先を検索**, check the target and choose the matching side. The bootloader does not report left/right identity. Keep power stable and use a trusted location for legacy BLE DFU. Both modes require compatible [Adafruit bootloader firmware](https://github.com/adafruit/Adafruit_nRF52_Bootloader), and OTA needs a compatible SoftDevice. Test on a permitted machine first. Hardware behavior has not been verified across XIAO versions.
+**ビルド & 書込** でモードを選び、**更新先を検索** を押します。更新先を確かめ、左右の合う方を選んでください。ブートローダーは左右の区別を返しません。更新中は電源を切らないでください。旧方式の BLE DFU は、信頼できる場所で使ってください。どちらのモードも対応する [Adafruit ブートローダー](https://github.com/adafruit/Adafruit_nRF52_Bootloader)が必要で、OTA には対応する SoftDevice も必要です。先に、許可された PC で試してください。XIAO のバージョンごとの動作は、実機で確認していません。
 
-## Desktop Utility (`app` — M2R Console)
+## 設定アプリ(`app` — M2R Console)
 
-A Windows & macOS desktop companion app built with Tauri v2, React 19, and Rust (WinRT BLE + Win32 on Windows / CoreBluetooth + Menu Bar on macOS):
+Tauri v2、React 19、Rust で作った Windows / macOS 用のアプリです。Windows では WinRT の BLE と Win32、macOS では CoreBluetooth とメニューバーを使います。
 
-- **Keymap & Macro Editor**: Visual 43-key editor synced with both `firmware/zmk-config` and live **ZMK Studio** over BLE
-- **Trackball, Rotary Encoder & LED Config**: Edit PMW3610 CPI, auto-mouse, scroll scaling, 4-way gestures, per-layer rotary encoder actions (including Alt-hold window switcher with BLE live control & NVS persistence), and RGB LED thresholds
-- **Connection mode** (v0.13.0+): The sidebar always shows whether the keyboard is on the 2.4GHz dongle, Bluetooth, or USB, with both battery levels. Switching to or from the dongle appears within a few seconds. This needs the dongle and right-hand firmware built from `firmware/zmk-config/m2r-rf` ([RF.md](firmware/zmk-config/RF.md)). Reading the dongle on macOS has not been tested.
-- **Battery Monitor & Taskbar / Menu Bar Widget**: Live left/right BLE battery readout with an always-available Windows taskbar widget or macOS menu bar indicator
-- **macOS HUD shortcut** (v0.11.2+): Allow M2R Console under System Settings → Privacy & Security → Input Monitoring, then quit and reopen the app. Press the left encoder on the base layer to show or hide the HUD. The shortcut listens for F24 from any keyboard. The menu bar HUD command also works without this permission.
-- **On-keyboard macros and Bluetooth labels** (v0.10.0+): Flash the updated right half once and connect over Bluetooth. On the PC with the existing configuration, review the proposed import in Macros and Battery, then select **マクロ・接続先名を本体に保存**. Reassign old fixed macros to their new slots in Studio. Subsequent edits need no rebuild. Other PCs read the saved library on connection. Reload before editing if another PC changed it. The 512-byte library holds five UTF-8 labels and up to eight named `&kp` sequences (100 steps per sequence, four bytes per step plus metadata). Reusing a deleted slot also reuses its existing key assignments. Paired hosts can read the library; do not store secrets.
-- **Keymap HUD**: Transparent always-on-top layer overlay driven by the custom `m2r-layer-notify` BLE service
-- **Firmware Build & Flash**: Build both halves with Docker and transfer via USB serial DFU, Bluetooth OTA or UF2.
+- **キーマップとマクロの編集**:43 キーを画面上で編集できます。`firmware/zmk-config` と、BLE 経由の **ZMK Studio** の両方に対応します
+- **トラックボール、ロータリーエンコーダ、LED の設定**:PMW3610 の CPI、オートマウス、スクロール倍率、4 方向ジェスチャー、レイヤーごとのエンコーダの動作、RGB LED のしきい値を編集できます。エンコーダの動作には Alt を押し続けるウィンドウ切り替えも選べ、BLE でその場で変更して本体(NVS)に保存できます
+- **接続モード**(v0.13.0 以降):サイドバーに、2.4GHz ドングル・Bluetooth・USB のどれでつながっているかと、左右の電池残量を常に表示します。ドングルとの切り替えは数秒で反映されます。`firmware/zmk-config/m2r-rf` から作ったドングルと右手側のファームウェアが必要です([RF.md](firmware/zmk-config/RF.md))。macOS でのドングルの読み取りは試していません
+- **電池残量の表示**:左右の残量を、Windows のタスクバーのウィジェットか macOS のメニューバーにいつでも表示できます
+- **macOS の HUD ショートカット**(v0.11.2 以降):「システム設定 → プライバシーとセキュリティ → 入力監視」で M2R Console を許可し、アプリを終了して開き直します。ベースレイヤーで左のエンコーダを押すと、HUD の表示が切り替わります。ショートカットは、どのキーボードの F24 にも反応します。メニューバーからの HUD 操作には、この許可は不要です
+- **本体に保存するマクロと Bluetooth の接続先名**(v0.10.0 以降):更新した右手側のファームウェアを 1 回書き込み、Bluetooth でつなぎます。既存の設定がある PC で、マクロ画面とバッテリー画面に出る取り込み内容を確かめ、**マクロ・接続先名を本体に保存** を選びます。以前の固定マクロは、Studio で新しいスロットに割り当て直してください。その後の編集に再ビルドは不要です
+  - ほかの PC は、接続時に本体の内容を読み込みます。別の PC で変更したときは、編集の前に読み込み直してください
+  - 容量は 512 バイトです。UTF-8 の接続先名 5 個と、名前付きの `&kp` の並びを 8 個まで保存できます(1 つにつき 100 ステップまで。1 ステップ 4 バイトと管理情報を使います)
+  - 削除したスロットを再利用すると、そのスロットへの既存のキー割り当ても引き継がれます
+  - ペアリング済みの機器は内容を読み取れます。パスワードなどの秘密の情報は保存しないでください
+- **キーマップ HUD**:現在のレイヤーを、常に手前に出る透明な画面に表示します。`m2r-layer-notify` の BLE サービスを使います
+- **ファームウェアのビルドと書き込み**:Docker で左右をビルドし、USB シリアル DFU、Bluetooth OTA、UF2 のどれかで書き込みます
 
-### On-device layers (v0.6.0)
+### 本体のレイヤー編集(v0.6.0)
 
-Use the matching right-hand firmware and select the same output as the live connection (USB or BLE). Console reads the Studio keymap on connection. The standard build has nine active layers and seven spare slots. The slots share flash storage with other settings.
+対応する右手側のファームウェアを使い、ライブ接続と同じ出力先(USB か BLE)を選んでください。Console は接続時に Studio のキーマップを読み込みます。標準のビルドには、有効なレイヤーが 9 個、空きスロットが 7 個あります。スロットの保存領域は、ほかの設定と共用です。
 
-- Drag a tab, right-click it, or use Alt + Left/Right. Base stays first. Layers farther right take priority. Names accept up to 19 UTF-8 bytes.
-- Choose **本体へ保存** to persist the keymap, names and order, or **破棄** to revert. **本体から読込** reads the live state, including pending changes.
-- To remove Mouse, first switch off **オートマウスレイヤー** in the trackball view. The switch saves immediately and is independent of Studio discard. Select Mouse and click the trash icon. Confirming removes layer-tap holds while retaining taps, including the default I key. Reassign other references first.
-- With the matching right-hand firmware (v0.8.0), the trackball view changes CPI and ball-scroll sensitivity on the keyboard immediately and saves it to the keyboard after you stop moving the slider. **既定値に戻す** restores the firmware defaults. Other trackball settings still need a rebuild.
-- With the matching right-hand firmware (v0.9.0), the trackball view also sets a **precision mode** (cursor speed drops to 10-100% while any chosen layer is active; layers 0, auto-mouse, scroll, and gesture layers cannot be chosen) and **動き出しの速さ** (a cap on the sensor's check interval while idle; faster start-up uses more battery while idle). Both apply immediately and save to the keyboard, and **既定値に戻す** clears them. Older firmware shows these controls disabled.
-- Removing Mouse or an added layer frees a slot. Adding a layer can restore previous contents. Existing custom firmware sources retain their own layer counts and input processors.
+- タブのドラッグ、右クリック、Alt + 左右キーで並べ替えます。ベースは常に先頭です。右にあるレイヤーほど優先されます。名前は UTF-8 で 19 バイトまでです
+- **本体へ保存** でキーマップ・名前・順番を保存し、**破棄** で元に戻します。**本体から読込** は、未保存の変更も含む現在の状態を読み込みます
+- Mouse を削除するときは、先にトラックボール画面の **オートマウスレイヤー** を切ります。この切り替えはすぐに保存され、Studio の破棄では戻りません。次に Mouse を選び、ごみ箱のアイコンを押します。確定すると、レイヤータップの長押し側だけが外れ、短押し側は残ります(初期設定の I キーも同様)。ほかの参照は、先に割り当て直してください
+- 対応する右手側のファームウェア(v0.8.0)では、CPI とボールスクロールの感度がすぐ本体に反映され、スライダーの操作を止めると保存されます。**既定値に戻す** でファームウェアの既定値に戻ります。ほかのトラックボール設定には再ビルドが必要です
+- 対応する右手側のファームウェア(v0.9.0)では、次の 2 つも設定できます。どちらもすぐ反映・保存され、**既定値に戻す** で解除できます。古いファームウェアでは操作できない表示になります
+  - **精密モード**:選んだレイヤーが有効な間、カーソルの速さを 10〜100% に下げます。レイヤー 0、オートマウス、スクロール、ジェスチャーのレイヤーは選べません
+  - **動き出しの速さ**:待機中にセンサーが動きを確認する間隔の上限です。速くすると、待機中の電池消費が増えます
+- Mouse や追加したレイヤーを削除すると、スロットが空きます。レイヤーを追加すると、以前の内容が戻ることがあります。既存の独自ファームウェアのソースでは、レイヤー数と入力プロセッサーは元の設定のままです
 
-### Prerequisites
+### 必要なもの
 
-- Node.js 22+ & `pnpm`
-- Rust toolchain (stable)
-- **Windows**: Microsoft Edge WebView2 Runtime (pre-installed on Windows 11)
-- **macOS**: Xcode Command Line Tools (`xcode-select --install`), macOS 12.0+
+- Node.js 22 以降と `pnpm`
+- Rust ツールチェーン(stable)
+- **Windows**:Microsoft Edge WebView2 Runtime(Windows 11 には最初から入っています)
+- **macOS**:Xcode Command Line Tools(`xcode-select --install`)、macOS 12.0 以降
 
-### Run & Build Locally
+### 実行とビルド
 
 ```bash
 cd app
 pnpm install
-pnpm tauri dev      # Development mode
-pnpm tauri build    # Windows: NSIS installer / macOS: .app & .dmg
+pnpm tauri dev      # 開発モード
+pnpm tauri build    # Windows:NSIS インストーラ / macOS:.app と .dmg
 ```
 
-## GitHub Actions & Releases
+## GitHub Actions とリリース
 
-- **Firmware CI** (`.github/workflows/firmware.yml`): Automatically builds both halves (standard and 2.4GHz-capable) and the USB dongle when files under `firmware/zmk-config/` change (or via manual dispatch) and uploads them as workflow artifacts.
-- **App CI** (`.github/workflows/app.yml`): Runs TypeScript checks, Vite build, and `cargo test` on Windows and macOS.
-- **Release** (`.github/workflows/release.yml`): Pushing a version tag (e.g. `v0.3.0`) or running manually builds the Windows NSIS installer (`M2R Console_*_x64-setup.exe`), macOS DMG (`M2R Console_*_aarch64.dmg`), and the firmware. The release `m2r_left.uf2` / `m2r_right.uf2` support both Bluetooth and the 2.4GHz dongle and start in Bluetooth mode; `m2r_dongle.zip` is the matching dongle image ([RF.md](firmware/zmk-config/RF.md)). M2R Console v0.14.0+ also builds dongle-capable halves; it adds the switch keys to J and L on the BT layer only where those keys are unassigned. Running `build.ps1` without `-Rf` gives Bluetooth-only firmware. Tag pushes automatically publish a GitHub Release with all assets attached.
-- **Console self-updates** (v0.12.0+): Tauri reads `latest.json` from the latest GitHub Release and verifies the signed Windows x64 NSIS installer or Apple Silicon `.app.tar.gz` before installation. The DMG remains available for manual installation. Release builds use `pnpm tauri build --config src-tauri/updater.conf.json` in `app/` with `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` from GitHub Secrets. Keep a separate secure backup of both; changing the public key without a migration breaks updates for existing installations. Ordinary local builds do not need signing credentials.
+- **ファームウェア CI**(`.github/workflows/firmware.yml`):`firmware/zmk-config/` の変更時か手動実行で、左右(標準版と 2.4GHz 対応版)と USB ドングルをビルドし、成果物として保存します
+- **アプリ CI**(`.github/workflows/app.yml`):Windows と macOS で、TypeScript の型チェック、Vite のビルド、`cargo test` を実行します
+- **ハードウェア CI**(`.github/workflows/hardware.yml`):非公開の回路データが混ざっていないかと、部品表が最新かを調べます
+- **リリース**(`.github/workflows/release.yml`):バージョンタグ(例:`v0.3.0`)のプッシュか手動実行で、Windows の NSIS インストーラ(`M2R Console_*_x64-setup.exe`)、macOS の DMG(`M2R Console_*_aarch64.dmg`)、ファームウェアをビルドします。タグをプッシュしたときは、すべてを添付した GitHub Release を自動で公開します
+  - Release の `m2r_left.uf2` と `m2r_right.uf2` は、Bluetooth と 2.4GHz ドングルの両方に対応し、Bluetooth モードで起動します。`m2r_dongle.zip` は対応するドングル用です([RF.md](firmware/zmk-config/RF.md))
+  - M2R Console v0.14.0 以降も、ドングル対応の左右をビルドします。切り替えキーは、BT レイヤーの J と L が空いているときだけ追加します
+  - `build.ps1` を `-Rf` なしで実行すると、Bluetooth 専用になります
+- **Console の自動更新**(v0.12.0 以降):Tauri が最新の GitHub Release の `latest.json` を読み、署名を検証してから、Windows x64 の NSIS インストーラか Apple Silicon の `.app.tar.gz` をインストールします。DMG は手動インストール用です
+  - リリース用のビルドは、`app/` で `pnpm tauri build --config src-tauri/updater.conf.json` を実行します。GitHub Secrets の `TAURI_SIGNING_PRIVATE_KEY` と `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` を使います
+  - この 2 つは、別の安全な場所にも保管してください。移行の手当てをせずに公開鍵を変えると、インストール済みのアプリを更新できなくなります
+  - 通常のローカルビルドに署名の鍵は不要です

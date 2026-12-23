@@ -23,8 +23,7 @@ m2r_sw1_cover power_switch_knob
 m2r_keycap_cyl keycap
 m2r_keycap_cyl_jf keycap_home
 LIST
-cp "$src/m2r_right_ball_adj_spacers_bed.stl" "$dst/stl/right_ball_spacers_all.stl"
-cp "$src/m2r_right_ball_adj_spacer_+00_2.04mm.stl" "$dst/stl/right_ball_spacer_0.stl"
+uv run "$(dirname "$0")/make_spacers.py" "$src/m2r_right_ball_adj_spacer_+00_2.04mm.stl"
 cp "$src/m2r_sw1_cover_tight.stl" "$dst/stl/power_switch_knob_tight.stl"
 cp "$src/m2r_sw1_cover_loose.stl" "$dst/stl/power_switch_knob_loose.stl"
 for c in leg_hinge leg_snap; do cp "$src/m2r_coupon_$c.stl" "$dst/stl/coupon_$c.stl"; done

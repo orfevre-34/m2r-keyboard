@@ -39,12 +39,13 @@ def page():
         rows = list(csv.DictReader(f))
     out = ["# 部品表(1 台分)", "", "<!-- bom.csv から自動生成。直すのは bom.csv -->", "",
            "作り方は[ビルドガイド](../../docs/build-guide/README.md)にあります。メイン基板と 3D プリント部品は含みません。",
-           "価格と在庫は確認日のものです。注文の前に、商品ページで仕様を確かめてください。", ""]
+           "", "> **「最低数」は 1 台にちょうど必要な数です。予備を買うことを強くおすすめします。** センサーケーブルは特にちぎれやすく、小さな表面実装部品もなくしたり熱で傷めたりします。「目安」は予備込みの数か、1 袋の入り数です。", "",
+           "価格は税込です。価格と在庫は確認日のものなので、注文の前に商品ページで仕様を確かめてください。", ""]
     for group in dict.fromkeys(r["group"] for r in rows):
-        out += [f"## {group}", "", "| 部品 | 必要数 | 購入先 | 価格(税込) | メモ |", "|---|---:|---|---|---|"]
+        out += [f"## {group}", "", "| 部品 | 最低数 | 目安 | 購入先 | 価格(税込) | メモ |", "|---|---:|---:|---|---|---|"]
         for r in (r for r in rows if r["group"] == group):
-            shop = f"[{r['shop']}]({r['url']})" + (f"<br>代替:[{r['alt_shop']}]({r['alt_url']})" if r["alt_url"] else "")
-            out.append(f"| {r['name']}<br>`{r['part_number']}` | {r['qty']} | {shop} | {r['price']} | {r['note']} |")
+            shop = (f"[{r['shop']}]({r['url']})" if r["url"] else r["shop"]) + (f"<br>代替:[{r['alt_shop']}]({r['alt_url']})" if r["alt_url"] else "")
+            out.append(f"| {r['name']}<br>`{r['part_number']}` | {r['qty']} | {r['buy']} | {shop} | {r['price']} | {r['note']} |")
         out.append("")
     out += [f"リンクの確認日:{max(r['checked'] for r in rows)}", ""]
     return "\n".join(out)

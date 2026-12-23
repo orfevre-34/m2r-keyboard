@@ -9,10 +9,12 @@ from mathutils import Matrix, Vector
 ROOT = Path(__file__).resolve().parents[2]
 STL = ROOT / "hardware/case/stl"
 BOARD = json.loads((Path(__file__).parent / "board.json").read_text())
+SENSOR = json.loads((Path(__file__).parent / "sensor_board.json").read_text())
 MM = 0.1                       # 1 mm = 0.1 Blender 単位
 
 PCB_BOT, PCB_TOP, PLATE_TOP = 9.5, 11.1, 13.3
-BALL = (51.0, -62.5, 24.2)     # スペーサー 0 番のときのボール中心
+CUP_DROP = -2.04               # ボール受けの STL は 2.04mm 浮いた位置にあるので、台座に載る高さまで下げる
+BALL = (51.0, -62.5, 24.2 + CUP_DROP)
 SUPPORT_BALLS = [(13.009, 0, 3.608), (-4.0, 9.2, -9.033), (-4.0, -9.2, -9.033)]
 SENSOR_SCREWS = [(sx * 12.75, sy * 8.75) for sx in (-1, 1) for sy in (-1, 1)]
 MAGNETS_LEFT = [(-7.7, -8.0), (95.0, 7.0), (-7.7, -70.0), (99.0, -76.7)]
@@ -22,11 +24,11 @@ LEG_PIN_Y = {"back": -2.03, "front": -69.2}
 
 COLORS = {               # 色(sRGB)、金属、粗さ
     "case": ("#d9d7d0", 0, .62), "plate": ("#e6e4dd", 0, .58), "holder": ("#c3c7c9", 0, .55),
-    "keycap": ("#e4e1d8", 0, .5), "keycap2": ("#5d6b75", 0, .5), "pcb": ("#1c5a43", 0, .38), "pcb2": ("#254f86", 0, .38),
+    "keycap": ("#e4e1d8", 0, .5), "keycap2": ("#5d6b75", 0, .5), "pcb": ("#1c5a43", 0, .38), "mask": ("#0b4a38", 0, .3), "mask_cu": ("#14654c", 0, .3), "smd": ("#8a6a4c", 0, .5),
     "gold": ("#e2b54a", 1, .3), "brass": ("#d3a13c", 1, .32), "steel": ("#c6cacd", 1, .28), "dark": ("#24282b", 0, .5),
-    "black": ("#111315", 0, .4), "white": ("#f7f6f2", 0, .45), "ball": ("#c4202b", 0, .12), "ceramic": ("#ffffff", 0, .15),
+    "black": ("#111315", 0, .4), "white": ("#f7f6f2", 0, .45), "ball": ("#8d9296", 0, .2), "kapton": ("#d9860f", 0, .16), "ceramic": ("#ffffff", 0, .15),
     "foil": ("#b9bdc0", .75, .36), "tape": ("#d58a16", 0, .35), "red": ("#d1322e", 0, .4), "mark": ("#fffdf5", 0, .5),
-    "accent": ("#2563eb", 0, .5), "socket": ("#33383c", 0, .5), "stem": ("#8f7fd1", 0, .45), "lens": ("#dfeaf0", 0, .08),
+    "accent": ("#2563eb", 0, .5), "socket": ("#33383c", 0, .5), "stem": ("#8f7fd1", 0, .45), "lens": ("#f4fafc", 0, .03), "purple": ("#7c3aed", 0, .45), "green": ("#1f9d55", 0, .45), "yellow": ("#e8b90c", 0, .45),
 }
 
 
@@ -41,6 +43,8 @@ def material(name):
     n.inputs["Base Color"].default_value = [*((c / 12.92 if c < .04045 else ((c + .055) / 1.055) ** 2.4) for c in rgb), 1]
     n.inputs["Metallic"].default_value = metal
     n.inputs["Roughness"].default_value = rough
+    if name == "lens":
+        n.inputs["Transmission Weight"].default_value, n.inputs["IOR"].default_value = 1, 1.49
     return m
 
 
@@ -264,21 +268,119 @@ class Group:
             self.solid(rect(x + s * 6.1 - .9, y + 5.6, x + s * 6.1 + .9, y + 7.4), z + 1.2, z + 1.9, "white")
         self.solid(rect(x - 4, y - 9.6, x + 4, y - 7.2), z + 1.2, z + 1.7, "white", bevel=.1)
 
+    def across(self, profile, x0, x1, mat, at, bevel=0.0):
+        """奥行きと高さで描いた輪郭 (y, z) を、左右方向に x0 から x1 まで押し出す。at は原点の位置。"""
+        ob = self.solid(profile, 0, x1 - x0, mat, bevel=bevel)
+        turn_x = Matrix(((0, 0, 1, 0), (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
+        ob.matrix_world = Matrix.Translation((Vector(at) + Vector(((x0 + x1) / 2, 0, 0))) * MM) @ turn_x
+        return ob
+
     def encoder(self, dz=0):
+        """CKW12(基板 1 枚の低い型)。寸法は販売元の写真と公開されている図面から測った。"""
         p = self.part("encoder")
-        x, y, z = p["x"], p["y"], PCB_TOP + dz
-        self.solid(rect(x - 9, y - 9, x + 9, y + 9), z + 2.6, z + 4.2, "pcb")
-        self.solid(rect(x - 9, y - 9, x + 9, y + 9), z + 5.9, z + 7.5, "pcb")
-        for xx, yy in ((-2.5, -7.5), (0, -7.5), (2.5, -7.5), (-2.5, 7), (2.5, 7)):
-            self.solid(rect(x + xx - .32, y + yy - .32, x + xx + .32, y + yy + .32), z - 2.4, z + 6, "gold")
-        for s in (-1, 1):
-            self.solid(rect(*sorted((x + s * 7.2, x + s * 9))[:1], y - 8.8, max(x + s * 7.2, x + s * 9), y + 8.8), z + 7.5, z + 14.5, "white", bevel=.4)
-        self.solid(rect(x - 7.2, y - 8.8, x + 7.2, y + 8.8), z + 7.5, z + 9, "white")
-        r, zc = 7, z + 12
-        n = 28
-        gear = [((r - (.45 if i % 2 else 0)) * cos(pi * i / n), (r - (.45 if i % 2 else 0)) * sin(pi * i / n)) for i in range(2 * n)]
-        ob = self.solid(gear, -6.6, 6.6, "keycap2", bevel=.25)
-        ob.matrix_world = Matrix.Translation(Vector((x, y, zc)) * MM) @ Matrix.Rotation(pi / 2, 4, "Y")
+        x, y, z = p["x"], p["y"], PCB_TOP + 1.5 + dz      # z はモジュール基板の下面。ピンヘッダーの分だけ浮く
+        at, axis = (x, y, z), 6.14
+        arch = lambda r, a0=0: [(r * cos(radians(a)), axis + r * sin(radians(a))) for a in range(a0, 181 - a0, 6)]
+        rounded = lambda w, r: [(sx * (w - r) + r * cos(a), sy * (w - r) + r * sin(a)) for sx, sy, a0 in ((1, 1, 0), (-1, 1, 90), (-1, -1, 180), (1, -1, 270))
+                                for a in (radians(a0 + 10 * t) for t in range(10))]
+        move = lambda pts: [(x + u, y + v) for u, v in pts]
+        corners = [(sx * 7, sy * 7) for sx in (-1, 1) for sy in (-1, 1)]
+        # 基板。中央の穴にホイールが入る
+        self.solid(move(rounded(9, 2)), z, z + 1.6, "pcb", [move(rect(-5.4, -5.4, 5.4, 5.4)), *(circle(x + a, y + b, 1.05, 24) for a, b in corners)])
+        for a, b in corners:
+            self.solid(circle(x + a, y + b, 1.75), z - .04, z, "steel", [circle(x + a, y + b, 1.05)])
+            self.cyl(x + a, y + b, 1.9, z - .75, z - .04, "black", bevel=.2)
+        # ピンヘッダー。手前 3 本、奥 2 本(中央は抜いてある)
+        for yy, pins in ((-7.5, (-2.5, 0, 2.5)), (7, (-2.5, 2.5))):
+            for xx in (-2.5, 0, 2.5):
+                self.solid(rect(x + xx - 1.24, y + yy - 1.2, x + xx + 1.24, y + yy + 1.2), z - 1.5, z - .02, "black", bevel=.2)
+            for xx in pins:
+                self.solid(rect(x + xx - .32, y + yy - .32, x + xx + .32, y + yy + .32), z - 5.2, z + 2.3, "gold", bevel=.08)
+        # エンコーダ本体(左)と押しボタン(右)
+        self.across([(-2.9, 1.7), *reversed([(-u, v) for u, v in arch(2.85)][::-1]), (2.9, 1.7)][::-1], -8.7, -6.4, "steel", at, .12)
+        self.across(rect(-4.3, 1.62, 4.3, 2.9), -8.8, -6.2, "steel", at, .1)
+        self.across([(1.35 * cos(radians(a)), axis + 1.35 * sin(radians(a))) for a in range(0, 360, 10)], -8.85, -8.6, "dark", at)
+        self.across([(.8 * cos(radians(a)), axis + .8 * sin(radians(a))) for a in range(0, 360, 60)], -8.95, -8.6, "white", at)
+        self.across(rect(-3, 1.62, 3, 3.3), 5.5, 8.7, "steel", at, .15)
+        self.across(rect(-1.2, 3.3, 1.2, 3.95), 6.3, 7.9, "dark", at, .1)
+        # 軸とホイール(溝 16 本)
+        self.across([(1.9 * cos(radians(a)), axis + 1.9 * sin(radians(a))) for a in range(0, 360, 8)], -6.4, 8.7, "white", at, .2)
+        wheel = []
+        for i in range(384):
+            d = min(i % 24, 24 - i % 24) / 8
+            r = 6.44 - (.47 * (1 - d * d) if d < 1 else 0)
+            wheel.append((r * sin(2 * pi * i / 384), axis + r * cos(2 * pi * i / 384)))
+        self.across(wheel, -4.5, 4.5, "white", at, .35)
+        # ハウジング。1 個の樹脂部品なので、ブール演算で作って角を丸める
+        body = self._mesh(move(rounded(9, 1.7)), z + 1.62, z + 10.2)
+        side = [(-9.5, 1), (9.5, 1), (9.5, axis), *arch(4.0, 6), (-9.5, axis)]
+        low = lambda w, h, r: [(-4.5, 0), (4.5, 0), (4.5, h), (w, h), *arch(r), (-w, h), (-4.5, h)]
+        self._cut(body, self._mesh(side, -10, 10, at), "INTERSECT")
+        self._cut(body, self._mesh(rect(-7, 0, 7, 12), -5.2, 5.2, at))
+        self._cut(body, self._mesh(low(3.05, 4.1, 3.05), -10, -5, at))
+        self._cut(body, self._mesh(low(2.05, 3.9, 2.05), 5, 10, at))
+        for kind, opts in (("REMESH", dict(mode="VOXEL", voxel_size=.1 * MM)), ("SMOOTH", dict(factor=.5, iterations=8))):
+            m = body.modifiers.new(kind, kind)
+            for k, v in opts.items():
+                setattr(m, k, v)
+        self._apply(body)
+        body.data.shade_smooth()
+        self._own(body, "white")
+
+    @staticmethod
+    def _mesh(pts, a, b, at=None):
+        """輪郭を押し出した閉じたメッシュ。at があれば左右方向、なければ上下方向に押し出す。"""
+        n = len(pts)
+        if at:
+            vs = [(at[0] + w, at[1] + u, at[2] + v) for w in (a, b) for u, v in pts]
+        else:
+            vs = [(u, v, w) for w in (a, b) for u, v in pts]
+        me = bpy.data.meshes.new("part")
+        me.from_pydata([Vector(v) * MM for v in vs], [], [tuple(range(n))[::-1], tuple(range(n, 2 * n)), *((i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n))])
+        ob = bpy.data.objects.new("part", me)
+        bpy.context.collection.objects.link(ob)
+        return ob
+
+    @staticmethod
+    def _apply(ob):
+        bpy.context.view_layer.update()
+        ob.data = bpy.data.meshes.new_from_object(ob.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+        ob.modifiers.clear()
+
+    def _cut(self, ob, tool, how="DIFFERENCE"):
+        m = ob.modifiers.new("cut", "BOOLEAN")
+        m.object, m.operation, m.solver = tool, how, "EXACT"
+        self._apply(ob)
+        bpy.data.objects.remove(tool)
+
+    def tape(self, dz=0):
+        """XIAO を仮止めするカプトンテープ。両脇の端子は隠さない。"""
+        p = self.part("xiao")
+        top = [(-19, 11.2), (-11, 11.25), (-10.2, 13.0), (-6, 13.0), (-5.3, 14.4), (2.8, 14.4)]
+        self.across([*top, *((u, v + .12) for u, v in reversed(top))], -5, 5, "kapton", (p["x"], p["y"], dz))
+
+    def leads(self, length=9):
+        """電池の穴に裏から挿したリード線。"""
+        p = self.part("xiao")
+        for xx in (-.99, 1.01):
+            self.cyl(p["x"] + xx, p["y"] - 5.52, .3, PCB_BOT - length, PCB_TOP + .1, "steel")
+            self.sphere(p["x"] + xx, p["y"] - 5.52, PCB_BOT - .1, .72, "steel")
+
+    def solder(self, spots):
+        """XIAO の端子のはんだ。spots は (左右 -1/1, 上から何番目)。"""
+        p = self.part("xiao")
+        for s, i in spots:
+            self.sphere(p["x"] + s * 8.95, p["y"] + 7.62 - 2.54 * i, PCB_TOP + .35, .62, "steel")
+
+    def probe(self, tip, away, mat):
+        """テスターの棒。tip に先端を当て、away の向きへ伸ばす。"""
+        a, d = Vector(tip), Vector(away).normalized()
+        for r1, r2, p, q, m in ((.08, .5, 0, 5, "steel"), (.5, .5, 5, 9, "steel"), (1.5, 1.7, 9, 40, mat)):
+            bpy.ops.mesh.primitive_cone_add(vertices=48, radius1=r1 * MM, radius2=r2 * MM, depth=(q - p) * MM)
+            ob = bpy.context.object
+            bpy.ops.object.shade_smooth_by_angle(angle=radians(40))
+            ob.matrix_world = Matrix.Translation((a + d * (p + q) / 2) * MM) @ Vector((0, 0, 1)).rotation_difference(d).to_matrix().to_4x4()
+            self._own(ob, m)
 
     def keys(self, dz_switch=0, dz_cap=None, only=None, home=("SW23",)):
         """dz_cap が None ならキーキャップを描かない。"""
@@ -340,44 +442,121 @@ class Group:
 
     def plate_screws(self, dz=0):
         for h in self.d["holes"]:
-            long = (self.side, h["ref"]) == ("right", "H1")
             self.solid(circle(h["x"], h["y"], 1.75), 12.0, 13.3, "steel", dz=dz, bevel=.25)
             self.solid(rect(h["x"] - .9, h["y"] - .18, h["x"] + .9, h["y"] + .18), 13.28, 13.34, "black", dz=dz)
             self.solid(rect(h["x"] - .18, h["y"] - .9, h["x"] + .18, h["y"] + .9), 13.28, 13.34, "black", dz=dz)
-            self.cyl(h["x"], h["y"], 1, 4 if long else 7, 12.1, "steel", dz)
+            self.cyl(h["x"], h["y"], 1, 6, 12.1, "steel", dz)
 
     # ---- トラックボール(右だけ) ------------------------------------------------------------------------------------
-    def sensor(self, dz=0, wires=True, plug=True):
+    def sensor(self, dz=0, wires=True, plug=True, loose=False):
+        """センサー基板(siderakb/pmw3610-pcb)。レンズの面が上で、J1 の列が手前。loose はケーブルを J1 の外側へ伸ばす。"""
         x, y, _ = BALL
-        holes = [circle(x + a, y + b, 1.6, 24) for a, b in SENSOR_SCREWS]
-        self.solid(rect(x - 15.75, y - 11.75, x + 15.75, y + 11.75), 3.85, 5.45, "pcb2", holes, dz)
-        self.solid(rect(x - 8, y - 5.5, x + 8, y + 5.5), .9, 3.85, "black", dz=dz)
-        self.solid(rect(x - 9, y - 5.8, x + 5, y + 5.8), 5.45, 7.0, "lens", dz=dz, bevel=.4)
-        self.cyl(x, y, 3.2, 7, 9.45, "lens", dz, .5)
-        self.cyl(x, y, 1.3, 9.45, 9.5, "black", dz)
-        cols = ["red", "black", "white", "tape", "accent", "keycap2"]
-        jx, jy = self.part("sensor_connector")["x"], self.part("sensor_connector")["y"]
+        bot, top = 3.85, 5.45
+        at = lambda u, v: (x + v, y + u)                  # 基板の設計データ(部品面から見た座標)をケースの座標に直す
+        many = lambda rings: [[at(*p) for p in r] for r in rings]
+        edge = many(SENSOR["edge"])
+        self.solid(edge[0], bot, top, "mask", [*edge[1:], *(circle(*at(u, v), d / 2, 24) for u, v, d in SENSOR["drills"])], dz)
+        for face, z, s in (("front", bot, -1), ("back", top, 1)):
+            for i, (kind, mat) in enumerate((("copper", "mask_cu"), ("pads", "gold"), ("silk", "white"))):
+                rings = many(SENSOR[face][kind])
+                a, b = sorted((z + s * .012 * i, z + s * .012 * (i + 1)))
+                holes = [circle(*at(u, v), d / 2, 24) for u, v, d in SENSOR["drills"] if d < 2] if kind == "pads" else []
+                self.solid(rings[0], a, b, mat, [*rings[1:], *holes], dz)
+        box = lambda u0, v0, u1, v1: rect(*at(u0, v0), *at(u1, v1))
+        # 部品面。チップ部品、電源 IC、センサー本体
+        for q in SENSOR["parts"]:
+            (u, v), upright = q["at"], abs(q["rot"]) == 90
+            if q["ref"] in ("U1", "R1", "C10"):
+                continue
+            if q["ref"] == "U2":
+                self.solid(box(-1.52, 8.8, .08, 11.7), bot - 1.2, bot - .1, "black", dz=dz, bevel=.08)
+                for pu, pv in ((-2.0, 11.2), (-2.0, 10.25), (-2.0, 9.3), (.55, 9.3), (.55, 11.2)):
+                    self.solid(box(pu - .5, pv - .2, pu + .5, pv + .2), bot - .3, bot - .05, "steel", dz=dz)
+                continue
+            for lo, hi, m in ((-.45, .45, "smd"), (-.82, -.45, "steel"), (.45, .82, "steel")):
+                self.solid(box(u - .4, v + lo, u + .4, v + hi) if upright else box(u + lo, v - .4, u + hi, v + .4), bot - .85, bot - .05, m, dz=dz, bevel=.03)
+        self.solid(box(-4.95, -11.3, 4.95, 5.95), bot - 2.95, bot - .1, "black", dz=dz, bevel=.15)
+        self.solid(box(-4.2, -11.2, 4.2, 5.85), bot - .1, top + .15, "black", dz=dz, bevel=.1)
+        for v in (-10.2, 4.8):
+            self.solid(box(-1.6, v - .5, 1.6, v + .5), bot - 2.97, bot - 2.9, "socket", dz=dz)
+        self.cyl(*at(-3.6, 4.6), .45, bot - 2.97, bot - 2.9, "socket", dz)
+        self.text("PMW3610DM", *at(0, .8), bot - 2.95 + dz, 1.3, -90, "socket", True)
+        self.cyl(*at(0, -2.7), .7, bot - 2.98, bot - 2.9, "dark", dz)
+        for u, v, d in SENSOR["drills"]:
+            if d == .75:
+                s = 1 if u > 0 else -1
+                self.solid(box(u - .25, v - .2, u + .25, v + .2), bot - 1.2, top + .7, "steel", dz=dz, bevel=.04)
+                self.solid(box(*sorted((s * 4.9, u))[:1], v - .2, max(s * 4.9, u), v + .2), bot - 1.35, bot - 1.1, "steel", dz=dz)
+                self.blob(*at(u, v), top, .58, .45, dz)
+        self.blob(*at(8.5, 4.9), bot, .55, -.35, dz, 1.75)   # JP1 の 1-2 をつないだはんだ
+        # レンズ LM18。四角い外枠の内側に、大小 2 個のレンズがある
+        z = top + dz
+        lens = self._mesh(box(-4.5, -7.8, 4.5, 6.0), z + .2, z + 4)
+        self._cut(lens, self._mesh(box(-3.5, -6.8, 3.5, 5.0), z + 2.2, z + 5))
+        self._cut(lens, self._mesh(box(-2, -4.2, 2, -.3), z + 1.2, z + 3))
+        self._own(lens, "lens")
+        self.blob(*at(0, 2.3), top + 2.15, 2.1, 1.3, dz, mat="lens")
+        self.blob(*at(0, -2.2), top + 1.15, 1.15, .7, dz, mat="lens")
+        # J1。1 番が VIN、6 番が Mot
+        cols = ["red", "black", "yellow", "green", "accent", "purple"]
+        j = self.part("sensor_connector")
         for i in range(6):
-            px, py = x - 6.35 + 2.54 * i, y - 10.25
-            self.cyl(px, py, .85, 5.45, 5.52, "gold", dz)
+            px, py = at(-10.25, 6.35 - 2.54 * i)
             if wires:
-                self.sphere(px, py, 5.6, .7, "steel", dz)
-                self.wire([(px, py, 5.8 + dz), (px + 1, py + .4, 7.0 + dz), (x + 10, y - 5.4 + .5 * i, 6.6 + dz), (jx - 9, jy - 9 + .4 * i, 6.6 + dz), (jx - 2.5 + i, jy - 6.8, 7.8 + dz)], cols[i], .32)
-        if wires and plug:
-            self.solid(rect(jx - 3.6, jy - 7.4, jx + 3.6, jy - 2.8), 6.6, 9.0, "white", dz=dz, bevel=.15)
+                self.blob(px, py, top, .75, .6, dz)
+                self.cyl(px, py, .25, bot - .8, top + 1, "steel", dz)
+                if loose:
+                    self.cyl(px, py - 2.9, 1.12, 8.4, 8.6, "mark", dz)
+                    self.text(str(i + 1), px, py - 2.9, 8.65 + dz, 1.7, -90, "black")
+                    path = [(px, py, 6.3), (px, py - 1.6, 7.6), (px + .3 * (x - px), py - 9, 6.6), (x + 2.5 - i, py - 13, 5.4), (x + 2.5 - i, py - 17, 5.4)]
+                else:
+                    path = [(px, py, 5.8), (px + 1, py + .4, 7.0), (x + 10, y - 5.4 + .5 * (5 - i), 6.6), (j["x"] - 9, j["y"] - 9 + .4 * (5 - i), 6.6), (j["x"] + 2.5 - i, j["y"] - 6.8, 7.8)]
+                self.wire(path, cols[i], .36, dz)
+        if wires and loose:
+            self.solid(rect(x - 3.6, y - 31.5, x + 3.6, y - 26.5), 3.9, 6.6, "white", dz=dz, bevel=.15)
+        elif wires and plug:
+            self.solid(rect(j["x"] - 3.6, j["y"] - 7.4, j["x"] + 3.6, j["y"] - 2.8), 6.6, 9.0, "white", dz=dz, bevel=.15)
 
-    def holder(self, dz_base=0, dz_spacer=0, dz_cup=0, dz_balls=None):
-        """dz_balls は支持球 3 個の持ち上げ量(None なら受けに入った状態)。"""
+    def blob(self, x, y, z, r, h, dz=0, stretch=1.0, mat="steel"):
+        """はんだやレンズのふくらみ。h が負なら下向き。stretch は左右方向の伸び。"""
+        ob = self.sphere(x, y, z, 1, mat, dz)
+        ob.scale = (r * stretch, r, abs(h))
+        return ob
+
+    def text(self, body, x, y, z, size, turn_z=0, mat="accent", flip=False):
+        """部品の横に置く番号。flip は基板の裏から読む向き。"""
+        cu = bpy.data.curves.new("text", "FONT")
+        cu.body, cu.size, cu.extrude, cu.offset = body, size * MM, .05 * MM, .05 * MM
+        cu.align_x, cu.align_y = "CENTER", "CENTER"
+        ob = bpy.data.objects.new("text", cu)
+        bpy.context.collection.objects.link(ob)
+        ob.location = Vector((x, y, z)) * MM
+        ob.rotation_euler = (0, pi if flip else 0, radians(turn_z))
+        return self._own(ob, mat)
+
+    def sensor_plug(self):
+        """J2 に挿したプラグと線、1〜6 番の信号名。"""
+        j = self.part("sensor_connector")
+        names = ["VIN", "GND", "SDIO", "SCLK", "nCS", "Mot"]
+        self.solid(rect(j["x"] - 3.6, j["y"] - 5.6, j["x"] + 3.6, j["y"] - 2.2), PCB_BOT - 2.6, PCB_BOT - .5, "white", bevel=.15)
+        for i, c in enumerate(["red", "black", "yellow", "green", "accent", "purple"]):
+            px = j["x"] + 2.5 - i
+            self.wire([(px, j["y"] - 5, 7.9), (px, j["y"] - 8, 7.8), (px + (2.5 - i) * .5, j["y"] - 15, 7.2)], c, .36)
+            self.text(f"{i + 1} {names[i]}", px + (2.5 - i) * .35, j["y"] + 5.6, PCB_BOT - .1, 1.15, 90, "mark", True)
+
+    def holder(self, dz_base=0, dz_spacer=None, dz_cup=0, dz_balls=None):
+        """dz_spacer が None ならスペーサーを入れない(標準の組み方)。dz_balls は支持球 3 個の持ち上げ量(None なら受けに入った状態)。"""
         self.stl("right_ball_base", "holder", dz_base)
-        self.stl("right_ball_spacer_0", "accent" if dz_spacer else "holder", dz_spacer)
-        self.stl("right_ball_cup", "holder", dz_cup)
+        if dz_spacer is not None:
+            self.stl("right_ball_spacer_plus0.4", "accent", dz_spacer)
+        self.stl("right_ball_cup", "holder", dz_cup + CUP_DROP)
         for x, y, z in SUPPORT_BALLS:
             self.sphere(BALL[0] + x, BALL[1] + y, BALL[2] + z, 1, "ceramic", dz_cup if dz_balls is None else dz_balls)
 
     def sensor_screws(self, dz=0):
         for a, b in SENSOR_SCREWS:
             x, y = BALL[0] + a, BALL[1] + b
-            self.cyl(x, y, 1, 2.2, 17.2, "steel", dz)
+            self.cyl(x, y, 1, 2.2, 13.4, "steel", dz)
             bpy.ops.mesh.primitive_cone_add(vertices=48, radius1=2.1 * MM, radius2=1 * MM, depth=1.2 * MM, location=(x * MM, y * MM, 1.8 * MM))
             self._own(bpy.context.object, "steel", dz)
             for w, h in ((1.0, .2), (.2, 1.0)):
