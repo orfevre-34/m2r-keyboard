@@ -8,9 +8,11 @@ while read -r from to; do
   for ext in stl step; do cp "$src/$from.$ext" "$dst/$ext/$to.$ext"; done
 done <<'LIST'
 m2r_left_bottom_case left_bottom_case
+m2r_left_bottom_case_no_magsafe left_bottom_case_no_magsafe
 m2r_left_top_plate_conductor_std left_top_plate_encoder19
 m2r_left_top_plate_conductor_lp left_top_plate_encoder14
 m2r_right_bottom_case right_bottom_case
+m2r_right_bottom_case_no_magsafe right_bottom_case_no_magsafe
 m2r_right_top_plate_conductor right_top_plate
 m2r_right_ball_adj_base right_ball_base
 m2r_right_ball_adj_cup_v12 right_ball_cup

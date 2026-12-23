@@ -6,7 +6,7 @@
 
 | ファイル | 数 | 向き・サポート |
 |---|---:|---|
-| `left_bottom_case`、`right_bottom_case` | 各 1 | 底面が下、サポートなし |
+| `left_bottom_case`、`right_bottom_case` | 各 1 | 底面が下、サポートなし。裏に MagSafe リングの溝あり。溝が要らなければ、代わりに `left_bottom_case_no_magsafe`、`right_bottom_case_no_magsafe` |
 | `left_top_plate_encoder14` | 1 | 下面が下、XIAO の周りだけツリーサポート。遊舎工房で売っている CKW12(基板 1 枚、組み立て後の高さ約 14mm)用。基板 2 枚で高さ約 19mm の CKW12 なら、代わりに `left_top_plate_encoder19` |
 | `right_top_plate` | 1 | 同上 |
 | `right_ball_base` | 1 | 底面が下、サポートなし |
@@ -17,6 +17,10 @@
 | `keycap`、`keycap_home` | 40、2 | 任意(市販のキーキャップでも可)。上面が上、0.2mm ノズル・積層 0.06〜0.08mm、スカートの下だけツリーサポート |
 
 ケースとプレートは PETG、0.4mm ノズル、積層 0.2mm が前提です。
+
+## MagSafe リングの溝
+
+`left_bottom_case` と `right_bottom_case` の裏に、MagSafe スタンドで立てるためのリングシールを貼る溝があります(外径 58.0mm、内径 45.0mm、深さ 0.6mm。左右対称)。外径 57.4mm のシールに合わせた寸法です。`_no_magsafe` は溝がないだけで、ほかの形は同じです。
 
 ## 先に試し刷りするもの
 

@@ -22,3 +22,4 @@ group,name,part_number,qty,buy,shop,url,alt_shop,alt_url,price,note,checked
 ネジ・機構部品,細いリード線,単線 0.5〜0.6mm(抵抗の足など),4,10,手持ちのもの,,,,,XIAO の電池端子を確実につなぐため。長さ 15mm ほど,2026-12-23
 なくてもよいもの,キーキャップ,17mm ピッチに入るもの(16.5mm 角以下),42,42,お好みのもの,,,,,スイッチの軸に合うもの。`keycap` を印刷するなら不要,2026-12-23
 なくてもよいもの,2.4GHz ドングル,Nordic nRF52840 Dongle(PCA10059),1,1,マルツ,https://www.marutsu.co.jp/GoodsListNavi.jsp?q=PCA10059,DigiKey,https://www.digikey.jp/en/products/detail/nordic-semiconductor-asa/NRF52840-DONGLE/9491124,"3,846 円 / 個",Bluetooth だけで使うなら不要。確認日はマルツ・DigiKey とも在庫切れ(納期 16 週)。[Seeed の nRF52840 MDK USB Dongle](https://www.marutsu.co.jp/GoodsListNavi.jsp?q=102080028) は買えるが別の基板で、**今のファームウェアとケースは対応していない**,2026-12-23
+なくてもよいもの,MagSafe リングシール,外径 57.4mm 以下,2,2,Amazon,https://amzn.asia/d/0iBpaiXY,,,,ケース裏の溝に貼ると、MagSafe スタンドに付けられる。左右に 1 枚ずつ,2026-12-23
