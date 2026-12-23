@@ -100,41 +100,6 @@ def sockets():
         ("ソケット 42 個", a.point(5, -8.2, 7.7)), ("電池コネクタ J1", at(a, "battery_connector")), ("電源スイッチ SW1", at(a, "power_switch"))])
 
 
-@scene("06", "xiao")
-def xiao():
-    g = Group("left")
-    g.pcb(); g.xiao(); g.tape(); g.solder([(-1, 0), (1, 6)])
-    x, y = g.part("xiao")["x"], g.part("xiao")["y"]
-    g.place(about=x)
-    return dict(view=(-78, 48), focus=(g.point(x - 1, y - 2, 11), 50), labels=[
-        ("USB は基板の外", g.point(x - 3, y + 11, 15.4)), ("カプトンテープで仮止め", g.point(x - 2, y - 15, 11.4)),
-        ("1. 角を 1 か所", g.point(x - 9, y + 7.62, 11.8)), ("2. 対角を 1 か所", g.point(x + 9, y - 7.62, 11.8)),
-        ("3. 残りを 1 か所ずつ", g.point(x + 8.6, y + 2.54, 12.4))])
-
-
-@scene("06b", "xiao-test")
-def xiao_test():
-    g = Group("left")
-    g.pcb(); g.xiao(); g.solder([(s, i) for s in (-1, 1) for i in range(7)])
-    x, y = g.part("xiao")["x"], g.part("xiao")["y"]
-    yy = y + 7.62 - 2.54 * 4
-    g.probe((x - 7.7, yy, 12.45), (.25, -.55, 1), "red"); g.probe((x - 9.25, yy, 11.2), (-1, -.45, .8), "black")
-    g.place(about=x)
-    return dict(view=(-112, 42), focus=(g.point(x - 7, yy, 13), 26), labels=[
-        ("XIAO の端子", g.point(x - 7.7, yy, 12.5)), ("基板のパッド", g.point(x - 9.25, yy, 11.2)), ("はんだ", g.point(x - 9.2, yy + 5.08, 11.6))])
-
-
-@scene("06c", "xiao-battery")
-def xiao_battery():
-    g = Group("left")
-    g.pcb(); g.xiao(); g.back_parts(); g.leads()
-    x, y = g.part("xiao")["x"], g.part("xiao")["y"]
-    g.place(flip=True, about=x)
-    return dict(view=(-66, 40), focus=(g.point(x, y - 3, 7), 34), labels=[
-        ("2. 温めながらリード線を挿す", g.point(x - .99, y - 5.52, 1.5)), ("1. 先にはんだを流す", g.point(x + 1.01, y - 5.52, 8.9)),
-        ("電池コネクタ J1", g.point(84, 2, 4))])
-
-
 @scene("07", "encoder")
 def encoder():
     g = Group("left")
@@ -331,11 +296,11 @@ def shoot(info, size):
     return [(t, world_to_camera_view(bpy.context.scene, cam, p)) for t, p in info.get("labels", [])]
 
 
-def annotate(img, labels):
+def annotate(img, labels, scale=1.0):
     """文字を左右の余白に並べ、指す点まで線を引く。"""
     w, h = img.size
     draw = ImageDraw.Draw(img)
-    u = w / 1600
+    u = w / 1600 * scale
     path = next((f for f in FONTS if Path(f).exists()), None)
     font = ImageFont.truetype(path, round(29 * u)) if path else ImageFont.load_default(29 * u)
     pad, gap = 13 * u, 62 * u
@@ -385,4 +350,5 @@ def main():
         print(f"{num}-{name}: {time.time() - t:.1f}s", flush=True)
 
 
-main()
+if __name__ == "__main__":
+    main()

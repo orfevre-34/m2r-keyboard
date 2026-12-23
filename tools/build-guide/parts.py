@@ -27,7 +27,7 @@ COLORS = {               # 色(sRGB)、金属、粗さ
     "keycap": ("#e4e1d8", 0, .5), "keycap2": ("#5d6b75", 0, .5), "pcb": ("#1c5a43", 0, .38), "mask": ("#0b4a38", 0, .3), "mask_cu": ("#14654c", 0, .3), "smd": ("#8a6a4c", 0, .5),
     "gold": ("#e2b54a", 1, .3), "brass": ("#d3a13c", 1, .32), "steel": ("#c6cacd", 1, .28), "dark": ("#24282b", 0, .5),
     "black": ("#111315", 0, .4), "white": ("#f7f6f2", 0, .45), "ball": ("#8d9296", 0, .2), "kapton": ("#d9860f", 0, .16), "ceramic": ("#ffffff", 0, .15),
-    "foil": ("#b9bdc0", .75, .36), "tape": ("#d58a16", 0, .35), "red": ("#d1322e", 0, .4), "mark": ("#fffdf5", 0, .5),
+    "tin": ("#d3d6d8", 1, .2), "molten": ("#e8a35c", 1, .15), "foil": ("#b9bdc0", .75, .36), "tape": ("#d58a16", 0, .35), "red": ("#d1322e", 0, .4), "mark": ("#fffdf5", 0, .5),
     "accent": ("#2563eb", 0, .5), "socket": ("#33383c", 0, .5), "stem": ("#8f7fd1", 0, .45), "lens": ("#f4fafc", 0, .03), "purple": ("#7c3aed", 0, .45), "green": ("#1f9d55", 0, .45), "yellow": ("#e8b90c", 0, .45),
 }
 
@@ -359,18 +359,40 @@ class Group:
         top = [(-19, 11.2), (-11, 11.25), (-10.2, 13.0), (-6, 13.0), (-5.3, 14.4), (2.8, 14.4)]
         self.across([*top, *((u, v + .12) for u, v in reversed(top))], -5, 5, "kapton", (p["x"], p["y"], dz))
 
-    def leads(self, length=9):
-        """電池の穴に裏から挿したリード線。"""
-        p = self.part("xiao")
-        for xx in (-.99, 1.01):
-            self.cyl(p["x"] + xx, p["y"] - 5.52, .3, PCB_BOT - length, PCB_TOP + .1, "steel")
-            self.sphere(p["x"] + xx, p["y"] - 5.52, PCB_BOT - .1, .72, "steel")
-
     def solder(self, spots):
-        """XIAO の端子のはんだ。spots は (左右 -1/1, 上から何番目)。"""
+        """XIAO の端子のはんだ。基板のパッドから端子の側面へ這い上がり、上面にも薄く回る。spots は (左右 -1/1, 上から何番目)。"""
         p = self.part("xiao")
         for s, i in spots:
-            self.sphere(p["x"] + s * 8.95, p["y"] + 7.62 - 2.54 * i, PCB_TOP + .35, .62, "steel")
+            grid = []
+            for a in range(-10, 11):
+                v = sin(pi / 2 * a / 10)
+                k = max(1 - v ** 6, 0) ** .5             # 左右の端へ向かって薄くなり、端子に密着する
+                film = min(1, 3 * k)
+                row = [(-.5 * k, 1.275), (-.36 * k, 1.28 + .03 * k), (-.12 * k, 1.28 + .045 * k), (0, 1.28 + .035 * film), (.03 * film, 1.28)]
+                row += [(.035 * film + .275 * k * (n / 14) ** 2.4, 1.2 * (1 - n / 14)) for n in range(15)]
+                grid.append([(s * u, v * (.48 + .07 * w / 1.3), w) for u, w in row])
+            self.skin(grid, (p["x"] + s * 8.95, p["y"] + 7.62 - 2.54 * i, PCB_TOP + .05), "tin")
+
+    def skin(self, grid, at, mat, dz=0, loop=False):
+        """点の格子を面で張る。loop は最後の列を最初の列につなぐ。"""
+        n, m = len(grid), len(grid[0])
+        me = bpy.data.meshes.new("skin")
+        me.from_pydata([Vector(q) * MM for row in grid for q in row], [],
+                       [(a * m + b, (a + 1) % n * m + b, (a + 1) % n * m + b + 1, a * m + b + 1) for a in range(n if loop else n - 1) for b in range(m - 1)])
+        me.update()
+        me.shade_smooth()
+        ob = bpy.data.objects.new("skin", me)
+        ob.location = Vector(at) * MM
+        bpy.context.collection.objects.link(ob)
+        return self._own(ob, mat, dz)
+
+    def joint(self, x, y, z, r1, r0, h, dz=0, down=False, half=False):
+        """穴のはんだ。r0 が 0 なら線のない状態(浅い山)、それ以外は半径 r0 の線へ這い上がる、すそ広がりの形。"""
+        ts = [pi / 2 * n / 12 for n in range(13)]
+        prof = [(r1 - (r1 - r0) * sin(t), h * (1 - cos(t))) for t in ts] if r0 else [(r1 * cos(t), h * sin(t) ** 1.6) for t in ts]
+        k = -1 if down else 1
+        turns = [pi * n / 24 for n in range(25)] if half else [2 * pi * n / 48 for n in range(48)]
+        return self.skin([[(r * cos(a), r * sin(a), k * w) for r, w in prof] for a in turns], (x, y, z), "tin", dz, not half)
 
     def probe(self, tip, away, mat):
         """テスターの棒。tip に先端を当て、away の向きへ伸ばす。"""
@@ -487,7 +509,7 @@ class Group:
                 s = 1 if u > 0 else -1
                 self.solid(box(u - .25, v - .2, u + .25, v + .2), bot - 1.2, top + .7, "steel", dz=dz, bevel=.04)
                 self.solid(box(*sorted((s * 4.9, u))[:1], v - .2, max(s * 4.9, u), v + .2), bot - 1.35, bot - 1.1, "steel", dz=dz)
-                self.blob(*at(u, v), top, .58, .45, dz)
+                self.joint(*at(u, v), top, .6, .24, .6, dz)
         self.blob(*at(8.5, 4.9), bot, .55, -.35, dz, 1.75)   # JP1 の 1-2 をつないだはんだ
         # レンズ LM18。四角い外枠の内側に、大小 2 個のレンズがある
         z = top + dz
@@ -503,7 +525,7 @@ class Group:
         for i in range(6):
             px, py = at(-10.25, 6.35 - 2.54 * i)
             if wires:
-                self.blob(px, py, top, .75, .6, dz)
+                self.joint(px, py, top, .82, .3, .85, dz)
                 self.cyl(px, py, .25, bot - .8, top + 1, "steel", dz)
                 if loose:
                     self.cyl(px, py - 2.9, 1.12, 8.4, 8.6, "mark", dz)
