@@ -16,11 +16,11 @@ from pathlib import Path
 import bpy
 import numpy as np
 from bpy_extras.object_utils import world_to_camera_view
-from mathutils import Vector
-from PIL import Image, ImageDraw, ImageFont
+from mathutils import Matrix, Vector
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 sys.path.insert(0, str(Path(__file__).parent))
-from parts import MM, PCB_BOT, PCB_TOP, Group, material, rect  # noqa: E402
+from parts import LEG_PIN, LEG_PIN_Y, MM, PCB_BOT, PCB_TOP, Group, circle, material, rect  # noqa: E402
 from render import BG, FONTS, INK, OUT, annotate, setup, shoot  # noqa: E402
 
 SIZE = (880, 550)
@@ -67,52 +67,128 @@ def ease(n):
 
 
 # ---- 場面。最初に dict(view, focus) を返し、以後は 1 コマごとに (表示時間 ms, 見出し, 結果, ラベル) を返す ---------------------
+class Tent:
+    """片手分を脚で立てる。角度は脚の設計値(内側が 14.4° 上がり、脚は後ろ 116°、前 107° まで開く)。"""
+    OPEN = {"back": 116.03, "front": -106.89}
+
+    def __init__(self, g, x):
+        self.g, self.x, self.sign = g, x, -1 if g.side == "left" else 1
+        self.cx = sum(p[0] for p in g.d["outline"]) / len(g.d["outline"])
+        self.edge = -12 if g.side == "left" else 98                  # 机に付いたままの、外側の底の縁
+        n = len(g.objects)
+        g.legs()
+        self.legs = {"back": [g.objects[n]], "front": [g.objects[n + 2]]}
+        for which, y in (("back", 11.6), ("front", -77.2)):          # 脚の先のシリコンの足。開いた位置で作る
+            foot = g.solid(circle(0, 0, 2.5), 0, 2, "black", bevel=.2)
+            open_at = self.tilt(1).inverted() @ Matrix.Translation(Vector((self.edge - self.sign * 109.3, y, 0)) * MM)
+            foot.matrix_basis = self.swing(which, 1).inverted() @ open_at
+            self.legs[which].append(foot)
+        self.home = {o: o.matrix_basis.copy() for obs in self.legs.values() for o in obs}
+
+    def tilt(self, k):
+        c = Matrix.Translation(Vector((self.edge, 0, 0)) * MM)
+        return c @ Matrix.Rotation(radians(14.4 * self.sign * k), 4, "Y") @ c.inverted()
+
+    def swing(self, which, k):
+        x, z = LEG_PIN[self.g.side]
+        c = Matrix.Translation(Vector((x, LEG_PIN_Y[which], z)) * MM)
+        return c @ Matrix.Rotation(radians(self.OPEN[which] * k), 4, "X") @ c.inverted()
+
+    def set(self, t, q=0.0, spin=0.0):
+        """t: 0 で平置き、1 で脚で立つ。q: 1 で左右を底面どうしで重ねる(右が裏返って左の下に入る)。spin: 重ねたときの向き(度)。"""
+        k, leg = smooth(t), smooth((t - .15) / .6)
+        for which, obs in self.legs.items():
+            for o in obs:
+                o.matrix_basis = self.swing(which, leg) @ self.home[o]
+        flip, slide, snap = smooth((q - .12) / .4), smooth((q - .44) / .38), min(max((q - .82) / .18, 0), 1) ** 3
+        at = lambda *v: Matrix.Translation(Vector(v) * MM)
+        turn_z = lambda a: Matrix.Rotation(radians(a), 4, "Z")
+        gap = 15 * smooth(q / .3) * (1 - snap) * -self.sign          # 磁石で吸い付くまでのすき間。左が上、右が下
+        apart = 1 - slide
+        self.g.root.matrix_world = (
+            at(0, 0, 80 * smooth(q / .25) + 34 * sin(pi * k)) @ turn_z(spin * slide) @ Matrix.Rotation(radians(10 * slide), 4, "X")
+            @ at((self.x + self.sign * 5 * k) * apart, 0, gap) @ turn_z(8 * self.sign * k) @ at((42.5 - self.cx) * apart, 0, 0)
+            @ Matrix.Rotation(pi * flip if self.sign > 0 else 0, 4, "Y") @ at(-42.5, 42, 0) @ self.tilt(k))
+
+
+def smooth(t):
+    t = min(max(t, 0), 1)
+    return t * t * (3 - 2 * t)
+
+
 @clip("00-hero")
 def hero():
-    """完成した姿から部品が上へ外れ、空のケースから組み上がる。"""
-    fall, moves = 190, []                      # moves: (部品, 動き始めるコマ, かかるコマ数)
-    add = lambda g, start, build, n=9: moves.append((Part(g, build), start, n))
-    sides = [Group("left"), Group("right")]
-    for g, x in zip(sides, (-70, 70)):
+    """脚で立てた完成姿から部品が上へ外れ、空のケースから組み上がる。左右が磁石で重なり、離れて、また脚で立つ。"""
+    fall, moves, tents = 190, [], []           # moves: (部品, 動き始める時刻, かかる時間)
+    add = lambda g, start, build, n=11: moves.append((Part(g, build), start, n))
+    for g, x in ((Group("left"), -70), (Group("right"), 70)):
         left = g.side == "left"
-        cx = sum(p[0] for p in g.d["outline"]) / len(g.d["outline"])
+        tent = Tent(g, x)
+        tents.append(tent)
         g.stl(f"{g.side}_bottom_case", "case"); g.inserts(); g.knob()
         add(g, 0, g.battery)
         if not left:
-            add(g, 2, g.sensor)
-            add(g, 5, g.holder)
-        add(g, 8, lambda: (g.pcb(), g.xiao()))
+            add(g, 3, g.sensor)
+            add(g, 7, g.holder)
+        add(g, 11, lambda: (g.pcb(), g.xiao()))
         if left:
-            add(g, 12, g.encoder)
-        add(g, 15, lambda: g.stl("left_top_plate_encoder14" if left else "right_top_plate", "plate"))
-        add(g, 19, g.plate_screws, 7)
+            add(g, 16, g.encoder)
+        add(g, 20, lambda: g.stl("left_top_plate_encoder14" if left else "right_top_plate", "plate"))
+        add(g, 25, g.plate_screws, 9)
         for k in g.d["keys"]:                  # 中央から外側へ、奥から手前へ順に入る
-            wait = round((abs(k["x"] - cx + x) - 15) / 12 + (3 - k["y"]) / 22)
-            add(g, 22 + wait, lambda k=k: g.switch(k), 8)
-            add(g, 32 + wait, lambda k=k: g.keys(None, 0, only={k["ref"]}), 8)
-    add(sides[1], 50, sides[1].trackball, 9)
-    for g, x in zip(sides, (-70, 70)):         # 部品は原点で作り、最後に並べる
-        g.place(x)
-    yield dict(view=(-90, 48), size=(1000, 560), rich=True)
+            wait = ((abs(k["x"] - tent.cx + x) - 15) / 12 + (3 - k["y"]) / 22) * 1.25
+            add(g, 29 + wait, lambda: g.switch(k), 10)
+            add(g, 41 + wait, lambda: g.keys(None, 0, only={k["ref"]}), 10)
+        if not left:
+            add(g, 63, g.trackball)
+        tent.set(0)
+    yield dict(view=(-90, 48), size=(920, 520), rich=True)
+    cam = bpy.context.scene.camera
+    away = cam.rotation_euler.to_matrix() @ Vector((0, 0, 1))
+    far = (cam.location.z - .8) / away.z       # 机の少し上の点を見る
+    look = cam.location - away * far
 
-    def pose(f):
+    def pose(f, t=0.0, q=0.0, spin=0.0, low=None):
+        """f は組み立ての時刻。t, q, spin は Tent.set と同じ。low はカメラの低さ(0 で真上寄り、1 で斜め前)。"""
         for part, start, n in moves:
             k = min(max((f - start) / n, 0), 1)
             z = fall * (1 - k) ** 3
             part.move(0, 0, z).show(k > 0)
             for o in part.obs:                 # 高い所にある間は影を落とさない。床が毎コマ変わると、GIF が重くなり跡も残る
                 o.visible_shadow = o.visible_diffuse = z < 12
-    end = max(start + n for _, start, n in moves)
-    pose(end)
+        for tent in tents:
+            tent.set(t, q, spin)
+        c, near = smooth(t if low is None else low), smooth((q - .5) / .45)
+        az, el = radians(-90 + 11 * c), radians(48 - 22 * c)
+        d = Vector((cos(el) * cos(az), cos(el) * sin(az), sin(el)))
+        cam.rotation_euler = d.to_track_quat("Z", "Y").to_euler()
+        cam.location = look + Vector((0, 0, 1.5 * c + 6.2 * smooth(q / .25) - .8 * near)) + d * far * (1 + .1 * c + .16 * smooth(q / .3) - .42 * near)
+    end = round(max(start + n for _, start, n in moves))
+    pose(end, 1)
     yield 2600, ""
-    for f in range(end - 2, 0, -2):
-        pose(f)
-        yield 40, ""
-    pose(0)
-    yield 500, ""
-    for f in range(1, end):
-        pose(f)
+    for i in range(1, 11):
+        pose(end, 1 - i / 10)
         yield 60, ""
+    for f in range(end - 3, 0, -3):
+        pose(f)
+        yield 50, ""
+    pose(0)
+    yield 600, ""
+    for f in range(1, end + 1):
+        pose(f)
+        yield 70, ""
+    yield 500, ""
+    for i in range(1, 25):                     # 右が裏返り、左の底に吸い付く
+        pose(end, 0, i / 24, -28, i / 16)
+        yield 70, ""
+    yield 500, ""
+    for i in range(1, 15):                     # 重ねたまま回して見せる
+        pose(end, 0, 1, -28 + 56 * smooth(i / 14), 1)
+        yield 70, ""
+    yield 300, ""
+    for i in range(1, 27):                     # 離れて、脚を開きながら下りる
+        pose(end, (i / 26 - .55) / .45, 1 - i / 26, 28, 1)
+        yield 70, ""
 
 
 @clip("06-xiao")
@@ -399,14 +475,24 @@ def rich_palette(kept):
     return Image.fromarray(rows[None]).quantize(255, method=Image.Quantize.MEDIANCUT, kmeans=4)
 
 
+def drifted(d):
+    """1 画素ずつでは小さくても、周りとまとめて見ると明るさが変わっている所。影が動いた跡を床に残さないために使う。"""
+    mean = Image.fromarray((d.mean(axis=2) * 8 + 128).clip(0, 255).astype(np.uint8)).filter(ImageFilter.BoxBlur(5))
+    return np.abs(np.asarray(mean).astype(np.int16) - 128)[..., None] >= 10
+
+
 def save(path, frames, times, rich=False):
     """ほとんど変わらない画素は前のコマの色を使い、容量を減らす。"""
+    if rich:                                   # 大きめに描いて縮め、輪郭を滑らかにする
+        frames = [f.resize((760, 760 * f.height // f.width // 2 * 2), Image.Resampling.LANCZOS) for f in frames]
     kept = [np.asarray(frames[0]).astype(np.int16)]
     for f in frames[1:]:
         f = np.asarray(f).astype(np.int16)
         same = np.abs(f - kept[-1]).max(axis=2, keepdims=True) < 5
+        if rich:
+            same &= ~drifted(f - kept[-1])
         kept.append(np.where(same, kept[-1], f))
-    grain = np.random.default_rng(1).uniform(*((-2, 2) if rich else (-4, 4)), kept[0].shape[:2])[..., None]      # 全コマ共通の粒で、色の縞を目立たなくする
+    grain = np.random.default_rng(1).uniform(*((-1, 1) if rich else (-4, 4)), kept[0].shape[:2])[..., None]      # 全コマ共通の粒で、色の縞を目立たなくする
     imgs = [Image.fromarray(np.clip(k + grain, 0, 255).astype(np.uint8)) for k in kept]
     w, h = imgs[0].size
     pick = imgs[:: max(1, len(imgs) // 8)]
@@ -445,7 +531,8 @@ def main():
         tmp, frames, times, done = args.out / f"_{name}.png", [], [], {}
         for ms, text, *rest in run:
             result, labels = (*rest, None, None)[:2]
-            state = hash(tuple((o.hide_render, *o.location, *o.scale, o.data.materials[0].name if o.data and o.data.materials else "") for o in s.objects if o.type in ("MESH", "CURVE")))
+            bpy.context.view_layer.update()
+            state = hash(tuple((o.hide_render, *(v for row in o.matrix_world for v in row), o.data.materials[0].name if getattr(o.data, "materials", None) else "") for o in s.objects if o.type in ("MESH", "CURVE", "CAMERA")))
             if state not in done:              # 部品の配置が同じコマは描き直さない
                 s.render.filepath = str(tmp.resolve())
                 bpy.ops.render.render(write_still=True)
