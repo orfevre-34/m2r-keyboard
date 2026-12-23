@@ -77,7 +77,8 @@ def solder():
     board = Part(g, g.xiao)
     tape = Part(g, g.tape).show(False)
     order = [(-1, 0), (1, 6), *((s, i) for s in (-1, 1) for i in range(7) if (s, i) not in ((-1, 0), (1, 6)))]
-    joints = {k: Part(g, lambda k=k: g.solder([k])).show(False) for k in order}
+    small = (-1, 1.5)                         # D12
+    joints = {k: Part(g, lambda k=k: g.solder([k])).show(False) for k in [*order, small]}
     iron = {s: Part(g, lambda s=s: g.probe(spot(s, 0), (s, -.25, .8), "accent")).show(False) for s in (-1, 1)}
     g.place(about=x)
     yield dict(view=(-80, 50), focus=(g.point(x, y + 2, 11), 50))
@@ -111,10 +112,17 @@ def solder():
         at(*key)
         joints[key].grow(1)
         yield 330, t
+    t = "6. 間の小さい端子 D12 も付ける"
+    for lift in (6, 3, 0):
+        at(*small, lift)
+        yield 130, t
+    for k in (.5, 1):
+        joints[small].grow(k)
+        yield 250, t
     for q in iron.values():
         q.show(False)
-    yield 500, t
-    t = "6. テープを剥がして完成"
+    yield 1500, t
+    t = "7. テープを剥がして完成"
     for k in ease(5):
         tape.move(0, -6 * k, 16 * k)
         yield 90, t
@@ -136,7 +144,7 @@ def joint():
     g.place(about=x)
     yield dict(view=(-142, 34), focus=(g.point(x - 8.8, yy, PCB_TOP + .5), 7))
     t = "1. 端子とパッドの両方にこてを当てて温める"
-    names = [("XIAO の端子", g.point(x - 8.0, yy, PCB_TOP + 1.33)), ("基板のパッド", g.point(x - 9.2, yy, PCB_TOP + .05))]
+    names = [("XIAO の端子", g.point(x - 8.33, yy, PCB_TOP + 1.33)), ("基板のパッド", g.point(x - 9.2, yy, PCB_TOP + .05))]
     yield 1300, t, None, names
     for k in (3, 1.5, 0):
         iron.move(-k, .75 * k, k)
@@ -167,10 +175,10 @@ def test():
     p = g.part("xiao")
     x, y = p["x"], p["y"]
     yy = y + 7.62 - 2.54 * 3
-    top = (x - 7.7, yy, 12.45)
+    top = (x - 8.33, yy, 12.43)
     red = Part(g, lambda: g.probe(top, (.35, .5, 1), "red"))
     pad = Part(g, lambda: g.probe((x - 9.25, yy, 11.2), (-1, -.45, .8), "black"))
-    near = Part(g, lambda: g.probe((x - 7.7, yy - 2.54, 12.45), (-1, -.75, .6), "black")).show(False)
+    near = Part(g, lambda: g.probe((x - 8.4, yy - 1.27, 12.43), (-1, -.75, .6), "black")).show(False)
     g.place(about=x)
     yield dict(view=(-118, 46), focus=(g.point(x - 7.5, yy, 13.5), 32))
     names = [("XIAO の端子", g.point(*top)), ("基板のパッド", g.point(x - 9.25, yy, 11.2))]
@@ -182,7 +190,7 @@ def test():
     yield 700, t, None, names
     yield 2300, t, "鳴れば OK", names
     pad.show(False)
-    names = [("XIAO の端子", g.point(*top)), ("隣の端子", g.point(x - 7.7, yy - 2.54, 12.45))]
+    names = [("XIAO の端子", g.point(*top)), ("隣の小さい端子", g.point(x - 8.4, yy - 1.27, 12.43))]
     t = "確認 2:隣り合う端子どうし"
     for k in (1, .6, .25):
         near.move(-6 * k, -5 * k, 4 * k)

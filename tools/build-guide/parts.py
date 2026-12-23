@@ -13,7 +13,7 @@ SENSOR = json.loads((Path(__file__).parent / "sensor_board.json").read_text())
 MM = 0.1                       # 1 mm = 0.1 Blender 単位
 
 PCB_BOT, PCB_TOP, PLATE_TOP = 9.5, 11.1, 13.3
-NOTCH = .5                     # XIAO の端子にある半円の切り欠きの半径
+NOTCH = .3                     # XIAO の端子にある半円の切り欠きの半径
 CUP_DROP = -2.04               # ボール受けの STL は 2.04mm 浮いた位置にあるので、台座に載る高さまで下げる
 BALL = (51.0, -62.5, 24.2 + CUP_DROP)
 SUPPORT_BALLS = [(13.009, 0, 3.608), (-4.0, 9.2, -9.033), (-4.0, -9.2, -9.033)]
@@ -29,7 +29,7 @@ COLORS = {               # 色(sRGB)、金属、粗さ
     "gold": ("#e2b54a", 1, .3), "brass": ("#d3a13c", 1, .32), "steel": ("#c6cacd", 1, .28), "dark": ("#24282b", 0, .5),
     "black": ("#111315", 0, .4), "white": ("#f7f6f2", 0, .45), "ball": ("#8d9296", 0, .2), "kapton": ("#d9860f", 0, .16), "ceramic": ("#ffffff", 0, .15),
     "tin": ("#d3d6d8", 1, .2), "molten": ("#e8a35c", 1, .15), "foil": ("#b9bdc0", .75, .36), "tape": ("#d58a16", 0, .35), "red": ("#d1322e", 0, .4), "mark": ("#fffdf5", 0, .5),
-    "accent": ("#2563eb", 0, .5), "socket": ("#33383c", 0, .5), "stem": ("#8f7fd1", 0, .45), "lens": ("#f4fafc", 0, .03), "purple": ("#7c3aed", 0, .45), "green": ("#1f9d55", 0, .45), "yellow": ("#e8b90c", 0, .45),
+    "accent": ("#2563eb", 0, .5), "socket": ("#33383c", 0, .5), "stem": ("#8f7fd1", 0, .45), "lens": ("#f4fafc", 0, .03), "xmask": ("#15171a", 0, .26), "fr4": ("#4a3f30", 0, .6), "pad": ("#e6bd86", 1, .3), "label": ("#f4f4f8", 0, .4), "ink": ("#26272b", 0, .5), "chip": ("#1d62b4", 0, .22), "led": ("#4b3b30", 0, .2), "usb": ("#c9cbcc", 1, .24), "purple": ("#7c3aed", 0, .45), "green": ("#1f9d55", 0, .45), "yellow": ("#e8b90c", 0, .45),
 }
 
 
@@ -255,31 +255,122 @@ class Group:
                 self.solid(rect(x - 2.65 + i, y + 1.5, x - 2.35 + i, y + 2.7), PCB_BOT - .4, PCB_BOT - .04, "steel", dz=dz)
 
     def xiao(self, dz=0):
+        """XIAO nRF52840 Plus。寸法と部品の位置は、Seeed が公開している基板データ・3D モデル・写真から測った。"""
         p = self.part("xiao")
         x, y, z = p["x"], p["y"], PCB_TOP + .08 + dz
-        r, w, h = 2, 8.9, 10.5
-        rows = [y + 7.62 - 2.54 * i for i in range(7)]
+        t, w, h, r = z + 1.2, 8.9, 10.49, 1.91         # t は基板の上面
+        box = lambda u, v, a, b, z0, z1, mat, **k: self.solid(rect(x + u - a / 2, y + v - b / 2, x + u + a / 2, y + v + b / 2), z0, z1, mat, **k)
+        rounded = lambda u, v, a, b, q: [(x + u + sx * (a / 2 - q) + q * cos(k), y + v + sy * (b / 2 - q) + q * sin(k)) for sx, sy, a0 in ((1, 1, 0), (-1, 1, 90), (-1, -1, 180), (1, -1, 270))
+                                         for k in (radians(a0 + 15 * n) for n in range(7))]
         arc = lambda q, a0, a1, n=12: [(q * cos(radians(a0 + (a1 - a0) * i / n)), q * sin(radians(a0 + (a1 - a0) * i / n))) for i in range(n + 1)]
-        corner = lambda sx, sy, a0: [(x + sx * (w - r) + u, y + sy * (h - r) + v) for u, v in arc(r, a0, a0 + 90, 6)]
-        # 両脇の端子は、縁に半円の切り欠きがある
+        corner = lambda sx, sy, a0: [(x + sx * (w - r) + u, y + sy * (h - r) + v) for u, v in arc(r, a0, a0 + 90, 8)]
         cut = lambda s, yy, q: [(x + s * (w - u), yy + v) for u, v in arc(q, 90, -90)]
-        body = [*corner(1, 1, 0), *corner(-1, 1, 90), *(q for yy in rows for q in cut(-1, yy, NOTCH)), *corner(-1, -1, 180), *corner(1, -1, 270),
-                *(q for yy in rows[::-1] for q in cut(1, yy, NOTCH)[::-1])]
-        self.solid(body, z, z + 1.2, "dark")
-        for u in (-.99, 1.01):                          # 裏の電池端子
-            self.solid(rect(x + u - .6, y - 6.7, x + u + .6, y - 4.3), z - .03, z, "gold")
-        for yy in rows:
-            for s in (-1, 1):
-                pad = [(x + s * w, yy - .8), *((x + s * (w - .9 - u), yy + v) for u, v in arc(.8, -90, 90)), (x + s * w, yy + .8), *cut(s, yy, NOTCH)]
-                for a in (z - .03, z + 1.2):
-                    self.solid(pad, a, a + .03, "gold")
-                self.solid([*cut(s, yy, NOTCH), *cut(s, yy, NOTCH - .04)[::-1]], z - .03, z + 1.23, "gold")
-        self.solid(rect(x - 5.6, y - 5.4, x + 5.6, y + 3.4), z + 1.2, z + 3.15, "steel", bevel=.25)
-        self.solid(rect(x - 4.5, y + 4.6, x + 4.5, y + 11.9), z + 1.2, z + 4.4, "steel", bevel=1.2)
-        self.solid(rect(x - 3.6, y + 11.8, x + 3.6, y + 11.95), z + 2.1, z + 3.5, "black")
+        big = [y + 7.62 - 2.54 * i for i in range(7)]
+        small = {-1: [y + 6.35 - 2.54 * i for i in range(6)], 1: [y - 1.27 - 2.54 * i for i in range(3)]}
+        rows = {s: sorted(big + small[s], reverse=True) for s in (-1, 1)}
+        body = [*corner(1, 1, 0), *corner(-1, 1, 90), *(q for yy in rows[-1] for q in cut(-1, yy, NOTCH)), *corner(-1, -1, 180), *corner(1, -1, 270),
+                *(q for yy in rows[1][::-1] for q in cut(1, yy, NOTCH)[::-1])]
+        holes = [circle(x + s * 7.62, yy, .5) for s in (-1, 1) for yy in big]
+        for z0, z1, mat in ((z, z + .04, "xmask"), (z + .04, t - .04, "fr4"), (t - .04, t, "xmask")):
+            self.solid(body, z0, z1, mat, holes)
+        # 端子。大きい端子は丸穴つき、間の小さい端子は縁の切り欠きだけ
         for s in (-1, 1):
-            self.solid(rect(x + s * 6.1 - .9, y + 5.6, x + s * 6.1 + .9, y + 7.4), z + 1.2, z + 1.9, "white")
-        self.solid(rect(x - 4, y - 9.6, x + 4, y - 7.2), z + 1.2, z + 1.7, "white", bevel=.1)
+            for yy in rows[s]:
+                end = [(x + s * w, yy + .45), *cut(s, yy, NOTCH), (x + s * w, yy - .45)]
+                if yy in big:
+                    a = 38.7
+                    pad, hole = [*end, *((x + s * (7.62 + u), yy - v) for u, v in arc(.72, a, 360 - a, 30))], [circle(x + s * 7.62, yy, .45)]
+                else:
+                    pad, hole = [*end, *((x + s * (w - .4 - u), yy + v) for u, v in arc(.45, -90, 90))], []
+                for a in (z - .03, t):
+                    self.solid(pad, a, a + .03, "pad", hole)
+                self.solid([*cut(s, yy, NOTCH), *cut(s, yy, NOTCH - .03)[::-1]], z - .03, t + .03, "pad")
+                if hole:
+                    self.solid(circle(x + s * 7.62, yy, .5), z, t, "pad", hole)
+        # 裏の電池端子と検査用の端子
+        for u in (-1, 1):
+            box(u, -5.04, 1.02, 2.03, z - .03, z, "gold")
+            for v in (6.03, 8.57):
+                self.cyl(x + u * 1.27, y + v, .57, z - .03, z, "gold")
+        # シールド缶とラベル
+        self.solid(rounded(0, -1.77, 12.6, 10.65, .35), t, t + .35, "steel")
+        self.solid(rounded(0, -1.77, 12.4, 10.45, .4), t + .3, t + 2, "steel", bevel=.16)
+        self.solid(rounded(.1, -1.75, 11.7, 9.8, .5), t + 2, t + 2.04, "label")
+        top = t + 2.045
+        self.print("seeed studio", x + .1, y + 1.45, top, 10.4, "ink", .012)
+        self.print("Model: XIAO-nRF52840-Plus", x - .3, y + .05, top, 9.4, "ink")
+        self.print("FCC ID: Z4T-XIAO52840P", x - .9, y - .85, top, 8.2, "ink")
+        band = lambda u, v, q, a0=48, a1=312: self.solid([(x + u + m * cos(radians(k)), y + v + m * sin(radians(k))) for m, ks in ((q, range(a0, a1 + 1, 8)), (q - .19, range(a1, a0 - 1, -8))) for k in ks], top, top + .02, "ink")
+        mark = lambda u, v, a, b: box(u, v, a, b, top, top + .02, "ink")
+        mark(-4.35, -3.95, .19, 1.7); mark(-3.95, -3.2, .8, .19); mark(-4.05, -3.95, .6, .19)
+        band(-2.95, -3.95, .88); band(-2.85, -3.95, .48)
+        band(-.45, -3.95, .85); band(.95, -3.95, .85); mark(.75, -3.95, .75, .19)
+        seg = lambda a, b, q=.05: self.solid([(x + c[0] + m * (b[1] - a[1]) / ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** .5 * q, y + c[1] - m * (b[0] - a[0]) / ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** .5 * q)
+                                               for c, m in ((a, 1), (b, 1), (b, -1), (a, -1))], top, top + .02, "ink")
+        for a, b in (((2.8, -2.7), (5.1, -5.4)), ((5.1, -2.7), (2.8, -5.4)), ((3.3, -3.1), (3.5, -5)), ((4.6, -3.1), (4.4, -5)), ((3.5, -5), (4.4, -5)), ((3.2, -3.1), (4.7, -3.1)), ((3.4, -2.85), (4.5, -2.85))):
+            seg(a, b)
+        mark(3.95, -5.75, 2.3, .32)
+        # USB Type-C。筒の中に舌が見える
+        shell = lambda a, b, q: [(sx * (a / 2 - q) + q * cos(k), sy * (b / 2 - q) + q * sin(k)) for sx, sy, a0 in ((1, 1, 0), (-1, 1, 90), (-1, -1, 180), (1, -1, 270)) for k in (radians(a0 + 10 * n) for n in range(10))]
+        mid, usb = t + 1.61, t + 3.21
+        self.along(shell(8.94, 3.2, 1.2), 4.75, 12.05, "usb", (x, y, mid), [shell(8.34, 2.6, .95)])
+        self.along(shell(8.34, 2.6, .95), 4.8, 6.6, "black", (x, y, mid))
+        self.along(shell(8.8, 3.06, 1.15), 4.72, 4.95, "usb", (x, y, mid))
+        box(0, 4.75, 7.4, .12, t, t + .75, "black")
+        self.along(shell(6.7, .7, .2), 6.5, 11.4, "black", (x, y, mid))
+        for i in range(12):
+            for k in (-1, 1):
+                box(-2.75 + .5 * i, 9.6, .25, 3, mid + k * .35 - .02, mid + k * .35 + .02, "gold")
+        for s in (-1, 1):
+            box(s * 1.85, 7.3, .85, .62, usb - .02, usb + .008, "black")
+            box(s * 1.85, 7.3, .34, .56, usb - .02, usb + .03, "usb", bevel=.02)
+            box(s * 1.75, 5.95, 1.85, .5, usb - .02, usb + .008, "black")
+            box(s * 2.48, 5.25, .4, 1.02, usb - .02, usb + .008, "black")
+            for v in (5.19, 9.39):
+                self.solid(rounded(s * 4.45, v, .95, 1.8, .45), t, t + .1, "tin", bevel=.04)
+                box(s * 4.42, v, .3, 1.1, t, t + 1.3, "usb")
+        for u, a in [(k * s, .5) for k in (2.4, 3.2) for s in (-1, 1)] + [(-1.75 + .5 * i, .24) for i in range(8)]:
+            box(u, 4.42, a, .85, t, t + .16, "tin", bevel=.04)
+        # リセットボタン、LED、アンテナなど
+        box(-5.72, 8.57, 1.75, 2.75, t, t + .55, "black", bevel=.06)
+        self.solid([(x - 5.72 + u, y + 8.57 + v) for u, v in ((.35, 1.15), (.72, .75), (.72, -.75), (.35, -1.15), (-.35, -1.15), (-.72, -.75), (-.72, .75), (-.35, 1.15))], t + .5, t + .72, "steel", bevel=.05)
+        self.cyl(x - 5.72, y + 8.57, .42, t + .7, t + .98, "socket", bevel=.08)
+        for u in (-.38, .38):
+            for v in (-1.5, 1.5):
+                box(-5.72 + u, 8.57 + v, .5, .35, t, t + .14, "tin", bevel=.03)
+        box(5.75, 7.75, 1.15, 1.15, t, t + .5, "led", bevel=.05)
+        chips = [(5.71, 9.78, 1.05, .52, .4, "white"), (-5.13, -9.41, 1.35, .6, .5, "smd"), (1.77, -7.85, .55, .32, .25, "smd"), (-1.7, -9.4, 3.9, 1.6, .95, "chip")]
+        for u, v, a, b, c, mat in chips:
+            q = a * .16
+            box(u, v, a - 2 * q, b, t, t + c, mat, bevel=.03)
+            for s in (-1, 1):
+                box(u + s * (a - q) / 2, v, q, b, t, t + c * .97, "tin", bevel=.03)
+        box(-1.2, -9.4, .6, .8, t + .95, t + .97, "white"); box(-1.2, -9.4, .34, .5, t + .96, t + .98, "chip")
+        box(-1.68, -9.4, .14, .8, t + .95, t + .97, "white"); box(-.65, -9.4, .3, .3, t + .95, t + .97, "white")
+        for u in (3.42, 5.71):
+            for v in (-8.06, -8.95, -9.84):
+                box(u, v, 1.02, .55, t, t + .15, "tin", bevel=.07)
+        for body, u, v, a in (("RST", -5.72, 5.7, 1.9), ("USR", 5.75, 5.95, 1.9), ("CH", 5.75, 8.88, .9)):
+            self.print(body, x + u, y + v, t, a, "mark", .01, 90)
+
+    def print(self, body, x, y, z, width, mat, bold=0.0, turn_z=0):
+        """面に印刷した文字。幅が width mm になるように大きさを合わせる。"""
+        cu = bpy.data.curves.new("print", "FONT")
+        cu.body, cu.size, cu.offset, cu.extrude = body, .1, bold * MM, .008 * MM
+        cu.align_x, cu.align_y = "CENTER", "CENTER"
+        ob = bpy.data.objects.new("print", cu)
+        bpy.context.collection.objects.link(ob)
+        bpy.context.view_layer.update()
+        cu.size *= width * MM / ob.dimensions.x
+        ob.location, ob.rotation_euler.z = Vector((x, y, z)) * MM, radians(turn_z)
+        return self._own(ob, mat)
+
+    def along(self, profile, y0, y1, mat, at, holes=()):
+        """左右と高さで描いた輪郭 (x, z) を、奥行き方向に y0 から y1 まで押し出す。at は原点の位置。"""
+        ob = self.solid(profile, 0, y1 - y0, mat, holes)
+        turn_y = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
+        ob.matrix_world = Matrix.Translation((Vector(at) + Vector((0, (y0 + y1) / 2, 0))) * MM) @ turn_y
+        return ob
 
     def across(self, profile, x0, x1, mat, at, bevel=0.0):
         """奥行きと高さで描いた輪郭 (y, z) を、左右方向に x0 から x1 まで押し出す。at は原点の位置。"""
@@ -369,11 +460,11 @@ class Group:
     def tape(self, dz=0):
         """XIAO を仮止めするカプトンテープ。両脇の端子は隠さない。"""
         p = self.part("xiao")
-        top = [(-19, 11.2), (-11, 11.25), (-10.2, 13.0), (-6, 13.0), (-5.3, 14.4), (2.8, 14.4)]
+        top = [(-19, 11.2), (-11.3, 11.25), (-10.4, 13.45), (-8, 13.45), (-7.2, 14.46), (3.3, 14.46)]
         self.across([*top, *((u, v + .12) for u, v in reversed(top))], -5, 5, "kapton", (p["x"], p["y"], dz))
 
     def solder(self, spots):
-        """XIAO の端子のはんだ。基板のパッドから端子の側面へ這い上がり、上面にも薄く回る。spots は (左右 -1/1, 上から何番目)。"""
+        """XIAO の端子のはんだ。基板のパッドから端子の側面へ這い上がり、上面にも薄く回る。spots は (左右 -1/1, 上から何番目)。.5 番目は間の小さい端子。"""
         p = self.part("xiao")
         for s, i in spots:
             grid = []
@@ -381,10 +472,10 @@ class Group:
                 t = pi / 2 * a / 12
                 v = sin(t)
                 pad = .31 * max(1 - v ** 6, 0) ** .5      # 基板のパッドの縁
-                row = [(-q * cos(t), q * v, 1.262 + w * cos(t) ** .5) for q, w in ((NOTCH + .2, 0), (NOTCH + .15, .025), (NOTCH + .06, .035), (NOTCH - .02, .02), (NOTCH - .06, 0))]
+                row = [(-q * cos(t), q * v, 1.262 + w * cos(t) ** .5) for q, w in ((NOTCH + .13, 0), (NOTCH + .1, .02), (NOTCH + .05, .03), (NOTCH - .02, .02), (NOTCH - .06, 0))]
                 for n in range(1, 17):                   # 切り欠きの壁から、パッドの縁へなだらかに下りる
                     m = (n / 16) ** 2.2
-                    row.append((-(NOTCH - .06) * cos(t) * (1 - m) + pad * m, (NOTCH - .06 + .04 * m) * v, 1.26 * (1 - n / 16)))
+                    row.append((-(NOTCH - .06) * cos(t) * (1 - m) + pad * m, (NOTCH - .06 + .2 * m) * v, 1.26 * (1 - n / 16)))
                 grid.append([(s * u, vv, w) for u, vv, w in row])
             self.skin(grid, (p["x"] + s * 8.9, p["y"] + 7.62 - 2.54 * i, PCB_TOP + .05), "tin")
 

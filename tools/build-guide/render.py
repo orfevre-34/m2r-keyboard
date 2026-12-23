@@ -21,7 +21,7 @@ from mathutils import Vector
 from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).parent))
-from parts import BALL, MM, ROOT, Group  # noqa: E402
+from parts import BALL, MM, PCB_TOP, ROOT, Group  # noqa: E402
 
 OUT = ROOT / "docs/build-guide/images"
 BG, INK, ACCENT = "#f1f0eb", "#17282f", "#2563eb"
@@ -98,6 +98,19 @@ def sockets():
     return dict(view=(-90, 66), size=(1600, 800), zoom=.68, labels=[
         ("電池コネクタ J1", at(b, "battery_connector")), ("センサーコネクタ J2", at(b, "sensor_connector")), ("電源スイッチ SW1", at(b, "power_switch")),
         ("ソケット 42 個", a.point(5, -8.2, 7.7)), ("電池コネクタ J1", at(a, "battery_connector")), ("電源スイッチ SW1", at(a, "power_switch"))])
+
+
+@scene("06e", "xiao-small-pads")
+def small_pads():
+    g = Group("right")
+    g.pcb(); g.xiao()
+    p = g.part("xiao")
+    x, y = p["x"], p["y"]
+    g.solder([(s, i) for s in (-1, 1) for i in range(7)] + [(-1, i) for i in (.5, 1.5, 2.5)])
+    g.place(about=x)
+    at = lambda i: g.point(x - 8.95, y + 7.62 - 2.54 * i, PCB_TOP + 1.2)
+    return dict(view=(-104, 52), size=(1600, 1000), focus=(g.point(x - 3, y + .5, 12), 40),
+                labels=[("D11: 右だけ", at(.5)), ("D12: 左右とも", at(1.5)), ("D13: 右だけ", at(2.5))])
 
 
 @scene("07", "encoder")
