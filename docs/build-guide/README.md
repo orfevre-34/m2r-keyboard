@@ -148,7 +148,7 @@ USB を奥にして見たとき、**左の縁**に並ぶ小さい端子のうち
 
 ケースに入れる前に、ここで不良を見つけます。
 
-1. [最新の Release](https://github.com/orfevre-34/m2r-keyboard/releases/latest) から `m2r_left.uf2` と `m2r_right.uf2` を取る
+1. [最新の Release](https://github.com/orfevre-34/m2r-keyboard/releases/latest) から `m2r_left.uf2` と `m2r_right.uf2` をダウンロードする
 2. 左を USB でつなぎ、XIAO のリセットボタンを素早く 2 回押す
 3. 新しいドライブが現れる(中に `INFO_UF2.TXT` がある)。そこに `m2r_left.uf2` をコピーする。書き込みが終わると、ドライブは自動で消える
 4. 右も同じようにして `m2r_right.uf2` を書き込む
@@ -261,7 +261,7 @@ M2×6 なべネジで留めます(左 5 本、右 4 本)。ノブが動くこと
 
 ### キーの割り当てを変える
 
-1. [最新の Release](https://github.com/orfevre-34/m2r-keyboard/releases/latest) から M2R Console を取って入れる。Windows は `x64-setup.exe`、macOS は `aarch64.dmg` で終わるファイル
+1. [最新の Release](https://github.com/orfevre-34/m2r-keyboard/releases/latest) から M2R Console をダウンロードしてインストールする。Windows は `x64-setup.exe`、macOS は `aarch64.dmg` で終わるファイル
 2. M2R を PC につないだまま起動する
 
 できることは [M2R Console の説明](../../README.md#設定アプリapp--m2r-console)にあります。
@@ -292,7 +292,7 @@ M2×6 なべネジで留めます(左 5 本、右 4 本)。ノブが動くこと
 
 保存された接続情報を消し、組み合わせ直します。PC との接続や、本体に保存した設定も消えます。
 
-1. [最新の Release](https://github.com/orfevre-34/m2r-keyboard/releases/latest) から `settings_reset.uf2` を取る
+1. [最新の Release](https://github.com/orfevre-34/m2r-keyboard/releases/latest) から `settings_reset.uf2` をダウンロードする
 2. 手順 6 と同じ方法で、**左右の両方**に `settings_reset.uf2` を書き込む
 3. 続けて、左に `m2r_left.uf2`、右に `m2r_right.uf2` を書き込む
 4. 左右を近くに置き、両方の電源をほぼ同時に入れ直す
