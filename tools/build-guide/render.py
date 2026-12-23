@@ -100,6 +100,18 @@ def sockets():
         ("ソケット 42 個", a.point(5, -8.2, 7.7)), ("電池コネクタ J1", at(a, "battery_connector")), ("電源スイッチ SW1", at(a, "power_switch"))])
 
 
+@scene("05b", "back-closeup")
+def back_closeup():
+    g = Group("right")
+    g.pcb(); g.xiao(); g.battery_joints(); g.diodes(); g.sockets(); g.back_parts()
+    j, k = g.part("battery_connector"), next(k for k in g.d["keys"] if k["ref"] == "SW11")
+    d = next(d for d in g.d["diodes"] if d["ref"] == "D11")
+    g.place(flip=True, about=9)
+    return dict(view=(-90, 56), focus=(g.point(12, -3.5, 8), 58), labels=[
+        ("J1 の差し込み口は手前", g.point(j["x"] - 1.5, j["y"] - 4.4, 6)), ("ソケット", g.point(k["x"] + 2.5, k["y"] + 7.4, 7.7)),
+        ("ダイオードの白い線は左", g.point(d["x"] + .95, d["y"], 8.2)), ("両端の足をはんだ付け", g.point(k["x"] - 3.6, k["y"] + 5.9, 8))])
+
+
 @scene("06e", "xiao-small-pads")
 def small_pads():
     g = Group("right")

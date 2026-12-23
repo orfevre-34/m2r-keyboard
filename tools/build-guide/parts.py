@@ -3,6 +3,7 @@ import json
 from math import cos, pi, radians, sin
 from pathlib import Path
 
+import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
@@ -23,13 +24,14 @@ BATTERY = {"left": (37.9, -42.1), "right": (9.9, -42.1)}
 LEG_PIN = {"left": (94.1, 2.9), "right": (-9.1, 2.9)}
 LEG_PIN_Y = {"back": -2.03, "front": -69.2}
 
+WIDTHS = {}                    # 大きさ 1 の文字列の幅
 COLORS = {               # 色(sRGB)、金属、粗さ
     "case": ("#d9d7d0", 0, .62), "plate": ("#e6e4dd", 0, .58), "holder": ("#c3c7c9", 0, .55),
     "keycap": ("#e4e1d8", 0, .5), "keycap2": ("#5d6b75", 0, .5), "pcb": ("#1c5a43", 0, .38), "mask": ("#0b4a38", 0, .3), "mask_cu": ("#14654c", 0, .3), "smd": ("#8a6a4c", 0, .5),
     "gold": ("#e2b54a", 1, .3), "brass": ("#d3a13c", 1, .32), "steel": ("#c6cacd", 1, .28), "dark": ("#24282b", 0, .5),
     "black": ("#111315", 0, .4), "white": ("#f7f6f2", 0, .45), "ball": ("#8d9296", 0, .2), "kapton": ("#d9860f", 0, .16), "ceramic": ("#ffffff", 0, .15),
     "tin": ("#d3d6d8", 1, .2), "molten": ("#e8a35c", 1, .15), "foil": ("#b9bdc0", .75, .36), "tape": ("#d58a16", 0, .35), "red": ("#d1322e", 0, .4), "mark": ("#fffdf5", 0, .5),
-    "accent": ("#2563eb", 0, .5), "socket": ("#33383c", 0, .5), "stem": ("#8f7fd1", 0, .45), "lens": ("#f4fafc", 0, .03), "xmask": ("#15171a", 0, .26), "fr4": ("#4a3f30", 0, .6), "pad": ("#e6bd86", 1, .3), "label": ("#f4f4f8", 0, .4), "ink": ("#26272b", 0, .5), "chip": ("#1d62b4", 0, .22), "led": ("#4b3b30", 0, .2), "usb": ("#c9cbcc", 1, .24), "purple": ("#7c3aed", 0, .45), "green": ("#1f9d55", 0, .45), "yellow": ("#e8b90c", 0, .45),
+    "accent": ("#2563eb", 0, .5), "socket": ("#33383c", 0, .5), "stem": ("#8f7fd1", 0, .45), "lens": ("#f4fafc", 0, .03), "ivory": ("#eee6d2", 0, .42), "epoxy": ("#1b1c1e", 0, .42), "smoke": ("#50565b", 0, .4), "groove": ("#8e9397", 1, .4), "xmask": ("#15171a", 0, .26), "fr4": ("#4a3f30", 0, .6), "pad": ("#e6bd86", 1, .3), "label": ("#f4f4f8", 0, .4), "ink": ("#26272b", 0, .5), "chip": ("#1d62b4", 0, .22), "led": ("#4b3b30", 0, .2), "usb": ("#c9cbcc", 1, .24), "purple": ("#7c3aed", 0, .45), "green": ("#1f9d55", 0, .45), "yellow": ("#e8b90c", 0, .45),
 }
 
 
@@ -167,7 +169,7 @@ class Group:
         holes = [circle(h["x"], h["y"], h["d"] / 2, 24) for h in self.d["holes"]]
         for k in self.d["keys"]:
             for x, y, r in ((0, 0, 2.52), (-5.5, 0, .95), (5.5, 0, .95), (0, 5.9, 1.52), (5, 3.8, 1.52), (-5, -5.15, .8)):
-                holes.append(turn(circle(x, y, r, 24), k))
+                holes.append(turn(circle(x, y, r, 64), k))
         # 貫通穴 (x, y, 穴の直径, パッドの幅, 奥行き, 角の丸み)
         through = []
         for p in self.d["parts"]:
@@ -197,27 +199,84 @@ class Group:
                         yy = y + 7.62 - 2.54 * i
                         self.solid(rect(x + s * 8.26 - 1, yy - .48, x + s * 8.26 + 1, yy + .48), PCB_TOP, PCB_TOP + .05, "gold", dz=dz)
 
+    # 基板の裏に付く部品。高さ h は基板の裏面から測り、下(机の側)が正
+    def prism(self, profile, v0, v1, mat, item, dz=0, along="v", bevel=.03):
+        """輪郭 (位置, h) を横へ押し出す。along="v" は u と h の輪郭を v 方向へ、"u" は v と h の輪郭を u 方向へ。"""
+        pts = []
+        for c in (v0, v1):
+            flat = turn([(a, c) if along == "v" else (c, a) for a, _ in profile], item)
+            pts += [(x, y, PCB_BOT - h) for (x, y), (_, h) in zip(flat, profile)]
+        n = len(profile)
+        return self.poly(pts, [tuple(range(n)), tuple(range(2 * n - 1, n - 1, -1)), *((a, (a + 1) % n, n + (a + 1) % n, n + a) for a in range(n))], mat, dz, bevel)
+
+    def loft(self, levels, mat, item, dz=0, bevel=.03):
+        """高さごとの長方形 (h, u0, v0, u1, v1) をつないだ、側面に傾きのある箱。"""
+        pts = [(x, y, PCB_BOT - h) for h, *r in levels for x, y in turn(rect(*r), item)]
+        m = len(levels)
+        faces = [(0, 1, 2, 3), tuple(4 * m - 1 - a for a in range(4)), *((4 * k + a, 4 * k + (a + 1) % 4, 4 * k + 4 + (a + 1) % 4, 4 * k + 4 + a) for k in range(m - 1) for a in range(4))]
+        return self.poly(pts, faces, mat, dz, bevel)
+
+    def poly(self, pts, faces, mat, dz=0, bevel=.03):
+        me = bpy.data.meshes.new("poly")
+        me.from_pydata([Vector(q) * MM for q in pts], [], faces)
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bm.to_mesh(me)
+        bm.free()
+        ob = bpy.data.objects.new("poly", me)
+        bpy.context.collection.objects.link(ob)
+        if bevel:
+            b = ob.modifiers.new("bevel", "BEVEL")
+            b.width, b.segments, b.limit_method, b.angle_limit = bevel * MM, 2, "ANGLE", radians(35)
+        return self._own(ob, mat, dz)
+
+    def foot(self, u, v, a, b, item, dz=0, h=.2):
+        """足の先とパッドをつなぐはんだ。a, b はパッドの幅と奥行き。"""
+        self.loft([(.05, u - a / 2, v - b / 2, u + a / 2, v + b / 2), (.1, u - a * .47, v - b * .47, u + a * .47, v + b * .47), (h, u - a * .3, v - b * .3, u + a * .3, v + b * .3)], "tin", item, dz, .05)
+
     def diodes(self, dz=0, only=None):
+        """1N4148W(SOD-123)。"""
         for d in self.d["diodes"]:
             if only and d["ref"] not in only:
                 continue
-            z1 = PCB_BOT - .1
-            self.solid(turn(rect(-1.35, -.8, 1.35, .8), d), z1 - 1.15, z1, "black", dz=dz, bevel=.08)
-            self.solid(turn(rect(-1.1, -.81, -.65, .81), d), z1 - 1.18, z1 - .02, "mark", dz=dz)
-            for s in (-1, 1):
-                self.solid(turn(rect(*sorted((s * 1.3, s * 1.9))[:1], -.35, sorted((s * 1.3, s * 1.9))[1], .35), d), z1 - .2, z1, "steel", dz=dz)
+            self.loft([(.12, -1.27, -.7, 1.27, .7), (.58, -1.38, -.8, 1.38, .8), (.66, -1.38, -.8, 1.38, .8), (1.26, -1.24, -.68, 1.24, .68)], "epoxy", d, dz, .05)
+            self.loft([(1.25, -1.17, -.64, -.72, .64), (1.275, -1.17, -.64, -.72, .64)], "mark", d, dz, 0)
+            self.print("T4", *turn([(.3, 0)], d)[0], PCB_BOT - 1.27 + dz, .85, "groove", .01, d["rot"] + 180, True)
+            for k in (-1, 1):
+                self.prism([(k * u, h) for u, h in ((1.3, .55), (1.52, .55), (1.6, .47), (1.6, .19), (1.68, .19), (1.92, .19), (1.92, .06), (1.6, .06), (1.47, .16), (1.47, .42), (1.3, .42))], -.3, .3, "tin", d, dz)
+                if not dz:
+                    self.foot(k * 1.77, 0, .66, 1.05, d)
 
     def sockets(self, dz=0, only=None):
-        shape = [(-2.2, 8.1), (2.0, 8.1), (3.1, 6.1), (7.2, 6.1), (7.2, 1.5), (2.7, 1.5), (1.2, 3.7), (-2.2, 3.7)]
+        """Kailh CPG135001S30。外形は仕様書の寸法、細部は販売店の写真から。"""
+        # 仕様書の図は裏から見た向き。左下を原点にした (右, 上) を、キーの座標へ移す
+        at = lambda pts: [(7.275 - a, b + 1.45) for a, b in pts]
+        shape = at([(.9, 0), (3.85, 0), (4.75, .95), (4.79, 1.5), (4.95, 1.86), (5.25, 2.1), (5.65, 2.2), (9.1, 2.2), (9.4, 2.33), (9.55, 2.65), (9.55, 6.85), (5.65, 6.85), (5.25, 6.76), (4.98, 6.52),
+                    (4.85, 6.15), (4.72, 5.45), (4.45, 4.95), (4.1, 4.72), (3.7, 4.65), (.85, 4.65), (0, 3.8), (0, 1)])
         for k in self.d["keys"]:
             if only and k["ref"] not in only:
                 continue
-            holes = [turn(circle(x, y, 1.45), k) for x, y in ((0, 5.9), (5, 3.8))]
-            self.solid(turn(shape, k), PCB_BOT - 1.8, PCB_BOT - .05, "socket", holes, dz=dz, bevel=.12)
-            for x, y in ((0, 5.9), (5, 3.8)):
-                self.cyl(*turn([(x, y)], k)[0], 1.46, PCB_BOT - 1.6, PCB_BOT - .3, "gold", dz)
-            for a in (rect(-4.6, 4.9, -2.1, 7.1), rect(7.1, 2.7, 9.6, 4.9)):
-                self.solid(turn(a, k), PCB_BOT - .75, PCB_BOT - .06, "steel", dz=dz, bevel=.08)
+            put = lambda r: turn(at(rect(*r)), k)
+            windows = [(1.4, 1.15, 3.0, 3.5), (6.5, 3.25, 8.1, 5.6)]
+            self.solid(turn(shape, k), PCB_BOT - 1.8, PCB_BOT - .05, "socket", [put(w) for w in windows], dz=dz, bevel=.1)
+            for (a, b, c, e), side in zip(windows, (-1, 1)):
+                m = (b + e) / 2
+                self.solid(put((a - .1, b - .1, c + .1, e + .1)), PCB_BOT - .7, PCB_BOT - .3, "black", dz=dz)
+                for w in (-.42, .42):                    # 奥に見える接点のばね
+                    self.solid(put((a + .1, m + w - .3, c - .1, m + w + .3)), PCB_BOT - 1.35, PCB_BOT - .6, "gold", dz=dz, bevel=.1)
+                e0, e1 = (0, a + .12) if side < 0 else (c - .12, 9.55)
+                self.solid(put((e0, m - .95, e1, m + .95)), PCB_BOT - 1.85, PCB_BOT - 1.6, "tin", dz=dz, bevel=.06)
+                o0, o1 = (-1.85, .05) if side < 0 else (9.5, 11.4)
+                for w in (-.5, .5):                      # 外へ出た足。2 枚に分かれている
+                    self.solid(put((o0, m + w - .43, o1, m + w + .43)), PCB_BOT - 1.5, PCB_BOT - .06, "tin", dz=dz, bevel=.12)
+                if not dz:
+                    x0, x1 = 7.275 - (o0 + o1) / 2, m + 1.45
+                    self.foot(x0, x1, 2.4, 2.3, k, h=.32)
+            for x, y in ((0, 5.9), (5, 3.8)):            # 基板の穴に入る筒
+                self.cyl(*turn([(x, y)], k)[0], 1.45, PCB_BOT - .1, PCB_BOT + 1.25, "socket", dz, .1)
+                self.solid(turn(rect(x - .55, y - .4, x + .55, y + .4), k), PCB_BOT + 1.2, PCB_BOT + 1.26, "black", dz=dz)
+            self.print("kailh", *turn(at([(4.75, 3.45)]), k)[0], PCB_BOT - 1.81 + dz, 2.3, "smoke", .02, k["rot"] + 270, True)
 
     def part(self, kind):
         return next((p for p in self.d["parts"] if p["kind"] == kind), None)
@@ -231,28 +290,70 @@ class Group:
         return max(xs) if self.side == "left" else min(xs)
 
     def back_parts(self, dz=0):
-        p = self.part("battery_connector")
-        x, y = p["x"], p["y"]
-        self.solid(rect(x - 3.95, y - 4.6, x + 3.95, y + 2.2), PCB_BOT - 5.5, PCB_BOT - .1, "white", dz=dz, bevel=.2)
-        self.solid(rect(x - 3.0, y - 4.65, x + 3.0, y - 4.5), PCB_BOT - 4.7, PCB_BOT - 1, "dark", dz=dz)
-        for s in (-1, 1):
-            self.solid(rect(x + s - .25, y + 2.1, x + s + .25, y + 4.4), PCB_BOT - .5, PCB_BOT - .05, "steel", dz=dz)
-            self.solid(rect(x + s * 3.35 - .75, y - 4.4, x + s * 3.35 + .75, y - 1.3), PCB_BOT - .3, PCB_BOT - .04, "steel", dz=dz)
-        p, s = self.part("power_switch"), 1 if self.side == "left" else -1
-        x, y = p["x"], p["y"]
-        self.solid(rect(*sorted((x - s * 1.1, x + s * 1.5))[:1], y - 3.35, max(x - s * 1.1, x + s * 1.5), y + 3.35), PCB_BOT - 1.55, PCB_BOT - .1, "steel", dz=dz, bevel=.1)
-        e = self.edge_x(y)
-        a, b = sorted((x + s * 1.4, e + s * .5))
-        self.solid(rect(a, y - 1.25, b, y - .25), PCB_BOT - 1.285, PCB_BOT - .485, "black", dz=dz)
-        for yy in (-2.25, .75, 2.25):
-            a, b = sorted((x - s * 2.0, x - s * 1.0))
-            self.solid(rect(a, y + yy - .3, b, y + yy + .3), PCB_BOT - .35, PCB_BOT - .04, "gold", dz=dz)
+        # 電池コネクタ JST S2B-PH-SM4-TB。寸法は JST の図面
+        p = {**self.part("battery_connector"), "rot": 0}
+        shroud = [(-3.95, .25), (3.95, .25), (3.95, 5.5), (.8, 5.5), (.8, 4.7), (1.95, 4.7), (1.95, 4.4), (2.9, 4.4), (2.9, 2.9), (1.95, 2.9), (1.95, 1.1),
+                  (-1.95, 1.1), (-1.95, 2.9), (-2.9, 2.9), (-2.9, 4.4), (-1.95, 4.4), (-1.95, 4.7), (-.8, 4.7), (-.8, 5.5), (-3.95, 5.5)]
+        self.prism(shroud, -4.4, -.3, "ivory", p, dz, bevel=.06)
+        self.prism([(-.35, .25), (-.35, 5.5), (.4, 5.5), (.4, 3.9), (1.6, 2.2), (1.6, .25)], -3.95, 3.95, "ivory", p, dz, "u", .06)
+        for k in (-1, 1):
+            self.loft([(2.85, k - .25, -3.4, k + .25, -.3), (3.35, k - .25, -3.4, k + .25, -.3)], "tin", p, dz, .08)
+            self.prism([(1.5, .75), (1.9, .75), (2.25, .3), (4.2, .3), (4.2, .06), (2.05, .06), (1.75, .5), (1.5, .5)], k - .25, k + .25, "tin", p, dz, "u")
+            self.foot(k, 3.4, .9, 2.2, p, dz, .24)
+            self.loft([(.06, *sorted((k * 2.75, k * 4.05))[:1], -4.25, max(k * 2.75, k * 4.05), -1.6), (.24, min(k * 2.75, k * 4.05), -4.25, max(k * 2.75, k * 4.05), -1.6)], "tin", p, dz)
+            self.loft([(.1, min(k * 3.9, k * 4.05), -4.1, max(k * 3.9, k * 4.05), -1.8), (1.9, min(k * 3.9, k * 4.05), -3.7, max(k * 3.9, k * 4.05), -2.2)], "tin", p, dz)
+        # 電源スイッチ PCM12SMTR。寸法は KiCad の 3D モデル。q はレバーの向き
+        p, q = {**self.part("power_switch"), "rot": 0}, 1 if self.side == "left" else -1
+        span = lambda a, b: (min(q * a, q * b), max(q * a, q * b))
+        def block(a, b, v0, v1, h0, h1, mat, inset=0.0, bevel=.04):
+            u0, u1 = span(a, b)
+            self.loft([(h0, u0, v0, u1, v1), (h1, u0 + inset, v0 + inset, u1 - inset, v1 - inset)], mat, p, dz, bevel)
+        block(-1.05, 1.5, -3.25, 3.25, .06, .4, "black")
+        block(-1.12, 1.57, -3.35, 3.35, .25, 1.42, "steel", .16, .07)
+        for u in (-.35, .8):                              # 上面の長い溝
+            block(u - .22, u + .22, -2.7, 2.7, 1.4, 1.43, "groove", 0, 0)
+        for u in (-1.43, .78):
+            for k in (-1, 1):
+                v0, v1 = sorted((k * 3.2, k * 3.85))
+                block(-u - .22 if u > 0 else -u - .3, -u + .22 if u > 0 else -u + .14, v0, v1, .06, .22, "steel")
+        e = q * (self.edge_x(p["y"]) - p["x"])
+        block(1.4, e + .5, -1.4, -.1, .45, 1.2, "black", 0, .1)
+        for v in (-2.25, .75, 2.25):
+            block(-1.9, -.95, v - .2, v + .2, .06, .24, "tin")
+            u0, u1 = span(-2.05, -1.15)
+            self.foot((u0 + u1) / 2, v, .95, .62, p, dz, .22)
+        # センサーコネクタ JST SM06B-SRSS-TB。寸法は KiCad の 3D モデル
         if p := self.part("sensor_connector"):
-            x, y = p["x"], p["y"]
-            self.solid(rect(x - 4, y - 2.6, x + 4, y + 1.6), PCB_BOT - 2.95, PCB_BOT - .1, "white", dz=dz, bevel=.15)
-            self.solid(rect(x - 3.1, y - 2.65, x + 3.1, y - 2.5), PCB_BOT - 2.4, PCB_BOT - .8, "dark", dz=dz)
+            p = {**p, "rot": 0}
+            self.prism([(-4, .1), (-3.35, .1), (-3.35, 2.2), (3.35, 2.2), (3.35, .1), (4, .1), (4, 1.5), (3.8, 1.7), (3.8, 2.96), (-3.8, 2.96), (-3.8, 1.7), (-4, 1.5)], -2.48, .4, "ivory", p, dz, bevel=.05)
+            self.prism([(-3.4, .08), (-3.4, .42), (3.4, .42), (3.4, .08)], -2.3, .4, "ivory", p, dz, bevel=.03)
+            self.loft([(.1, -4, .3, 4, 1.75), (2.96, -3.8, .3, 3.8, 1.75)], "ivory", p, dz, .06)
             for i in range(6):
-                self.solid(rect(x - 2.65 + i, y + 1.5, x - 2.35 + i, y + 2.7), PCB_BOT - .4, PCB_BOT - .04, "steel", dz=dz)
+                u = -2.5 + i
+                self.loft([(1.15, u - .1, -1.9, u + .1, .4), (1.4, u - .1, -1.9, u + .1, .4)], "gold", p, dz)
+                self.prism([(1.7, .62), (1.95, .62), (2.12, .2), (2.55, .2), (2.55, .06), (2.02, .06), (1.86, .48), (1.7, .48)], u - .11, u + .11, "tin", p, dz, "u", .02)
+                self.foot(u, 2.2, .46, .85, p, dz, .17)
+            for k in (-1, 1):
+                a, b = sorted((k * 3.55, k * 4.3))
+                self.loft([(.06, a, -2.6, b, -1.15), (.2, a, -2.6, b, -1.15)], "tin", p, dz)
+                a, b = sorted((k * 3.9, k * 4.08))
+                self.loft([(.1, a, -2.4, b, -1.3), (1.25, a, -2.3, b, -1.4)], "tin", p, dz)
+
+    def plug(self, x, y0, y1, z0, z1, n, pitch, down, dz=0, w=None):
+        """ケーブルの先のプラグ。down は、金具の見える窓が下(机の側)を向くとき。奥 (y1) が差し込む側。"""
+        w = w or (n - 1) * pitch + 2
+        face = z0 if down else z1
+        lo, hi = (face - .01, face + .5) if down else (face - .5, face + .01)
+        slots = [rect(x + (i - (n - 1) / 2) * pitch - pitch * .24, y0 + (y1 - y0) * .22, x + (i - (n - 1) / 2) * pitch + pitch * .24, y0 + (y1 - y0) * .72) for i in range(n)]
+        cut = face + .45 if down else face - .45
+        self.solid(rect(x - w / 2, y0, x + w / 2, y1), *sorted((cut, z1 if down else z0)), "ivory", dz=dz)
+        self.solid(rect(x - w / 2, y0, x + w / 2, y1), lo, hi, "ivory", slots, dz=dz, bevel=.05)
+        for r in slots:
+            c = (r[0][0] + r[1][0]) / 2
+            self.solid(rect(c - pitch * .15, r[0][1] + .1, c + pitch * .15, r[2][1] - .1), *sorted((cut - .05 if down else cut + .05, cut + (-.2 if down else .2))), "tin", dz=dz, bevel=.03)
+        for k in (-1, 1):                                 # 両脇の、コネクタに引っかかる出っ張り
+            self.solid(rect(*((x + k * (w / 2 - .1), y0 + .2) if k > 0 else (x - w / 2 - .3, y0 + .2)), *((x + w / 2 + .3, y1 - .6) if k > 0 else (x - w / 2 + .1, y1 - .6))),
+                       z0 + (z1 - z0) * .3, z0 + (z1 - z0) * .7, "ivory", dz=dz, bevel=.05)
 
     def xiao(self, dz=0):
         """XIAO nRF52840 Plus。寸法と部品の位置は、Seeed が公開している基板データ・3D モデル・写真から測った。"""
@@ -353,16 +454,18 @@ class Group:
         for body, u, v, a in (("RST", -5.72, 5.7, 1.9), ("USR", 5.75, 5.95, 1.9), ("CH", 5.75, 8.88, .9)):
             self.print(body, x + u, y + v, t, a, "mark", .01, 90)
 
-    def print(self, body, x, y, z, width, mat, bold=0.0, turn_z=0):
-        """面に印刷した文字。幅が width mm になるように大きさを合わせる。"""
+    def print(self, body, x, y, z, width, mat, bold=0.0, turn_z=0, flip=False):
+        """面に印刷した文字。幅が width mm になるように大きさを合わせる。flip は基板の裏から読む向き。"""
         cu = bpy.data.curves.new("print", "FONT")
         cu.body, cu.size, cu.offset, cu.extrude = body, .1, bold * MM, .008 * MM
         cu.align_x, cu.align_y = "CENTER", "CENTER"
         ob = bpy.data.objects.new("print", cu)
         bpy.context.collection.objects.link(ob)
-        bpy.context.view_layer.update()
-        cu.size *= width * MM / ob.dimensions.x
-        ob.location, ob.rotation_euler.z = Vector((x, y, z)) * MM, radians(turn_z)
+        if (body, bold) not in WIDTHS:
+            bpy.context.view_layer.update()
+            WIDTHS[body, bold] = ob.dimensions.x / cu.size
+        cu.size = width * MM / WIDTHS[body, bold]
+        ob.location, ob.rotation_euler = Vector((x, y, z)) * MM, (0, pi if flip else 0, radians(turn_z))
         return self._own(ob, mat)
 
     def along(self, profile, y0, y1, mat, at, holes=()):
@@ -570,7 +673,7 @@ class Group:
         x0, s = (x + 37, 1) if a else (x, -1)
         for i, c in ((1, "red"), (-1, "black")):
             self.wire([(x0, y + 12 + i, 4.5 + dz), (x0 + s * 4, y + 14 + i, 4.5 + dz), (j["x"] + i, j["y"] - 14, 5.5 + dz), (j["x"] + i, j["y"] - 9, 6.5 + dz)], c)
-        self.solid(rect(j["x"] - 3, j["y"] - 10, j["x"] + 3, j["y"] - 3.5), 4.6, 8.4, "white", dz=dz, bevel=.2)
+        self.plug(j["x"], j["y"] - 10, j["y"] - 3.5, 4.6, 8.4, 2, 2, False, dz, 5.2)
 
     def knob(self, dx=0):
         y = self.part("power_switch")["y"] - .75
@@ -652,9 +755,9 @@ class Group:
                     path = [(px, py, 5.8), (px + 1, py + .4, 7.0), (x + 10, y - 5.4 + .5 * (5 - i), 6.6), (j["x"] - 9, j["y"] - 9 + .4 * (5 - i), 6.6), (j["x"] + 2.5 - i, j["y"] - 6.8, 7.8)]
                 self.wire(path, cols[i], .36, dz)
         if wires and loose:
-            self.solid(rect(x - 3.6, y - 31.5, x + 3.6, y - 26.5), 3.9, 6.6, "white", dz=dz, bevel=.15)
+            self.plug(x, y - 31.5, y - 26.5, 4.4, 6.2, 6, 1, False, dz, 6.5)
         elif wires and plug:
-            self.solid(rect(j["x"] - 3.6, j["y"] - 7.4, j["x"] + 3.6, j["y"] - 2.8), 6.6, 9.0, "white", dz=dz, bevel=.15)
+            self.plug(j["x"], j["y"] - 7.4, j["y"] - 2.4, 7, 8.7, 6, 1, True, dz, 6.5)
 
     def blob(self, x, y, z, r, h, dz=0, stretch=1.0, mat="steel"):
         """はんだやレンズのふくらみ。h が負なら下向き。stretch は左右方向の伸び。"""
@@ -677,7 +780,7 @@ class Group:
         """J2 に挿したプラグと線、1〜6 番の信号名。"""
         j = self.part("sensor_connector")
         names = ["VIN", "GND", "SDIO", "SCLK", "nCS", "Mot"]
-        self.solid(rect(j["x"] - 3.6, j["y"] - 5.6, j["x"] + 3.6, j["y"] - 2.2), PCB_BOT - 2.6, PCB_BOT - .5, "white", bevel=.15)
+        self.plug(j["x"], j["y"] - 5.6, j["y"] - .4, PCB_BOT - 2.1, PCB_BOT - .5, 6, 1, True, w=6.5)
         for i, c in enumerate(["red", "black", "yellow", "green", "accent", "purple"]):
             px = j["x"] + 2.5 - i
             self.wire([(px, j["y"] - 5, 7.9), (px, j["y"] - 8, 7.8), (px + (2.5 - i) * .5, j["y"] - 15, 7.2)], c, .36)
