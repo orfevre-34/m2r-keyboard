@@ -246,6 +246,19 @@ def switches():
         ("キーキャップ", g.point(27, 6, 52)), ("スイッチ(ピンは奥側)", g.point(27, 6, 31)), ("F と J は突起付き", g.point(51, -19.5, 22))])
 
 
+@scene("14b", "switch-closeup")
+def switch_closeup():
+    """ピンが見えるように、USB 側から見る。"""
+    g = Group("left")
+    g.pcb(); g.sockets(only={"SW12", "SW22", "SW32", "SW13", "SW23", "SW33"}); g.stl("left_top_plate_encoder14", "plate")
+    k = next(k for k in g.d["keys"] if k["ref"] == "SW13")
+    g.keys(0, None, only={"SW22", "SW23", "SW24", "SW33"}); g.keys(15, None, only={"SW13"})
+    x, y = k["x"], k["y"]
+    g.place(about=x)
+    return dict(view=(112, 12), focus=(g.point(x, y, 23), 46), labels=[
+        ("ピン 2 本は USB 側", g.point(x + 5, y + 3.95, 23.6)), ("太い軸は中央の穴へ", g.point(x - 1.5, y + 1.9, 23.6)), ("軸は十字と丸い筒", g.point(x, y + 3.2, 32.5))])
+
+
 @scene("15", "trackball")
 def trackball():
     g = Group("right")

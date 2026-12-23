@@ -624,21 +624,41 @@ class Group:
             ob.matrix_world = Matrix.Translation((a + d * (p + q) / 2) * MM) @ Vector((0, 0, 1)).rotation_difference(d).to_matrix().to_4x4()
             self._own(ob, m)
 
+    def switch(self, k, dz=0):
+        """Kailh Choc V2(PG1353)。寸法は Kailh の図面。ピン 2 本は奥(USB 側)。"""
+        up = lambda z: PCB_BOT - PLATE_TOP - z            # プレートの上面からの高さを、loft の h に直す
+        self.loft([(up(-2.2), -6.75, -6.75, 6.75, 6.75), (up(-1.6), -6.95, -6.95, 6.95, 6.95), (up(.1), -6.95, -6.95, 6.95, 6.95)], "epoxy", k, dz, .06)
+        self.loft([(up(.1), -6.9, -6.9, 6.9, 6.9), (up(1.6), -6.9, -6.9, 6.9, 6.9), (up(3.1), -6.15, -6.15, 6.15, 6.15)], "dark", k, dz, .22)
+        for s in (-1, 1):
+            # プレートに載るつば。奥と手前だけにあり、左右の中央は切れている
+            wing = [(-7.5, s * 5), (-7.5, s * 6.9), (-7.33, s * 7.33), (-6.9, s * 7.5), (6.9, s * 7.5), (7.33, s * 7.33), (7.5, s * 6.9), (7.5, s * 5)]
+            self.solid(turn(wing, k), PLATE_TOP, PLATE_TOP + .83, "dark", dz=dz, bevel=.1)
+            self.loft([(up(-1.9), *sorted((s * 6.8, s * 7.2))[:1], -2, max(s * 6.8, s * 7.2), 2), (up(-1.2), min(s * 6.8, s * 6.98), -2, max(s * 6.8, s * 6.98), 2)], "epoxy", k, dz)
+            for v in (-2.55, 2.55):                       # 上下のケースを留める爪
+                slot = [(s * x, up(z)) for x, z in ((5.9, 3.13), (6.16, 3.13), (6.93, 1.6), (6.93, .1), (5.9, .1))]
+                self.prism(slot, v - .8, v + .8, "black", k, dz, "v", 0)
+                self.loft([(up(.1), min(s * 6.5, s * 7.05), v - .62, max(s * 6.5, s * 7.05), v + .62), (up(.65), min(s * 6.5, s * 6.97), v - .62, max(s * 6.5, s * 6.97), v + .62)], "socket", k, dz)
+        # 軸。十字の周りを丸い筒が囲む
+        at, top = (k["x"], k["y"]), PLATE_TOP + 6.4
+        self.cyl(*at, 3.45, PLATE_TOP + 3.05, PLATE_TOP + 3.12, "black", dz)
+        self.solid(circle(*at, 3.25, 64), PLATE_TOP + 2.6, top, "stem", [circle(*at, 2.75, 64)], dz=dz, bevel=.07)
+        self.cyl(*at, 2.8, PLATE_TOP + 2.6, PLATE_TOP + 3.3, "stem", dz)
+        cross = [(.65, .65), (.65, 2), (-.65, 2), (-.65, .65), (-2, .65), (-2, -.65), (-.65, -.65), (-.65, -2), (.65, -2), (.65, -.65), (2, -.65), (2, .65)]
+        self.solid(turn(cross, k), PLATE_TOP + 3, top, "stem", dz=dz, bevel=.06)
+        self.print("kailh", *turn([(0, 4.75)], k)[0], PLATE_TOP + 3.11 + dz, 5.2, "smoke", .02, k["rot"] + 180)
+        # 下に出る軸、ピン 2 本、位置決めの細いピン
+        self.solid(circle(*at, 2.4, 48), PCB_TOP - 3.3, PCB_TOP + .1, "epoxy", dz=dz, bevel=.45)
+        for (x, y), w, mat in (((0, 5.9), .4, "gold"), ((5, 3.8), .4, "gold"), ((-5, -5.15), .25, "tin")):
+            self.loft([(PCB_BOT - PCB_TOP - .1, x - w, y - .15, x + w, y + .15), (PCB_BOT - PCB_TOP + 2.5, x - w, y - .15, x + w, y + .15), (PCB_BOT - PCB_TOP + 3, x - w * .4, y - .1, x + w * .4, y + .1)], mat, k, dz)
+        self.solid(turn(rect(-2.75, -6.4, 2.75, -3.45), k), PCB_TOP - .01, PCB_TOP + .05, "black", dz=dz)
+
     def keys(self, dz_switch=0, dz_cap=None, only=None, home=("SW23",)):
         """dz_cap が None ならキーキャップを描かない。"""
         for k in self.d["keys"]:
             if only and k["ref"] not in only:
                 continue
             z = dz_switch
-            self.solid(turn(rect(-6.9, -6.9, 6.9, 6.9), k), PCB_TOP, PLATE_TOP, "dark", dz=z)
-            self.solid(turn(rect(-7.5, -7.5, 7.5, 7.5), k), PLATE_TOP, PLATE_TOP + .9, "dark", dz=z, bevel=.2)
-            self.solid(turn(rect(-6.8, -6.8, 6.8, 6.8), k), PLATE_TOP + .9, PLATE_TOP + 2.9, "dark", dz=z, bevel=.5)
-            for a in (rect(-2.05, -.6, 2.05, .6), rect(-.55, -2.05, .55, 2.05)):
-                self.solid(turn(a, k), PLATE_TOP + 2.9, PLATE_TOP + 6, "stem", dz=z)
-            if dz_switch:
-                self.cyl(k["x"], k["y"], 2.4, PCB_TOP - 2.6, PCB_TOP, "dark", z)
-                for x, y in ((0, 5.9), (5, 3.8)):
-                    self.cyl(*turn([(x, y)], k)[0], .55, PCB_TOP - 3, PCB_TOP, "gold", z)
+            self.switch(k, z)
             if dz_cap is not None:
                 m = Matrix.Translation(Vector((k["x"], k["y"], 16.4)) * MM) @ Matrix.Rotation(radians(k["rot"] + 180), 4, "Z")
                 thumb = k["ref"] in ({"SW43", "SW44", "SW45"} if self.side == "left" else {"SW40", "SW41"})
