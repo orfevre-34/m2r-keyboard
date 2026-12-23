@@ -479,6 +479,13 @@ class Group:
                 grid.append([(s * u, vv, w) for u, vv, w in row])
             self.skin(grid, (p["x"] + s * 8.9, p["y"] + 7.62 - 2.54 * i, PCB_TOP + .05), "tin")
 
+    def battery_joints(self):
+        """XIAO の電池端子につないだ、基板の裏のはんだ。"""
+        p = self.part("xiao")
+        for u in (-.99, 1.01):
+            self.joint(p["x"] + u, p["y"] - 5.52, PCB_BOT - .05, .63, .3, .75, down=True, long=1.15)
+            self.cyl(p["x"] + u, p["y"] - 5.52, .3, PCB_BOT - 1.1, PCB_TOP, "gold")
+
     def skin(self, grid, at, mat, dz=0, loop=False):
         """点の格子を面で張る。loop は最後の列を最初の列につなぐ。"""
         n, m = len(grid), len(grid[0])

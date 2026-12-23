@@ -66,7 +66,7 @@ def exploded():
 def diodes():
     a, b = Group("left"), Group("right")
     for g in (a, b):
-        g.pcb(); g.diodes()
+        g.pcb(); g.xiao(); g.battery_joints(); g.diodes()
     a.place(66, flip=True); b.place(-66, flip=True)
     k = {d["ref"]: d for d in a.d["diodes"]}
     return dict(view=(-90, 72), size=(1600, 800), zoom=.68, labels=[
@@ -90,7 +90,7 @@ def diode_direction():
 def sockets():
     a, b = Group("left"), Group("right")
     for g in (a, b):
-        g.pcb(); g.diodes(); g.sockets(); g.back_parts()
+        g.pcb(); g.xiao(); g.battery_joints(); g.diodes(); g.sockets(); g.back_parts()
     a.place(66, flip=True); b.place(-66, flip=True)
     def at(g, kind, dx=0, dy=0):
         p = g.part(kind)

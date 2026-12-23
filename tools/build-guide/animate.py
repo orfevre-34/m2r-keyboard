@@ -203,7 +203,7 @@ def test():
 @clip("06c-xiao-battery")
 def battery():
     g = Group("left")
-    g.pcb(); g.xiao(); g.back_parts()
+    g.pcb(); g.xiao()
     p = g.part("xiao")
     x, y = p["x"], p["y"] - 5.52
     pins = [1.01, -.99]                       # 裏返すと 1.01 が左に見える
