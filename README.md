@@ -7,7 +7,7 @@
 
 # M2R Keyboard
 
-[moNa2](hardware/README.md#mona2-について) に影響を受けた、43 キーの無線分割キーボードです。ファームウェア、設定アプリ、ケースのデータ、ビルドガイドを公開しています。
+[moNa2](https://note.com/pooh_polo/n/ncfce62c909f5) に影響を受けた、43 キーの無線分割キーボードです。ファームウェア、設定アプリ、ケースのデータ、ビルドガイドを公開しています。
 
 ![M2R が組み上がる様子](docs/build-guide/images/00-hero.gif)
 
