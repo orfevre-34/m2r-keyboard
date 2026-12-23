@@ -60,6 +60,7 @@ import {
   type TrackballChange,
   type TrackballValues,
 } from "./trackballLiveSender";
+import { liveUnavailable } from "./liveUnavailable";
 import { EncoderView } from "./views/EncoderView";
 import { LedView } from "./views/LedView";
 import { WidgetView } from "./views/WidgetView";
@@ -1530,6 +1531,7 @@ export function App() {
                   : null,
                 onPrecisionChange: handleTrackballPrecisionChange,
               } : undefined}
+              unavailableText={liveUnavailable(status, !!encoderLive).text}
               onLiveMouse={encoderLive?.automouse ? setLiveMouse : undefined}
               layers={bundle.layers}
               hostOs={status.hostOs}
@@ -1564,6 +1566,7 @@ export function App() {
               hostOs={status.hostOs}
               hostOsBusy={btBusy}
               liveAvailable={status.connected && status.encoderLiveAvailable}
+              unavailable={liveUnavailable(status, false)}
               liveState={encoderLive}
               liveBusy={encoderLiveBusy}
               dirty={dirty}

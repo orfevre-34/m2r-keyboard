@@ -40,6 +40,8 @@ export interface TrackballLiveControl {
 interface TrackballViewProps {
   config: TrackballConfig;
   live?: TrackballLiveControl;
+  /** 精密モードと動き出しの速さを変えられない理由 */
+  unavailableText: string;
   onLiveMouse?: (enabled: boolean) => void;
   layers: KeymapLayer[];
   hostOs: HostOsState;
@@ -135,6 +137,7 @@ function toggleLayerInList(list: number[], layerIdx: number): number[] {
 export function TrackballView({
   config,
   live,
+  unavailableText,
   onLiveMouse,
   layers,
   hostOs,
@@ -375,7 +378,7 @@ export function TrackballView({
                 <span className="row-desc">
                   {precision
                     ? "選択したレイヤーが有効な間だけ、カーソルの速度を下げます（複数選択可。本体に即時反映・保存します）"
-                    : "この機能には、USB または BLE で接続した最新のファームウェア（右）が必要です。未接続、または旧ファームウェアの場合は、ファームウェアの更新が必要です"}
+                    : unavailableText}
                 </span>
               </div>
             </div>
@@ -445,7 +448,7 @@ export function TrackballView({
                 <span className="row-desc">
                   {precision
                     ? "しばらく触れていないときのボールの動き出しを速くします。速くするほど待機中の電池の消費が増えます"
-                    : "使うには、右側のファームウェアを最新に更新してください"}
+                    : unavailableText}
                 </span>
               </div>
               <div className="segment" role="group" aria-label="動き出しの速さ">

@@ -35,6 +35,8 @@ interface EncoderViewProps {
   hostOs: HostOsState;
   hostOsBusy: boolean;
   liveAvailable: boolean;
+  /** ライブ制御を使えない理由 */
+  unavailable: { text: string; outdated: boolean };
   liveState: EncoderLiveState | null;
   liveBusy: boolean;
   dirty: boolean;
@@ -60,6 +62,7 @@ export function EncoderView({
   hostOs,
   hostOsBusy,
   liveAvailable,
+  unavailable,
   liveState,
   liveBusy,
   dirty,
@@ -244,11 +247,13 @@ export function EncoderView({
       {!liveAvailable && (
         <div className="notice-inline" style={{ justifyContent: "space-between" }}>
           <span>
-            ライブ制御・Alt 保持型ウィンドウスイッチャーを使うには、最新ファームウェア（右）をビルド＆書き込みしてください。ここでの編集は m2r.keymap へ保存できます。
+            {unavailable.text}ここでの編集は m2r.keymap へ保存できます。
           </span>
-          <button type="button" className="btn btn-sm" onClick={onJumpToFirmware}>
-            ビルド &amp; 書込へ
-          </button>
+          {unavailable.outdated && (
+            <button type="button" className="btn btn-sm" onClick={onJumpToFirmware}>
+              ビルド &amp; 書込へ
+            </button>
+          )}
         </div>
       )}
 
