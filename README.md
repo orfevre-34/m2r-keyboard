@@ -19,16 +19,18 @@
 - **折りたたみ式のテント脚**:ケースに内蔵。約 14° の角度を付けられる
 - **持ち運びやすい形**:左右の底面どうしが磁石で付く
 
-## 始め方
+## ダウンロード
 
-| やりたいこと | 見るところ |
-|---|---|
-| キーボードを組み立てる | [ビルドガイド](docs/build-guide/README.md)、[部品表](hardware/bom/README.md)(購入リンク付き) |
-| 設定アプリやファームウェアをダウンロードする | [最新の Release](https://github.com/orfevre-34/m2r-keyboard/releases/latest) |
-| 設定を変える | [M2R Console の使い方](docs/console.md) |
-| ファームウェアを更新する | [ファームウェア](docs/firmware.md) |
-| ケースを印刷・改造する | [ハードウェアのデータ](hardware/README.md) |
-| 自分でビルドする | [開発者向けの説明](docs/development.md) |
+設定アプリ(Windows / macOS)とファームウェアは、[最新の Release](https://github.com/orfevre-34/m2r-keyboard/releases/latest) からダウンロードできます。
+
+## ドキュメント
+
+- [ビルドガイド](docs/build-guide/README.md):組み立ての手順
+- [部品表](hardware/bom/README.md):必要な部品と購入リンク
+- [ハードウェアのデータ](hardware/README.md):ケースの 3D データと基板の外形
+- [M2R Console の使い方](docs/console.md):キーの割り当てやトラックボールの設定
+- [ファームウェア](docs/firmware.md):書き込みと更新の方法
+- [開発者向けの説明](docs/development.md):ビルドとリリースの方法
 
 メイン基板の回路図と製造データは公開していません。このリポジトリのデータだけでは、メイン基板を製造できません。
 
