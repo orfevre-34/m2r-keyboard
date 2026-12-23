@@ -653,12 +653,12 @@ class Group:
         self.solid(turn(rect(-2.75, -6.4, 2.75, -3.45), k), PCB_TOP - .01, PCB_TOP + .05, "black", dz=dz)
 
     def keys(self, dz_switch=0, dz_cap=None, only=None, home=("SW23",)):
-        """dz_cap が None ならキーキャップを描かない。"""
+        """dz_switch が None ならスイッチを、dz_cap が None ならキーキャップを描かない。"""
         for k in self.d["keys"]:
             if only and k["ref"] not in only:
                 continue
-            z = dz_switch
-            self.switch(k, z)
+            if dz_switch is not None:
+                self.switch(k, dz_switch)
             if dz_cap is not None:
                 m = Matrix.Translation(Vector((k["x"], k["y"], 16.4)) * MM) @ Matrix.Rotation(radians(k["rot"] + 180), 4, "Z")
                 thumb = k["ref"] in ({"SW43", "SW44", "SW45"} if self.side == "left" else {"SW40", "SW41"})

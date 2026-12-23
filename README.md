@@ -5,13 +5,13 @@
   </picture>
 </p>
 
-# M2R Keyboard — ZMK ファームウェアと M2R Console
+# M2R Keyboard
 
 moNa2 に影響を受けた 43 キーの無線分割キーボード **M2R** のリポジトリです。ZMK ファームウェア、Windows / macOS 用の設定アプリ **M2R Console**、ケースなどのハードウェアデータを収めています。
 
 構成は Seeed XIAO nRF52840 Plus、右手側の PMW3610 と 25mm トラックボール、左手側のロータリーエンコーダです。
 
-![M2R](docs/build-guide/images/01-finished.jpg)
+![M2R が組み上がる様子](docs/build-guide/images/00-hero.gif)
 
 ## リポジトリの構成
 

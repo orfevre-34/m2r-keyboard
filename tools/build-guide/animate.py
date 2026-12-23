@@ -2,7 +2,7 @@
 # requires-python = "==3.13.*"
 # dependencies = ["bpy==5.3.1", "pillow", "numpy"]
 # ///
-"""マイコンまわりの手順を GIF にする。
+"""README の先頭の GIF と、マイコンまわりの手順の GIF を作る。
 
     uv run tools/build-guide/animate.py                  # 全部
     uv run tools/build-guide/animate.py --draft solder   # 名前を選んで低画質で試す
@@ -67,6 +67,54 @@ def ease(n):
 
 
 # ---- 場面。最初に dict(view, focus) を返し、以後は 1 コマごとに (表示時間 ms, 見出し, 結果, ラベル) を返す ---------------------
+@clip("00-hero")
+def hero():
+    """完成した姿から部品が上へ外れ、空のケースから組み上がる。"""
+    fall, moves = 190, []                      # moves: (部品, 動き始めるコマ, かかるコマ数)
+    add = lambda g, start, build, n=9: moves.append((Part(g, build), start, n))
+    sides = [Group("left"), Group("right")]
+    for g, x in zip(sides, (-70, 70)):
+        left = g.side == "left"
+        cx = sum(p[0] for p in g.d["outline"]) / len(g.d["outline"])
+        g.stl(f"{g.side}_bottom_case", "case"); g.inserts(); g.knob()
+        add(g, 0, g.battery)
+        if not left:
+            add(g, 2, g.sensor)
+            add(g, 5, g.holder)
+        add(g, 8, lambda: (g.pcb(), g.xiao()))
+        if left:
+            add(g, 12, g.encoder)
+        add(g, 15, lambda: g.stl("left_top_plate_encoder14" if left else "right_top_plate", "plate"))
+        add(g, 19, g.plate_screws, 7)
+        for k in g.d["keys"]:                  # 中央から外側へ、奥から手前へ順に入る
+            wait = round((abs(k["x"] - cx + x) - 15) / 12 + (3 - k["y"]) / 22)
+            add(g, 22 + wait, lambda k=k: g.switch(k), 8)
+            add(g, 32 + wait, lambda k=k: g.keys(None, 0, only={k["ref"]}), 8)
+    add(sides[1], 50, sides[1].trackball, 9)
+    for g, x in zip(sides, (-70, 70)):         # 部品は原点で作り、最後に並べる
+        g.place(x)
+    yield dict(view=(-90, 48), size=(1000, 560), rich=True)
+
+    def pose(f):
+        for part, start, n in moves:
+            k = min(max((f - start) / n, 0), 1)
+            z = fall * (1 - k) ** 3
+            part.move(0, 0, z).show(k > 0)
+            for o in part.obs:                 # 高い所にある間は影を落とさない。床が毎コマ変わると、GIF が重くなり跡も残る
+                o.visible_shadow = o.visible_diffuse = z < 12
+    end = max(start + n for _, start, n in moves)
+    pose(end)
+    yield 2600, ""
+    for f in range(end - 2, 0, -2):
+        pose(f)
+        yield 40, ""
+    pose(0)
+    yield 500, ""
+    for f in range(1, end):
+        pose(f)
+        yield 60, ""
+
+
 @clip("06-xiao")
 def solder():
     g = Group("left")
@@ -339,22 +387,35 @@ def caption(img, text, result):
         draw.text((w / 2, h - 57), result, fill="white", font=f, anchor="mm")
 
 
-def save(path, frames, times):
+def rich_palette(kept):
+    """面積の小さい部品の色も残る色表。色ごとの画素数の差を縮めてから減色する。"""
+    px = np.concatenate([k[::2, ::2].reshape(-1, 3) for k in kept[::3]]).clip(0, 255)
+    b = px >> 3
+    _, inv, n = np.unique(b[:, 0] * 1024 + b[:, 1] * 32 + b[:, 2], return_inverse=True, return_counts=True)
+    mean = np.stack([np.bincount(inv, px[:, c]) / n for c in range(3)], 1).round().astype(np.uint8)
+    ok = n > 20
+    wires = np.array([[200, 40, 36], [120, 24, 24], [40, 90, 215], [26, 50, 130], [20, 100, 76], [224, 175, 45]], np.uint8)      # 電線と緑の基板
+    rows = np.concatenate([np.repeat(mean[ok], np.ceil(n[ok] ** .4).astype(int), 0), np.repeat(wires, 150, 0)])
+    return Image.fromarray(rows[None]).quantize(255, method=Image.Quantize.MEDIANCUT, kmeans=4)
+
+
+def save(path, frames, times, rich=False):
     """ほとんど変わらない画素は前のコマの色を使い、容量を減らす。"""
     kept = [np.asarray(frames[0]).astype(np.int16)]
     for f in frames[1:]:
         f = np.asarray(f).astype(np.int16)
         same = np.abs(f - kept[-1]).max(axis=2, keepdims=True) < 5
         kept.append(np.where(same, kept[-1], f))
-    grain = np.random.default_rng(1).uniform(-4, 4, kept[0].shape[:2])[..., None]      # 全コマ共通の粒で、色の縞を目立たなくする
+    grain = np.random.default_rng(1).uniform(*((-2, 2) if rich else (-4, 4)), kept[0].shape[:2])[..., None]      # 全コマ共通の粒で、色の縞を目立たなくする
     imgs = [Image.fromarray(np.clip(k + grain, 0, 255).astype(np.uint8)) for k in kept]
+    w, h = imgs[0].size
     pick = imgs[:: max(1, len(imgs) // 8)]
-    sheet = Image.new("RGB", (SIZE[0], SIZE[1] * len(pick) + 240))
+    sheet = Image.new("RGB", (w, h * len(pick) + 240))
     for i, c in enumerate((GREEN, RED, BLUE)):          # 札と線の色が、減色でくすまないようにする
-        sheet.paste(c, (0, SIZE[1] * len(pick) + 80 * i, SIZE[0], SIZE[1] * len(pick) + 80 * (i + 1)))
+        sheet.paste(c, (0, h * len(pick) + 80 * i, w, h * len(pick) + 80 * (i + 1)))
     for i, m in enumerate(pick):
-        sheet.paste(m.resize(SIZE), (0, SIZE[1] * i))
-    pal = sheet.quantize(255, method=Image.Quantize.MEDIANCUT)
+        sheet.paste(m, (0, h * i))
+    pal = rich_palette(kept) if rich else sheet.quantize(255, method=Image.Quantize.MEDIANCUT)
     out = [m.quantize(palette=pal, dither=Image.Dither.NONE) for m in imgs]
     out[0].save(path, save_all=True, append_images=out[1:], duration=times, loop=0, optimize=True, disposal=1)
 
@@ -376,28 +437,29 @@ def main():
         n.inputs["Emission Color"].default_value, n.inputs["Emission Strength"].default_value = (1, .25, .03, 1), .55
         run = build()
         info = next(run)
-        setup(SIZE, 12 if args.draft else 48)
+        size = info.get("size", SIZE)
+        setup(size, 12 if args.draft else 48)
         s = bpy.context.scene
         s.render.use_persistent_data = s.cycles.denoising_use_gpu = True
-        shoot(info, SIZE)
-        tmp, frames, times, last, raw = args.out / f"_{name}.png", [], [], None, None
+        shoot(info, size)
+        tmp, frames, times, done = args.out / f"_{name}.png", [], [], {}
         for ms, text, *rest in run:
             result, labels = (*rest, None, None)[:2]
-            state = [(o.hide_render, *o.location, *o.scale, o.data.materials[0].name if o.data and o.data.materials else "") for o in s.objects if o.type in ("MESH", "CURVE")]
-            if state != last:                  # 文字だけが変わるコマは描き直さない
+            state = hash(tuple((o.hide_render, *o.location, *o.scale, o.data.materials[0].name if o.data and o.data.materials else "") for o in s.objects if o.type in ("MESH", "CURVE")))
+            if state not in done:              # 部品の配置が同じコマは描き直さない
                 s.render.filepath = str(tmp.resolve())
                 bpy.ops.render.render(write_still=True)
                 img = Image.open(tmp).convert("RGBA")
-                raw = Image.alpha_composite(Image.new("RGBA", img.size, BG), img).convert("RGB")
-                last = state
-            img = raw.copy()
+                done[state] = Image.alpha_composite(Image.new("RGBA", img.size, BG), img).convert("RGB")
+            img = done[state].copy()
             if labels:
                 annotate(img, [(a, world_to_camera_view(s, s.camera, b)) for a, b in labels], 1.45)
-            caption(img, text, result)
+            if text:
+                caption(img, text, result)
             frames.append(img); times.append(ms)
         tmp.unlink()
         path = args.out / f"{name}.gif"
-        save(path, frames, times)
+        save(path, frames, times, info.get("rich", False))
         print(f"{name}: {len(frames)} コマ、{sum(times) / 1000:.0f} 秒、{path.stat().st_size / 1e6:.1f}MB、作成 {time.time() - t0:.0f}s", flush=True)
 
 
