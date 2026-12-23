@@ -2,7 +2,7 @@
 
 ![完成図](../docs/build-guide/images/01-finished.jpg)
 
-作り方は[ビルドガイド](../docs/build-guide/README.md)、買うものは[部品表](bom/README.md)にあります。
+作り方は[ビルドガイド](../docs/build-guide/README.md)、必要な部品は[部品表](bom/README.md)にあります。
 
 | フォルダ | 内容 |
 |---|---|
@@ -19,4 +19,4 @@
 
 M2R は、白湯さんと shakupan さんの無線分割キーボード [moNa2](https://github.com/sayu-hub/zmk-config-moNa2) に影響を受けた非公式の個人制作です。キー配置は moNa2 の公開写真から測った値を参考にしています。基板とケースのデータは新規に作ったもので、moNa2 の設計データは含みません。moNa2 の作者は、この制作物に関与していません。
 
-ライセンスは [LICENSE.md](../LICENSE.md) を見てください。
+ライセンスは [LICENSE.md](../LICENSE.md) を参照してください。

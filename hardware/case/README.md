@@ -1,12 +1,12 @@
 # ケース
 
-`stl/` は印刷用、`step/` は改造用です。STL の座標は組み立てた位置のままなので、スライサーでベッドに下ろしてください。
+`stl/` は印刷用、`step/` は改造用です。STL の座標は組み立てた位置のままなので、スライサーで、底がベッドに接するように配置してください。
 
 ## 印刷する部品
 
 | ファイル | 数 | 向き・サポート |
 |---|---:|---|
-| `left_bottom_case`、`right_bottom_case` | 各 1 | 底面が下、サポートなし。裏に MagSafe リングの溝あり。溝が要らなければ、代わりに `left_bottom_case_no_magsafe`、`right_bottom_case_no_magsafe` |
+| `left_bottom_case`、`right_bottom_case` | 各 1 | 底面が下、サポートなし。裏に MagSafe リングの溝あり。溝が不要な場合は、代わりに `left_bottom_case_no_magsafe`、`right_bottom_case_no_magsafe` |
 | `left_top_plate_encoder14` | 1 | 下面が下、XIAO の周りだけツリーサポート。遊舎工房で売っている CKW12(基板 1 枚、組み立て後の高さ約 14mm)用。基板 2 枚で高さ約 19mm の CKW12 なら、代わりに `left_top_plate_encoder19` |
 | `right_top_plate` | 1 | 同上 |
 | `right_ball_base` | 1 | 底面が下、サポートなし |
@@ -25,11 +25,11 @@
 ## 先に試し刷りするもの
 
 - `coupon_leg_hinge`:ピンの圧入の固さを確かめます。ピンは一度入れると抜けません。
-- `coupon_leg_snap`:脚のクリックの固さを確かめます。
+- `coupon_leg_snap`:脚を開閉するときの固さを確かめます。
 
 ## ボールの高さの調整
 
-**標準はスペーサーなし(±0)です。** 作者の個体はこれがいちばん安定しました。
+**標準はスペーサーなし(±0)です。** 作者の環境では、これがいちばん安定しました。
 
 カーソルが動かない、途切れるときだけ、台座とボール受けの間に 1 枚はさみます。
 
@@ -43,4 +43,4 @@
 
 - センサーの許容誤差は ±0.2mm です。`+.2` から順に試してください。
 - 底の M2×12 皿ネジを 4 本抜けば、メイン基板を外さずに交換できます。ネジはどの厚さでも同じものを使います。
-- 作り直すときは `uv run tools/hardware/make_spacers.py <外形の元になる STL>` です。
+- 作り直すには、`uv run tools/hardware/make_spacers.py <外形の元になる STL>` を実行します。
