@@ -27,7 +27,7 @@ LEG_PIN_Y = {"back": -2.03, "front": -69.2}
 WIDTHS = {}                    # 大きさ 1 の文字列の幅
 COLORS = {               # 色(sRGB)、金属、粗さ
     "case": ("#d9d7d0", 0, .62), "plate": ("#e6e4dd", 0, .58), "holder": ("#c3c7c9", 0, .55),
-    "keycap": ("#e4e1d8", 0, .5), "keycap2": ("#5d6b75", 0, .5), "pcb": ("#1c5a43", 0, .38), "mask": ("#0b4a38", 0, .3), "mask_cu": ("#14654c", 0, .3), "smd": ("#8a6a4c", 0, .5),
+    "keycap": ("#e4e1d8", 0, .5), "keycap2": ("#5d6b75", 0, .5), "pcb": ("#202225", 0, .34), "core": ("#a8935c", 0, .6), "module": ("#1c5a43", 0, .38), "mask": ("#0b4a38", 0, .3), "mask_cu": ("#14654c", 0, .3), "smd": ("#8a6a4c", 0, .5),
     "gold": ("#e2b54a", 1, .3), "brass": ("#d3a13c", 1, .32), "steel": ("#c6cacd", 1, .28), "dark": ("#24282b", 0, .5),
     "black": ("#111315", 0, .4), "white": ("#f7f6f2", 0, .45), "ball": ("#8d9296", 0, .2), "kapton": ("#d9860f", 0, .16), "ceramic": ("#ffffff", 0, .15),
     "tin": ("#d3d6d8", 1, .2), "molten": ("#e8a35c", 1, .15), "foil": ("#b9bdc0", .75, .36), "tape": ("#d58a16", 0, .35), "red": ("#d1322e", 0, .4), "mark": ("#fffdf5", 0, .5),
@@ -493,7 +493,7 @@ class Group:
         move = lambda pts: [(x + u, y + v) for u, v in pts]
         corners = [(sx * 7, sy * 7) for sx in (-1, 1) for sy in (-1, 1)]
         # 基板。中央の穴にホイールが入る
-        self.solid(move(rounded(9, 2)), z, z + 1.6, "pcb", [move(rect(-5.4, -5.4, 5.4, 5.4)), *(circle(x + a, y + b, 1.05, 24) for a, b in corners)])
+        self.solid(move(rounded(9, 2)), z, z + 1.6, "module", [move(rect(-5.4, -5.4, 5.4, 5.4)), *(circle(x + a, y + b, 1.05, 24) for a, b in corners)])
         for a, b in corners:
             self.solid(circle(x + a, y + b, 1.75), z - .04, z, "steel", [circle(x + a, y + b, 1.05)])
             self.cyl(x + a, y + b, 1.9, z - .75, z - .04, "black", bevel=.2)

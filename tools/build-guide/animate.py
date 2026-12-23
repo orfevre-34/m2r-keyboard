@@ -267,7 +267,7 @@ def section():
     g = Group("left")
     half = lambda r: [(r * cos(radians(a)), r * sin(radians(a))) for a in range(0, 181, 10)]
     ring = lambda r0, r1: [*half(r1), *half(r0)[::-1]]
-    g.solid([(4.5, 0), (4.5, 4), (-4.5, 4), (-4.5, 0), *half(.45)[::-1]], 0, 1.6, "pcb")
+    g.solid([(4.5, 0), (4.5, 4), (-4.5, 4), (-4.5, 0), *half(.45)[::-1]], 0, 1.6, "core")
     g.solid(ring(.4, .45), 0, 1.6, "gold")
     for z in (-.05, 1.6):
         g.solid(ring(.4, .65), z, z + .05, "gold")
