@@ -529,9 +529,15 @@ fn position_osd_window(win: &tauri::WebviewWindow) {
     }
 }
 
-fn hide_osd_window(app: &AppHandle) {
+fn hide_osd_window(app: &AppHandle, state: Arc<AppState>, seq: u64) {
     let app_ui = app.clone();
     let _ = app.run_on_main_thread(move || {
+        // A connection-complete notice may have replaced the pending one
+        // between expiry of its timer and processing this UI task.
+        let mut current = state.active_osd.lock().unwrap();
+        if current.as_ref().map(|n| n.seq) != Some(seq) { return; }
+        *current = None;
+        drop(current);
         if let Some(win) = app_ui.get_webview_window("osd") {
             let _ = win.hide();
             #[cfg(windows)]
@@ -548,18 +554,18 @@ fn hide_osd_window(app: &AppHandle) {
 
 /// 切替フィードバック用の軽量 OSD をフォーカス非奪取で一瞬表示し、一定時間後に自動非表示にする
 fn show_osd_notice(app: &AppHandle, state: &Arc<AppState>, mut notice: OsdNotice) {
-    let seq = state.osd_seq.fetch_add(1, Ordering::SeqCst) + 1;
-    notice.seq = seq;
     let total_wait_ms = notice.duration_ms.saturating_add(OSD_FADE_OUT_MS);
-
-    {
-        *state.active_osd.lock().unwrap() = Some(notice.clone());
-    }
-
-    let _ = app.emit("osd-notice", &notice);
-
+    let seq = {
+        let mut current = state.active_osd.lock().unwrap();
+        notice.seq = state.osd_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        *current = Some(notice.clone());
+        notice.seq
+    };
     let app_ui = app.clone();
+    let state_ui = state.clone();
     let _ = app.run_on_main_thread(move || {
+        if state_ui.active_osd.lock().unwrap().as_ref().map(|n| n.seq) != Some(seq) { return; }
+        let _ = app_ui.emit("osd-notice", &notice);
         configure_osd_window(&app_ui);
         if let Some(win) = app_ui.get_webview_window("osd") {
             position_osd_window(&win);
@@ -599,10 +605,7 @@ fn show_osd_notice(app: &AppHandle, state: &Arc<AppState>, mut notice: OsdNotice
     let state_hide = state.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(total_wait_ms)).await;
-        if state_hide.osd_seq.load(Ordering::SeqCst) == seq {
-            *state_hide.active_osd.lock().unwrap() = None;
-            hide_osd_window(&app_hide);
-        }
+        hide_osd_window(&app_hide, state_hide, seq);
     });
 }
 
@@ -972,19 +975,64 @@ fn apply_link(status: &mut KeyboardStatus, d: Option<dongle::DongleState>) {
     }
 }
 
-/// ドングルとの間で経路が切り替わったときの通知。USB と BLE の間の切り替えは
-/// `detect_transport_bt_osd` が知らせる
+/// HID reports arrive before the slower BLE scan and Studio connection finish.
+/// Only link changes matter here, not battery, layer or game-mode updates.
+fn dongle_notice(
+    prev: Option<dongle::DongleState>,
+    next: Option<dongle::DongleState>,
+    settings: &AppSettings,
+) -> Option<OsdNotice> {
+    let links = |d: dongle::DongleState| (d.left, d.right);
+    if prev.map(links) == next.map(links) { return None; }
+    // The right half determines the mode. The left can linger for several
+    // seconds after it leaves; don't overwrite a new Bluetooth confirmation.
+    let lost_right = prev.is_some_and(|d| d.right) && !next.is_some_and(|d| d.right);
+    let (title, subtitle, label) = match next.map(links) {
+        _ if lost_right => ("ドングル接続を終了", "次の接続先を確認しています", "確認中"),
+        Some((true, true)) => ("ドングル接続完了", "左右とも 2.4 GHz で接続しました", "接続中"),
+        Some((false, true)) => ("ドングル接続中", "右側を検出 · 左側を待っています", "右のみ"),
+        Some((true, false)) => ("ドングル接続中", "左側を検出 · 右側を待っています", "左のみ"),
+        Some((false, false)) if prev.is_none() => ("ドングルを認識しました", "キーボードの接続を待っています", "待機中"),
+        _ => return None,
+    };
+    let ready = next.is_some_and(|d| d.left && d.right);
+    Some(OsdNotice {
+        seq: 0,
+        kind: "dongle".into(),
+        title: title.into(),
+        subtitle: subtitle.into(),
+        os_label: None,
+        state_kind: if ready { "connected" } else { "paired" }.into(),
+        state_label: label.into(),
+        selected_transport: "dongle".into(),
+        active_profile: 0,
+        profiles: Vec::new(),
+        theme: settings.theme.clone(),
+        duration_ms: if ready { OSD_DEFAULT_DURATION_MS } else { 3000 },
+    })
+}
+
+/// HID announces arrival. Only announce the destination here once it is known.
 fn detect_link_osd(prev: &str, status: &KeyboardStatus, settings: &AppSettings) -> Option<OsdNotice> {
     let next = status.link_mode.as_str();
-    if prev.is_empty() || next.is_empty() || prev == next || (prev != "dongle" && next != "dongle") {
+    if prev != "dongle" || !matches!(next, "ble" | "usb") {
         return None;
     }
-    let pct = |v: Option<u8>| v.map_or("--".into(), |v| format!("{v}%"));
+    let profile = status.transport_bt.active_profile.to_string();
+    let memo = settings.bt_profile_labels.get(&profile).map(|s| s.trim()).filter(|s| !s.is_empty());
+    let subtitle = match next {
+        "ble" if status.transport_bt.available => memo.map_or_else(
+            || format!("ドングル → Bluetooth #{profile}"),
+            |name| format!("ドングル → {name}"),
+        ),
+        "ble" => "ドングル → Bluetooth".into(),
+        _ => "ドングル → USB".into(),
+    };
     Some(OsdNotice {
         seq: 0,
         kind: next.into(),
         title: link_label(status),
-        subtitle: format!("電池 左 {} · 右 {}", pct(status.left_battery), pct(status.right_battery)),
+        subtitle,
         os_label: None,
         state_kind: "connected".into(),
         state_label: "接続中".into(),
@@ -1038,9 +1086,8 @@ fn start_dongle_watch(app: AppHandle, state: Arc<AppState>) {
         std::thread::sleep(std::time::Duration::from_millis(if sample.is_some() { 32 } else { 200 }));
     });
     dongle::watch(move |d| {
-        let right_moved = {
+        let prev = {
             let mut cur = state.dongle.lock().unwrap();
-            let moved = cur.is_some_and(|c| c.right) != d.is_some_and(|d| d.right);
             let prev = *cur;
             *cur = d;
             if let (Some(mut old), Some(new)) = (prev, d) {
@@ -1050,16 +1097,24 @@ fn start_dongle_watch(app: AppHandle, state: Arc<AppState>) {
                     if old == new { return; }
                 }
             }
-            moved
+            prev
         };
+        let notice = dongle_notice(prev, d, &state.settings.lock().unwrap());
+        if let Some(notice) = notice {
+            show_osd_notice(&app, &state, notice);
+        }
+        let leaving = prev.is_some_and(|c| c.right) && !d.is_some_and(|c| c.right);
         let (app, state) = (app.clone(), state.clone());
         tauri::async_runtime::spawn(async move {
-            for _ in 0..8 {
-                let status = poll_once(app.clone(), state.clone()).await;
-                if status.connected || !right_moved {
-                    break;
+            // Give BLE a chance to reconnect promptly, then back off. Stop if
+            // the keyboard has already switched back to the dongle.
+            for delay in [0, 500, 1000, 1500, 2500, 3000, 4000, 4000, 4500] {
+                if delay != 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                    if state.dongle.lock().unwrap().is_some_and(|cur| cur.right) { break; }
                 }
-                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                let status = poll_once(app.clone(), state.clone()).await;
+                if !leaving || !status.link_mode.is_empty() { break; }
             }
         });
     });
@@ -1091,8 +1146,12 @@ async fn poll_once(app: AppHandle, state: Arc<AppState>) -> KeyboardStatus {
         .await
         .unwrap_or_default();
 
+    // A scan started on the old route must not overwrite the new connection.
+    let route_changed = || state.dongle.lock().unwrap().is_some_and(|d| d.right) != on_dongle.is_some();
+    if route_changed() { return state.status.lock().unwrap().clone(); }
     ensure_layer_subscription(&app, &state, &mut status).await;
     maybe_auto_sync_host_os(&state, &mut status).await;
+    if route_changed() { return state.status.lock().unwrap().clone(); }
     let dongle_now = *state.dongle.lock().unwrap();
     apply_link(&mut status, dongle_now);
 
@@ -2249,17 +2308,41 @@ mod link_tests {
     }
 
     #[test]
+    fn dongle_osd_announces_startup_progress_and_reconnection() {
+        let cfg = AppSettings::default();
+        let idle = dongle::DongleState { left: false, right: false, ..ON };
+        let right = dongle::DongleState { left: false, ..ON };
+        let label = |a, b| dongle_notice(a, b, &cfg).unwrap().state_label;
+        assert_eq!(label(None, Some(idle)), "待機中");
+        assert_eq!(label(None, Some(ON)), "接続中");
+        assert_eq!(label(Some(idle), Some(right)), "右のみ");
+        assert_eq!(label(Some(right), Some(ON)), "接続中");
+        assert_eq!(label(Some(ON), Some(idle)), "確認中");
+        let left = dongle::DongleState { right: false, ..ON };
+        assert_eq!(label(Some(idle), Some(left)), "左のみ");
+        assert_eq!(label(Some(ON), Some(left)), "確認中");
+        assert!(dongle_notice(Some(left), Some(idle), &cfg).is_none());
+        assert_eq!(label(Some(idle), Some(ON)), "接続中");
+        assert!(dongle_notice(Some(ON), Some(dongle::DongleState {
+            left_battery: Some(5), layer: Some(3), game: true, ..ON
+        }), &cfg).is_none());
+        assert!(dongle_notice(Some(idle), None, &cfg).is_none());
+    }
+
+    #[test]
     fn osd_only_when_dongle_is_involved() {
         let cfg = AppSettings::default();
         let mut st = dongle_status(ON);
         apply_link(&mut st, Some(ON));
         assert!(detect_link_osd("", &st, &cfg).is_none());
         assert!(detect_link_osd("dongle", &st, &cfg).is_none());
-        assert_eq!(detect_link_osd("ble", &st, &cfg).unwrap().title, "ドングル接続");
+        assert!(detect_link_osd("ble", &st, &cfg).is_none()); // already announced by HID
         let mut ble = live("ble");
         apply_link(&mut ble, None);
         assert!(detect_link_osd("usb", &ble, &cfg).is_none());
-        assert!(detect_link_osd("dongle", &ble, &cfg).is_some());
+        let mut named = cfg;
+        named.bt_profile_labels.insert("0".into(), "作業用PC".into());
+        assert_eq!(detect_link_osd("dongle", &ble, &named).unwrap().subtitle, "ドングル → 作業用PC");
     }
 }
 

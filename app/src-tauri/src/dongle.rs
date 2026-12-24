@@ -59,6 +59,7 @@ pub fn watch(mut on_change: impl FnMut(Option<DongleState>) + Send + 'static) {
         };
         let mut device: Option<hidapi::HidDevice> = None;
         let mut last = None;
+        let mut retrying = false;
         loop {
             if device.is_none() {
                 device = open(&mut api);
@@ -71,7 +72,15 @@ pub fn watch(mut on_change: impl FnMut(Option<DongleState>) + Send + 'static) {
             });
             if state.is_none() {
                 device = None;
+                // A single missed HID read isn't a disconnect. Reopen once
+                // before announcing a change or starting a BLE scan.
+                if last.is_some() && !retrying {
+                    retrying = true;
+                    std::thread::sleep(Duration::from_millis(150));
+                    continue;
+                }
             }
+            retrying = false;
             if state != last {
                 last = state;
                 on_change(state);
@@ -79,8 +88,8 @@ pub fn watch(mut on_change: impl FnMut(Option<DongleState>) + Send + 'static) {
             // 見つからない間は、機器の列挙を繰り返さないように間隔を空ける
             std::thread::sleep(match state {
                 Some(d) if d.layer.is_some() => Duration::from_millis(40),
-                Some(_) => Duration::from_secs(1),
-                None => Duration::from_secs(3),
+                Some(_) => Duration::from_millis(200),
+                None => Duration::from_secs(1),
             });
         }
     });

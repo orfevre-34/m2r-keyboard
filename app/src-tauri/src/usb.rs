@@ -140,7 +140,12 @@ pub fn poll() -> Option<KeyboardStatus> {
         }
         Ok(())
     })();
-    st.last_error = result.err();
+    if result.is_err() {
+        // Switching radio modes reboots the right half. A dead CDC handle
+        // must not mask the newly connected dongle or Bluetooth device.
+        *guard = None;
+        return None;
+    }
     Some(st)
 }
 
