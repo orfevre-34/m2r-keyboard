@@ -628,7 +628,17 @@ mod ble_studio {
         Usb(Box<dyn serialport::SerialPort>),
     }
 
+    fn dongle_uses_usb(status: &[u8]) -> Result<bool, String> {
+        let st = crate::ble::parse_transport_bt_full(status).ok_or("ドングルの出力情報が不正です")?;
+        match st.selected_transport.as_str() {
+            "usb" => Ok(true),
+            "ble" | "none" => Ok(false), // ESB occupies ZMK's wireless endpoint.
+            _ => Err("キーボードの出力先を確認できません".into()),
+        }
+    }
+
     pub struct StudioSession {
+        follow_dongle: bool,
         transport: Transport,
         rx: mpsc::UnboundedReceiver<Vec<u8>>,
         decoder: FrameDecoder,
@@ -636,35 +646,60 @@ mod ble_studio {
     }
 
     impl StudioSession {
+        fn serial(mut port: Box<dyn serialport::SerialPort>) -> Result<(Transport, mpsc::UnboundedReceiver<Vec<u8>>), String> {
+            port.set_timeout(Duration::from_millis(100)).map_err(|e| e.to_string())?;
+            let mut reader = port.try_clone().map_err(|e| e.to_string())?;
+            let (tx, rx) = mpsc::unbounded_channel();
+            std::thread::spawn(move || {
+                let mut buf = [0; 512];
+                while !tx.is_closed() {
+                    match reader.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => if tx.send(buf[..n].to_vec()).is_err() { break; },
+                        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => continue,
+                        Err(_) => break,
+                    }
+                }
+            });
+            Ok((Transport::Usb(port), rx))
+        }
+
         pub fn connect(device_id: &str) -> Result<Self, String> {
             let (transport, rx) = if device_id == "dongle" {
                 (Transport::Dongle, mpsc::unbounded_channel().1)
             } else if device_id == "usb" {
-                let port = crate::usb::studio_port()?;
-                let mut reader = port.try_clone().map_err(|e| e.to_string())?;
-                let (tx, rx) = mpsc::unbounded_channel();
-                std::thread::spawn(move || {
-                    let mut buf = [0; 512];
-                    while !tx.is_closed() {
-                        match reader.read(&mut buf) {
-                            Ok(0) => break,
-                            Ok(n) => if tx.send(buf[..n].to_vec()).is_err() { break; },
-                            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => continue,
-                            Err(_) => break,
-                        }
-                    }
-                });
-                (Transport::Usb(port), rx)
+                Self::serial(crate::usb::studio_port()?)?
             } else {
                 let (ble, rx) = StudioTransport::connect(device_id)?;
                 (Transport::Ble(ble), rx)
             };
             Ok(Self {
+                follow_dongle: device_id == "dongle",
                 transport,
                 rx,
                 decoder: FrameDecoder::default(),
                 next_req_id: 1,
             })
+        }
+
+        // USB can come and go without the ESB link or device ID changing. Resolve
+        // once per operation, never replay an in-flight write on another route.
+        async fn prepare_route(&mut self) -> Result<(), String> {
+            if !self.follow_dongle { return Ok(()); }
+            let status = tokio::task::spawn_blocking(|| crate::dongle::request(1, &[]))
+                .await.map_err(|e| e.to_string())??;
+            let usb = dongle_uses_usb(&status)?;
+            let on_usb = matches!(self.transport, Transport::Usb(_));
+            if usb == on_usb && (!usb || !self.rx.is_closed()) { return Ok(()); }
+            self.transport = Transport::Dongle;
+            self.rx = mpsc::unbounded_channel().1;
+            self.decoder = FrameDecoder::default();
+            if usb {
+                let port = tokio::task::spawn_blocking(move || crate::usb::studio_for_dongle(&status))
+                    .await.map_err(|e| e.to_string())??;
+                (self.transport, self.rx) = Self::serial(port)?;
+            }
+            Ok(())
         }
 
         async fn call(&mut self, build: impl FnOnce(u32) -> Vec<u8>) -> Result<(u32, Vec<u8>), String> {
@@ -714,6 +749,18 @@ mod ble_studio {
         }
 
         pub async fn fetch_snapshot(&mut self) -> Result<StudioSnapshot, String> {
+            let result = self.read_snapshot().await;
+            if self.follow_dongle && result.is_err() {
+                // The selected endpoint can change before the CDC ports appear.
+                // Retry only this read, not a binding edit, save or discard.
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                return self.read_snapshot().await;
+            }
+            result
+        }
+
+        async fn read_snapshot(&mut self) -> Result<StudioSnapshot, String> {
+            self.prepare_route().await?;
             // 1. Device Info
             let (_, info_bytes) = self.call(|id| req_core_bool(id, 1)).await?;
             let mut device_name = "M2R".to_string();
@@ -842,6 +889,7 @@ mod ble_studio {
 
         pub async fn edit_layers(&mut self, ids: Vec<u32>, edits: Vec<LayerEdit>)
             -> Result<(Vec<StudioLayer>, u32), String> {
+            self.prepare_route().await?;
             let (layers, available) = self.keymap().await?;
             if !layers.iter().map(|l| l.id).eq(ids.iter().copied()) || ids.first() != Some(&0) {
                 return Err("本体のレイヤー構成が異なります。再読込してください".into());
@@ -869,6 +917,7 @@ mod ble_studio {
             key_position: i32,
             binding: &StudioBinding,
         ) -> Result<(), String> {
+            self.prepare_route().await?;
             let (_, resp) = self
                 .call(|id| req_set_layer_binding(id, layer_id, key_position, binding))
                 .await?;
@@ -892,6 +941,7 @@ mod ble_studio {
         }
 
         pub async fn save_changes(&mut self) -> Result<(), String> {
+            self.prepare_route().await?;
             let (_, resp) = self.call(|id| req_keymap_bool(id, 4)).await?;
             for (f, v) in parse_fields(&resp)? {
                 if f == 4 {
@@ -920,9 +970,29 @@ mod ble_studio {
         }
 
         pub async fn discard_changes(&mut self) -> Result<(), String> {
+            self.prepare_route().await?;
             let _ = self.call(|id| req_keymap_bool(id, 5)).await?;
             Ok(())
         }
+    }
+
+    #[test]
+    fn dongle_studio_follows_selected_not_preferred_output() {
+        assert!(dongle_uses_usb(&[1, 1, 2, 0, 0]).unwrap());
+        assert!(!dongle_uses_usb(&[1, 2, 1, 0, 0]).unwrap());
+        assert!(dongle_uses_usb(&[1, 1, 2, 0, 1]).is_err());
+        assert!(dongle_uses_usb(&[1, 99, 1, 0, 0]).is_err());
+    }
+
+    #[test]
+    #[ignore = "実機のドングル経由で Studio の読み取りのみを検証"]
+    fn read_dongle_snapshot() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let mut session = StudioSession::connect("dongle").unwrap();
+            let snap = session.fetch_snapshot().await.unwrap();
+            println!("USB: {}, layers: {}, behaviors: {}", matches!(session.transport, Transport::Usb(_)), snap.layers.len(), snap.behaviors.len());
+            assert!(snap.unlocked && !snap.behaviors.is_empty() && !snap.layers.is_empty());
+        });
     }
 }
 

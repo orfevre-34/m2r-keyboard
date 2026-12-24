@@ -34,9 +34,13 @@ fn exchange(
 pub fn select(enabled: bool) -> Result<(), String> {
     let mut guard = USB.lock().unwrap();
     *guard = None;
-    if !enabled {
-        return Ok(());
+    if enabled {
+        *guard = Some(discover()?);
     }
+    Ok(())
+}
+
+fn discover() -> Result<Usb, String> {
     let ports: Vec<_> = serialport::available_ports().map_err(|e| e.to_string())?
         .into_iter().filter(|p| !p.port_name.starts_with("/dev/tty.") &&
             matches!(&p.port_type, SerialPortType::UsbPort(u) if u.vid == 0x1d50 && u.pid == 0x615e))
@@ -51,11 +55,10 @@ pub fn select(enabled: bool) -> Result<(), String> {
         let Ok(mut port) = open(name) else { continue };
         if let Ok(answer) = exchange(&mut *port, 0, &[]) {
             if answer.len() == 1 {
-                *guard = Some(Usb {
+                return Ok(Usb {
                     port,
                     studio: (answer[0] == 1).then(|| ports[1 - idx].clone()),
                 });
-                return Ok(());
             }
         }
     }
@@ -75,6 +78,16 @@ fn open(name: &str) -> Result<Box<dyn SerialPort>, String> {
     port.clear(serialport::ClearBuffer::Input)
         .map_err(|e| e.to_string())?;
     Ok(port)
+}
+
+// Do not switch the live-control port or the keyboard output. The dongle and
+// the USB control port must report the same output and BT profile table.
+pub fn studio_for_dongle(expected: &[u8]) -> Result<Box<dyn SerialPort>, String> {
+    let mut usb = discover()?;
+    if exchange(&mut *usb.port, 1, &[])? != expected {
+        return Err("ドングルと USB の接続先が一致しません。右側の接続を確認してください".into());
+    }
+    open(usb.studio.as_deref().ok_or("右側の USB Studio が利用できません")?)
 }
 
 pub fn studio_port() -> Result<Box<dyn SerialPort>, String> {
