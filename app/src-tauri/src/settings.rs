@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 /// リポジトリを clone していない別 PC でも %APPDATA%\m2r-console\zmk-config に自動展開して編集・ビルドできる。
 const ZMK_TEMPLATE_FILES: &[(&str, &str)] = &[
     ("build.ps1", include_str!("../../../firmware/zmk-config/build.ps1")),
+    ("config/m2r-layer-notify/src/m2r_game.c", include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_game.c")),
     ("config/m2r-layer-notify/src/m2r_dfu.c", include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_dfu.c")),
     ("build.yaml", include_str!("../../../firmware/zmk-config/build.yaml")),
     ("config/west.yml", include_str!("../../../firmware/zmk-config/config/west.yml")),
@@ -159,6 +160,7 @@ const RF_MODULE_FILES: &[(&str, &str)] = &[
     ("src/m2r_rf.h", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf.h")),
     ("src/m2r_rf_cmd.h", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf_cmd.h")),
     ("src/m2r_rf_left.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf_left.c")),
+    ("src/m2r_rf_live.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf_live.c")),
     ("src/m2r_rf_link.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf_link.c")),
     ("src/m2r_rf_right.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf_right.c")),
     ("src/rf_crypto_port.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/rf_crypto_port.c")),

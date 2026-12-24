@@ -141,6 +141,8 @@ pub struct KeyboardStatus {
     pub studio_available: bool,
     /// M2R アクティブレイヤー BLE GATT 通知サービスが購読中か
     pub layer_notify_available: bool,
+    #[serde(default)]
+    pub game_mode: bool,
     /// M2R エンコーダー BLE ライブ制御キャラクタリスティック (7d2e0004) が利用可能か
     #[serde(default)]
     pub encoder_live_available: bool,
@@ -353,9 +355,9 @@ pub fn library_io(
             packets.push(packet);
         }
     }
-    let result = if id == "usb" {
-        for packet in packets { crate::usb::request(4, &packet)?; }
-        crate::usb::request(4, &[])?
+    let result = if matches!(id, "usb" | "dongle") {
+        for packet in packets { crate::live_request(id, 4, &packet)?; }
+        crate::live_request(id, 4, &[])?
     } else {
     #[cfg(target_os = "windows")]
     let result = win_ble::library_io(id, &packets, subscription)?;
@@ -926,8 +928,9 @@ mod win_ble {
                 .map_err(|_| "M2R layer notify characteristic not found".to_string())?;
 
             // 初回値を読み取る（失敗しても 0 として継続）
+            // Pack the optional game flag into the internal single-byte callback.
             let initial_layer = read_char_bytes(&ch)
-                .and_then(|b| b.first().copied())
+                .and_then(|b| Some(*b.first()? | if b.get(1) == Some(&1) { 0x80 } else { 0 }))
                 .unwrap_or(0);
 
             let cb = Arc::new(on_layer);
@@ -938,7 +941,9 @@ mod win_ble {
                             if let Ok(reader) = DataReader::FromBuffer(&buf) {
                                 if reader.UnconsumedBufferLength().unwrap_or(0) >= 1 {
                                     if let Ok(layer_idx) = reader.ReadByte() {
-                                        cb(layer_idx);
+                                        let game = reader.UnconsumedBufferLength().unwrap_or(0) > 0
+                                            && reader.ReadByte().ok() == Some(1);
+                                        cb(layer_idx | if game { 0x80 } else { 0 });
                                     }
                                 }
                             }

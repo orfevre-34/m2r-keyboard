@@ -343,8 +343,14 @@ int m2r_rf_on_behavior(uint32_t param1, uint32_t param2, uint32_t position) {
 
 /* ---------- 無線からの通知 ---------- */
 
+extern void m2r_live_receive(const struct rf_rec *r);
+extern void m2r_live_status(void);
+
 static void on_record(const struct rf_rec *r) {
     switch (r->type) {
+    case RF_REC_LIVE:
+        m2r_live_receive(r);
+        break;
     case RF_REC_LEFT_LINK:
         if (r->data[0]) {
             left_linked = true;
@@ -391,6 +397,7 @@ void m2r_rf_on_event(const struct m2r_rf_event *ev) {
         if (ev->on) {
             send_battery();
             send_hid_state();
+            m2r_live_status();
         } else {
             usb_ready = false;
             left_down();

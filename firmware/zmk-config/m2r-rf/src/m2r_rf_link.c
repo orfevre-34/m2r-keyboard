@@ -274,6 +274,16 @@ void m2r_rf_link_push(uint8_t type, const void *data, uint8_t len) {
     kick();
 }
 
+/* Keep room for input. Only the Console worker waits for ACKs. */
+bool m2r_live_push(const void *data, uint8_t len) {
+    unsigned int lock = irq_lock();
+    bool ready = ptx.up && ptx.arq.q.count < 4;
+    if (ready) rf_ptx_push(&ptx, RF_REC_LIVE, data, len, rf_now());
+    irq_unlock(lock);
+    if (ready) kick();
+    return ready;
+}
+
 void m2r_rf_link_held(bool held) { ptx.held = held; }
 
 void m2r_rf_link_activity(void) {

@@ -106,6 +106,7 @@ extern ssize_t library_write(struct bt_conn *, const struct bt_gatt_attr *, cons
 #define M2R_CMD_CLEAR_PROFILE 0x03
 #define M2R_CMD_CLEAR_ALL 0x04
 
+extern bool m2r_game_active(void);
 static uint8_t current_layer = 0;
 static bool layer_notify_enabled = false;
 static bool status_notify_enabled = false;
@@ -194,7 +195,8 @@ static void host_os_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t va
 static ssize_t read_active_layer(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
                                  uint16_t len, uint16_t offset) {
     current_layer = (uint8_t)zmk_keymap_highest_layer_active();
-    return bt_gatt_attr_read(conn, attr, buf, len, offset, &current_layer, sizeof(current_layer));
+    uint8_t value[] = {current_layer, m2r_game_active()};
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, value, sizeof(value));
 }
 
 static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
@@ -354,11 +356,15 @@ static void notify_layer_work_cb(struct k_work *work) {
     if (!layer_notify_enabled) {
         return;
     }
-    uint8_t val = current_layer;
-    (void)bt_gatt_notify(NULL, &m2r_layer_svc.attrs[1], &val, sizeof(val));
+    uint8_t val[] = {current_layer, m2r_game_active()};
+    (void)bt_gatt_notify(NULL, &m2r_layer_svc.attrs[1], val, sizeof(val));
 }
 
 static K_WORK_DEFINE(notify_layer_work, notify_layer_work_cb);
+
+void m2r_game_changed(void) {
+    if (layer_notify_enabled) k_work_submit(&notify_layer_work);
+}
 
 static void notify_status_work_cb(struct k_work *work) {
     ARG_UNUSED(work);
@@ -487,7 +493,10 @@ static void receive_usb(const struct device *dev, void *user) {
     }
 }
 
-static int usb_request(uint8_t op, uint8_t *data, uint8_t len, uint8_t *out) {
+#include <zmk/battery.h>
+#include <zmk/split/central.h>
+
+int m2r_live_request(uint8_t op, uint8_t *data, uint8_t len, uint8_t *out) {
     if (len) {
         switch (op) {
         case 1: return write_control(NULL, NULL, data, len, 0, 0);
@@ -503,6 +512,13 @@ static int usb_request(uint8_t op, uint8_t *data, uint8_t len, uint8_t *out) {
     case 2: return m2r_encoder_serialize_state(out, M2R_ENC_READ_BUF_MAX);
     case 3: return m2r_host_os_serialize_state(out, M2R_HOST_OS_READ_BUF_MAX);
     case 4: return library_read(NULL, &m2r_layer_svc.attrs[15], out, 512, 0);
+    case 5:
+        out[0] = zmk_keymap_highest_layer_active();
+        out[1] = zmk_battery_state_of_charge();
+        out[2] = 255;
+        if (zmk_split_central_get_peripheral_battery_level(0, &out[2]) || !out[2]) out[2] = 255;
+        out[3] = m2r_game_active();
+        return 4;
     default: return -EINVAL;
     }
 }
@@ -524,7 +540,7 @@ static void usb_main(void) {
             if (k_msgq_get(&usb_bytes, data+i, K_MSEC(200))) break;
         }
         if (i != len) continue;
-        int n = usb_request(header[3], data, len, out);
+        int n = m2r_live_request(header[3], data, len, out);
         if (len && n >= 0) n = 0;
         for (i = 0; i < 4; i++) uart_poll_out(control, header[i]);
         uart_poll_out(control, n & 255);

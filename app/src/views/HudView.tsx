@@ -290,7 +290,7 @@ export function HudView() {
           )}
           {bleLive && (
             <span className="hud-ble-pill" data-tauri-drag-region>
-              <Radio size={12} strokeWidth={1.5} /> BLE 連動中
+              <Radio size={12} strokeWidth={1.5} /> レイヤー連動中
             </span>
           )}
         </div>

@@ -624,6 +624,7 @@ mod ble_studio {
 
     enum Transport {
         Ble(StudioTransport),
+        Dongle,
         Usb(Box<dyn serialport::SerialPort>),
     }
 
@@ -636,7 +637,9 @@ mod ble_studio {
 
     impl StudioSession {
         pub fn connect(device_id: &str) -> Result<Self, String> {
-            let (transport, rx) = if device_id == "usb" {
+            let (transport, rx) = if device_id == "dongle" {
+                (Transport::Dongle, mpsc::unbounded_channel().1)
+            } else if device_id == "usb" {
                 let port = crate::usb::studio_port()?;
                 let mut reader = port.try_clone().map_err(|e| e.to_string())?;
                 let (tx, rx) = mpsc::unbounded_channel();
@@ -670,6 +673,19 @@ mod ble_studio {
             let framed = frame_encode(&build(req_id));
 
             match &mut self.transport {
+                Transport::Dongle => {
+                    let reply = tokio::task::spawn_blocking(move || crate::dongle::request(6, &framed))
+                        .await.map_err(|e| e.to_string())??;
+                    for frame in FrameDecoder::default().push(&reply) {
+                        if let Some((rid, sf, sb)) = unwrap_response(&frame)? {
+                            if rid == req_id {
+                                check_meta_error(sf, &sb)?;
+                                return Ok((sf, sb));
+                            }
+                        }
+                    }
+                    return Err("ドングルから Studio の応答を取得できませんでした".into());
+                }
                 Transport::Ble(ble) => for chunk in framed.chunks(20) { ble.write_chunk(chunk)?; },
                 Transport::Usb(port) => port.write_all(&framed).map_err(|e| e.to_string())?,
             }

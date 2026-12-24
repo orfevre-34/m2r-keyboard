@@ -247,8 +247,13 @@ static void cb_link(void *ctx, bool up) {
         }
     }
 }
+static int live_replies;
 static void cb_record(void *ctx, const struct rf_rec *r) {
     int st = (int)(intptr_t)ctx;
+    if (r->type == RF_REC_LIVE) {
+        CHECK(st == RF_RIGHT, "Console request goes only to right");
+        rf_ptx_push(&S.n[st].p, RF_REC_LIVE, r->data, r->len, S.now);
+    }
     if (st == RF_RIGHT && r->type == RF_REC_KEYS) {
         memcpy(S.right_view, r->data, 6);
         send_kbd();
@@ -284,6 +289,11 @@ static const struct rf_ptx_cb PCB = {cb_link, cb_record, cb_usb, cb_peer_p, cb_d
 static bool d_room(void *c) { return (void)c, S.room; }
 static void d_record(void *c, const struct rf_rec *r) {
     (void)c;
+    if (r->type == RF_REC_LIVE) {
+        CHECK(r->len == RF_REC_MAX && r->data[0] == live_replies && r->data[RF_REC_MAX - 1] == 42,
+              "Console reply %d", live_replies);
+        live_replies++;
+    }
     if (r->type == RF_REC_KBD) {
         if (memcmp(S.pc, r->data, 8)) {
             S.pc_edges++;
@@ -792,6 +802,17 @@ static void test_nonce(void) {
     CHECK(nused > 1000 && dup == 0, "再利用 %d / %d", dup, nused);
 }
 
+static void test_live(void) {
+    sim_init(0.1);
+    run(500000);
+    for (int i = 0; i < 8; i++) {
+        uint8_t data[RF_REC_MAX] = {i, [RF_REC_MAX - 1] = 42};
+        rf_queue_push(&S.d.st[RF_RIGHT].arq.q, RF_REC_LIVE, data, sizeof(data), S.now, 0);
+    }
+    run(1000000);
+    CHECK(live_replies == 8, "Console round trip %d/8", live_replies);
+}
+
 static void test_mode(void) {
     sim_init(0.1);
     run(500000);
@@ -935,6 +956,7 @@ int main(void) {
     RUN(test_busy());
     RUN(test_replay());
     RUN(test_nonce());
+    RUN(test_live());
     RUN(test_mode());
     RUN(test_peer(0));
     RUN(test_peer(0.1));

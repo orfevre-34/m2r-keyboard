@@ -26,6 +26,8 @@ enum rf_rec_type {
     RF_REC_MODE_BLE,  /* 右 → 左: BLE へ戻る指示。左 → 右では受領の通知 */
     RF_REC_LEFT_LINK, /* ドングル → 右: 左の接続状態 1 バイト */
     RF_REC_STAT,      /* 右 → ドングル: 左の区間の遅延の統計 */
+    RF_REC_LIVE,  /* Console request/reply */
+    RF_REC_LAYER, /* active layer and capabilities */
 };
 
 struct rf_mouse {

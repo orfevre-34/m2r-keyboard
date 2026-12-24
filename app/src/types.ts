@@ -128,6 +128,7 @@ export interface KeyboardStatus {
   channels: BatteryChannel[];
   studioAvailable: boolean;
   layerNotifyAvailable: boolean;
+  gameMode: boolean;
   encoderLiveAvailable: boolean;
   transportBt: TransportBtState;
   hostOs: HostOsState;

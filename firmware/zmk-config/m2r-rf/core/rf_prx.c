@@ -128,6 +128,8 @@ static void deliver(struct rf_prx *p, uint8_t st, const struct rf_rec *r, int64_
     case RF_REC_KBD:
     case RF_REC_CONSUMER:
     case RF_REC_MOUSE:
+    case RF_REC_LIVE:
+    case RF_REC_LAYER:
     case RF_REC_STAT:
         p->cb->record(p->ctx, r);
         break;

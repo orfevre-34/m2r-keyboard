@@ -108,6 +108,7 @@ const EMPTY_STATUS: KeyboardStatus = {
   channels: [],
   studioAvailable: false,
   layerNotifyAvailable: false,
+  gameMode: false,
   encoderLiveAvailable: false,
   transportBt: {
     available: false,
@@ -1336,11 +1337,14 @@ export function App() {
             </button>
             <button className="btn btn-sm" type="button" onClick={switchLive}
               disabled={studioBusy || studioDirty || flashing || btBusy}
-              title={usbLive ? "ライブ更新を Bluetooth 接続に戻します" : "右手側を USB で接続してライブ更新します"}>
+              title={usbLive ? "ライブ更新をドングルまたは Bluetooth 接続に戻します" : "右手側を USB で接続してライブ更新します"}>
               {usbLive ? <Bluetooth size={14} /> : <Usb size={14} />}
-              {usbLive ? "BLE 接続へ" : "USB 接続へ"}
+              {usbLive ? (status.dongle?.right ? "ドングル接続へ" : "BLE 接続へ") : "USB 接続へ"}
             </button>
             <div className="topbar-status-group">
+              {status.connected && status.gameMode && (
+                <span className="badge" title="左エンコーダーを素早く2回押すと通常モードに戻ります">ゲームモード</span>
+              )}
               {status.linkMode === "dongle" && (
                 <button
                   type="button"

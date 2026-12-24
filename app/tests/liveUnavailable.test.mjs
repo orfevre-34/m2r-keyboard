@@ -8,6 +8,7 @@ test("ドングル接続中は、ファームウェアの更新を求めない",
   const r = liveUnavailable(status("dongle", true), false);
   assert.equal(r.outdated, false);
   assert.match(r.text, /ドングル/);
+  assert.match(liveUnavailable(status("dongle", true, true), false).text, /読み込んでいます/);
 });
 
 test("未接続と読み込み中は、ファームウェアの更新を求めない", () => {

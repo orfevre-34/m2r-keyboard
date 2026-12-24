@@ -619,7 +619,7 @@ static BOOL uuidMatches(CBUUID *a, NSString *target) {
         m2r_layer_cb_t cb = self.onLayerCb;
         if (cb && self.layerSubActive) {
             const uint8_t *bytes = (const uint8_t *)val.bytes;
-            cb(bytes[0]);
+            cb(bytes[0] | (val.length >= 2 && bytes[1] == 1 ? 0x80 : 0));
         }
     } else if (uuidMatches(characteristic.UUID, kUuidM2rStatusChar)) {
         m2r_bytes_cb_t cb = self.onStatusCb;
@@ -972,7 +972,8 @@ int m2r_ble_subscribe_layer(
 
         NSData *initLayer = [mgr readCharacteristicSyncLocked:layerCh timeout:2.5 error:nil];
         if (initLayer && initLayer.length >= 1 && out_initial_layer) {
-            *out_initial_layer = ((const uint8_t *)initLayer.bytes)[0];
+            const uint8_t *bytes = initLayer.bytes;
+            *out_initial_layer = bytes[0] | (initLayer.length >= 2 && bytes[1] == 1 ? 0x80 : 0);
         }
 
         mgr.layerSubActive = YES;

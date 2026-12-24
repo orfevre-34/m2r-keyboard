@@ -649,10 +649,9 @@ fn sync_widget_and_emit(app: &AppHandle, state: &AppState) {
 async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, status: &mut KeyboardStatus) {
     #[cfg(any(windows, target_os = "macos"))]
     {
-        if !status.connected || status.device_id.is_empty() || status.device_id == "usb" {
+        if !status.connected || status.device_id.is_empty() || matches!(status.device_id.as_str(), "usb" | "dongle") {
             let mut guard = state.layer_sub.lock().await;
             *guard = None;
-            status.layer_notify_available = false;
             return;
         }
 
@@ -675,6 +674,7 @@ async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, statu
                         }
                     }
                     status.layer_notify_available = true;
+                    status.game_mode = state.status.lock().unwrap().game_mode;
                     status.encoder_live_available = sub.has_encoder();
                     return;
                 }
@@ -696,7 +696,14 @@ async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, statu
         let sub_res = tokio::task::spawn_blocking(move || {
             ble::LayerSubscription::subscribe(
                 &dev_id,
-                move |layer_idx| {
+                move |packed| {
+                    let layer_idx = packed & 0x7f;
+                    let game = packed & 0x80 != 0;
+                    let mut st = state_layer.status.lock().unwrap();
+                    if st.game_mode != game {
+                        st.game_mode = game;
+                        let _ = app_layer.emit("keyboard-status", &*st);
+                    }
                     *state_layer.active_layer.lock().unwrap() = layer_idx;
                     let _ = app_layer.emit("active-layer", layer_idx);
                 },
@@ -759,6 +766,8 @@ async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, statu
 
         match sub_res {
             Ok(Ok((sub, initial_layer, initial_transport_bt, initial_host_os))) => {
+                status.game_mode = initial_layer & 0x80 != 0;
+                let initial_layer = initial_layer & 0x7f;
                 *state.active_layer.lock().unwrap() = initial_layer;
                 let _ = app.emit("active-layer", initial_layer);
                 if !status.transport_bt.available {
@@ -788,13 +797,21 @@ async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, statu
     }
 }
 
+fn live_request(id: &str, op: u8, bytes: &[u8]) -> Result<Vec<u8>, String> {
+    match id {
+        "usb" => usb::request(op, bytes),
+        "dongle" => dongle::request(op, bytes),
+        _ => Err("ライブ接続先がありません".into()),
+    }
+}
+
 async fn write_host_os_payload_for_device(
     state: &Arc<AppState>,
     dev_id: &str,
     payload: Vec<u8>,
 ) -> Result<(), String> {
-    if dev_id == "usb" {
-        return usb::request(3, &payload).map(|_| ());
+    if matches!(dev_id, "usb" | "dongle") {
+        return live_request(dev_id, 3, &payload).map(|_| ());
     }
     if dev_id.is_empty() {
         return Err("接続先の BLE デバイスが見つかりません。先に更新を実行してください。".into());
@@ -832,8 +849,8 @@ async fn read_host_os_for_device(
     state: &Arc<AppState>,
     dev_id: &str,
 ) -> Result<ble::HostOsState, String> {
-    if dev_id == "usb" {
-        return ble::parse_host_os_state(&usb::request(3, &[])?).ok_or("USB host OS".into());
+    if matches!(dev_id, "usb" | "dongle") {
+        return ble::parse_host_os_state(&live_request(dev_id, 3, &[])?).ok_or("host OS".into());
     }
     if dev_id.is_empty() {
         return Err("接続先の BLE デバイスが見つかりません。先に更新を実行してください。".into());
@@ -1005,11 +1022,47 @@ fn detect_link_osd(prev: &str, status: &KeyboardStatus, settings: &AppSettings) 
 /// ドングルの状態が変わったらすぐ画面へ反映する。BLE へ戻った直後は再接続に数秒かかるので、
 /// つながるまで短い間隔で確認する
 fn start_dongle_watch(app: AppHandle, state: Arc<AppState>) {
+    // Keep momentary layers out of the slow status/history poll.
+    let (live_app, live_state) = (app.clone(), state.clone());
+    std::thread::spawn(move || loop {
+        let id = {
+            let st = live_state.status.lock().unwrap();
+            if st.connected && st.layer_notify_available { st.device_id.clone() } else { String::new() }
+        };
+        let sample = match id.as_str() {
+            "usb" => usb::telemetry().map(|b| (b[0], b[3] != 0)),
+            "dongle" => live_state.dongle.lock().unwrap().and_then(|d| Some((d.layer?, d.game))),
+            _ => None,
+        };
+        if let Some((layer, game)) = sample {
+            let mut st = live_state.status.lock().unwrap();
+            if st.device_id == id && st.connected {
+                let mut active = live_state.active_layer.lock().unwrap();
+                if *active != layer {
+                    *active = layer;
+                    let _ = live_app.emit("active-layer", layer);
+                }
+                if st.game_mode != game {
+                    st.game_mode = game;
+                    let _ = live_app.emit("keyboard-status", &*st);
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(if sample.is_some() { 32 } else { 200 }));
+    });
     dongle::watch(move |d| {
         let right_moved = {
             let mut cur = state.dongle.lock().unwrap();
             let moved = cur.is_some_and(|c| c.right) != d.is_some_and(|d| d.right);
+            let prev = *cur;
             *cur = d;
+            if let (Some(mut old), Some(new)) = (prev, d) {
+                if old.layer.is_some() && new.layer.is_some() {
+                    old.layer = new.layer;
+                    old.game = new.game;
+                    if old == new { return; }
+                }
+            }
             moved
         };
         let (app, state) = (app.clone(), state.clone());
@@ -1031,7 +1084,20 @@ async fn poll_once(app: AppHandle, state: Arc<AppState>) -> KeyboardStatus {
     let on_dongle = (*state.dongle.lock().unwrap()).filter(|d| d.right);
     let mut status = tokio::task::spawn_blocking(move || {
         usb::poll().unwrap_or_else(|| match on_dongle {
-            Some(d) => dongle_status(d),
+            Some(d) => {
+                let mut st = dongle_status(d);
+                if d.layer.is_some() {
+                    st.device_id = "dongle".into();
+                    st.layer_notify_available = true;
+                    st.game_mode = d.game;
+                    st.encoder_live_available = true;
+                    st.studio_available = d.studio;
+                    if let Ok(bytes) = dongle::request(3, &[]) {
+                        st.host_os = ble::parse_host_os_state(&bytes).unwrap_or_default();
+                    }
+                }
+                st
+            },
             None => ble::poll_keyboard_status(&filter),
         })
     })
@@ -1188,6 +1254,9 @@ async fn send_control_and_refresh(
     arg: u8,
 ) -> Result<KeyboardStatus, String> {
     let dev_id = state.status.lock().unwrap().device_id.clone();
+    if dev_id == "dongle" {
+        return Err("Bluetooth の操作には接続の切り替えが必要です".into());
+    }
     if dev_id == "usb" {
         usb::request(1, &[opcode, arg])?;
         tokio::time::sleep(std::time::Duration::from_millis(180)).await;
@@ -1337,8 +1406,8 @@ async fn set_mac_invert_scroll(
 
 async fn write_encoder_payload(state: &Arc<AppState>, payload: Vec<u8>) -> Result<(), String> {
     let dev_id = state.status.lock().unwrap().device_id.clone();
-    if dev_id == "usb" {
-        return usb::request(2, &payload).map(|_| ());
+    if matches!(dev_id.as_str(), "usb" | "dongle") {
+        return live_request(&dev_id, 2, &payload).map(|_| ());
     }
     if dev_id.is_empty() {
         return Err("接続先の BLE デバイスが見つかりません。先にバッテリー更新を実行してください。".into());
@@ -1373,8 +1442,8 @@ async fn write_encoder_payload(state: &Arc<AppState>, payload: Vec<u8>) -> Resul
 
 async fn read_encoder_live_inner(state: &Arc<AppState>) -> Result<EncoderLiveState, String> {
     let dev_id = state.status.lock().unwrap().device_id.clone();
-    if dev_id == "usb" {
-        return ble::parse_encoder_live_state(&usb::request(2, &[])?).ok_or("USB encoder".into());
+    if matches!(dev_id.as_str(), "usb" | "dongle") {
+        return ble::parse_encoder_live_state(&live_request(&dev_id, 2, &[])?).ok_or("encoder".into());
     }
     if dev_id.is_empty() {
         return Err("接続先の BLE デバイスが見つかりません。先にバッテリー更新を実行してください。".into());
@@ -2159,6 +2228,9 @@ mod link_tests {
         paired: true,
         left_battery: Some(90),
         right_battery: Some(80),
+        layer: None,
+        game: false,
+        studio: false,
     };
 
     fn live(selected: &str) -> KeyboardStatus {

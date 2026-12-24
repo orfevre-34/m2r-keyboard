@@ -13,6 +13,9 @@ pub struct DongleState {
     pub paired: bool,
     pub left_battery: Option<u8>,
     pub right_battery: Option<u8>,
+    pub layer: Option<u8>,
+    pub studio: bool,
+    pub game: bool,
 }
 
 #[cfg(any(windows, target_os = "macos", test))]
@@ -34,6 +37,9 @@ fn parse(b: &[u8]) -> Option<DongleState> {
         paired: flag(2),
         left_battery: battery(4, b[3]),
         right_battery: battery(5, b[4]),
+        layer: (flag(1) && b[5] == 1).then_some(b[6]),
+        game: flag(1) && b[5] == 1 && b[7] == 1,
+        studio: flag(1) && b[5] == 1 && b[8] == 1,
     })
 }
 
@@ -58,7 +64,7 @@ pub fn watch(mut on_change: impl FnMut(Option<DongleState>) + Send + 'static) {
                 device = open(&mut api);
             }
             let state = device.as_ref().and_then(|d| {
-                let mut buf = [0u8; 1 + REPORT_LEN];
+                let mut buf = [0u8; 45];
                 buf[0] = REPORT_ID;
                 let n = d.get_feature_report(&mut buf).ok()?;
                 parse(&buf[..n.min(buf.len())])
@@ -71,7 +77,11 @@ pub fn watch(mut on_change: impl FnMut(Option<DongleState>) + Send + 'static) {
                 on_change(state);
             }
             // 見つからない間は、機器の列挙を繰り返さないように間隔を空ける
-            std::thread::sleep(Duration::from_secs(if device.is_some() { 1 } else { 3 }));
+            std::thread::sleep(match state {
+                Some(d) if d.layer.is_some() => Duration::from_millis(40),
+                Some(_) => Duration::from_secs(1),
+                None => Duration::from_secs(3),
+            });
         }
     });
 }
@@ -90,9 +100,83 @@ fn open(api: &mut hidapi::HidApi) -> Option<hidapi::HidDevice> {
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn watch(_on_change: impl FnMut(Option<DongleState>) + Send + 'static) {}
 
+// Feature 6: one serialized transaction, including all Studio response fragments.
+#[cfg(any(windows, target_os = "macos", test))]
+fn reports(id: u16, op: u8, data: &[u8]) -> Result<Vec<[u8; 45]>, String> {
+    if data.len() > if op == 6 { 240 } else { 64 } {
+        return Err("ドングルへの要求が長すぎます".into());
+    }
+    let mut result = vec![];
+    for off in (0..data.len().max(1)).step_by(23) {
+        let end = (off + 23).min(data.len());
+        let mut b = [0; 45];
+        b[0] = 6;
+        b[1] = (5 + end - off) as u8;
+        b[2..4].copy_from_slice(&id.to_le_bytes());
+        b[4..6].copy_from_slice(&(off as u16).to_le_bytes());
+        b[6] = op | if end == data.len() { 128 } else { 0 };
+        b[7..7 + end - off].copy_from_slice(&data[off..end]);
+        result.push(b);
+    }
+    Ok(result)
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+pub fn request(op: u8, data: &[u8]) -> Result<Vec<u8>, String> {
+    use std::{sync::Mutex, time::{Duration, Instant}};
+    static LINK: Mutex<(u16, Option<hidapi::HidDevice>)> = Mutex::new((0, None));
+    let mut link = LINK.lock().unwrap();
+    let id = link.0.wrapping_add(1).max(1);
+    link.0 = id;
+    let dev = match link.1.take() {
+        Some(d) => d,
+        None => open(&mut hidapi::HidApi::new().map_err(|e| e.to_string())?)
+            .ok_or("M2R ドングル未接続")?,
+    };
+    for b in reports(id, op, data)? {
+        dev.send_feature_report(&b).map_err(|e| e.to_string())?;
+    }
+    let start = Instant::now();
+    let mut result = Vec::new();
+    while start.elapsed() < Duration::from_secs(if op == 6 { 10 } else { 2 }) {
+        let mut b = [0; 45];
+        b[0] = 6;
+        let n = dev.get_feature_report(&mut b).map_err(|e| e.to_string())?;
+        let size = b[4] as usize;
+        if b[0] != 6 || n < 5 + size || size > 40 || u16::from_le_bytes([b[1], b[2]]) != id
+            || b[3] > 1 || result.len() + size > 16384 {
+            return Err("ドングルの応答が不正か、要求が拒否されました".into());
+        }
+        result.extend_from_slice(&b[5..5 + size]);
+        if b[3] == 1 {
+            link.1 = Some(dev);
+            return Ok(result);
+        }
+        if size == 0 { std::thread::sleep(Duration::from_millis(3)); }
+    }
+    Err("ドングルの応答がタイムアウトしました".into())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn request(_: u8, _: &[u8]) -> Result<Vec<u8>, String> {
+    Err("ドングル未対応".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_reports_and_capabilities() {
+        let d = parse(&[5, 1, 2, 0, 0, 1, 7, 1, 1]).unwrap();
+        assert!(d.game && d.studio && d.layer == Some(7));
+        assert_eq!(parse(&[5, 1, 2, 0, 0, 0, 0, 0, 0]).unwrap().layer, None);
+        assert_eq!(&reports(1, 2, &[]).unwrap()[0][..7], &[6, 5, 1, 0, 0, 0, 130]);
+        let parts = reports(257, 6, &[9; 46]).unwrap();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(&parts[1][..8], &[6, 28, 1, 1, 23, 0, 134, 9]);
+        assert!(reports(1, 2, &[0; 65]).is_err());
+    }
 
     #[test]
     fn parses_links_and_batteries() {

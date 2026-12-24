@@ -93,6 +93,11 @@ pub fn request(op: u8, data: &[u8]) -> Result<Vec<u8>, String> {
     exchange(&mut *usb.port, op, data)
 }
 
+pub fn telemetry() -> Option<[u8; 4]> {
+    let mut guard = USB.try_lock().ok()?;
+    exchange(&mut *guard.as_mut()?.port, 5, &[]).ok()?.try_into().ok()
+}
+
 pub fn poll() -> Option<KeyboardStatus> {
     let mut guard = USB.lock().unwrap();
     let usb = guard.as_mut()?;
@@ -111,6 +116,15 @@ pub fn poll() -> Option<KeyboardStatus> {
         st.found = true;
         st.encoder_live_available = true;
         st.studio_available = usb.studio.is_some();
+        // Older firmware rejects op 5; retain live editing without telemetry.
+        if let Ok(bytes) = exchange(&mut *usb.port, 5, &[]) {
+            if let [_, right, left, game] = bytes[..] {
+                st.layer_notify_available = true;
+                st.right_battery = (right <= 100).then_some(right);
+                st.left_battery = (left <= 100).then_some(left);
+                st.game_mode = game != 0;
+            }
+        }
         Ok(())
     })();
     st.last_error = result.err();

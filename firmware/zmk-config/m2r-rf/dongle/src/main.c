@@ -24,6 +24,8 @@
 enum { ID_KBD = 1, ID_CONSUMER, ID_MOUSE, ID_STATS, ID_STATUS };
 #define STATS_LEN 44
 #define STATUS_LEN 8
+#define ID_LIVE 6
+#include <zephyr/sys/byteorder.h>
 
 static const uint8_t hid_desc[] = {
     0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, /* キーボード */
@@ -57,6 +59,7 @@ static const uint8_t hid_desc[] = {
     0x85, ID_STATS,                           /* */
     0x09, 0x02, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, STATS_LEN, 0xB1, 0x02, /* */
     0x85, ID_STATUS, 0x09, 0x03, 0x95, STATUS_LEN, 0xB1, 0x02, /* 状態 */
+    0x85, ID_LIVE, 0x09, 0x04, 0x95, STATS_LEN, 0xB1, 0x02,
     0xC0,
 };
 
@@ -153,11 +156,29 @@ static void out_push(uint8_t type, const void *data, uint8_t len, uint16_t age) 
     k_sem_give(&wake);
 }
 
+/* Radio ISR appends in order. Only publish complete replies to the host. */
+static uint8_t live_status[4];
+static struct {
+    uint16_t id, size, cursor;
+    uint8_t flags, bytes[16384];
+} live;
+
 static void prx_record(void *ctx, const struct rf_rec *r) {
     static const uint8_t want[] = {
         [RF_REC_KBD] = 8, [RF_REC_CONSUMER] = 12, [RF_REC_MOUSE] = sizeof(struct rf_mouse)};
 
-    if (r->type == RF_REC_STAT) {
+    if (r->type == RF_REC_LAYER && r->len == sizeof(live_status)) {
+        memcpy(live_status, r->data, sizeof(live_status));
+    } else if (r->type == RF_REC_LIVE && r->len >= 5 && live.id && !live.flags &&
+               sys_get_le16(r->data) == live.id) {
+        if (sys_get_le16(r->data + 2) != live.size || live.size + r->len - 5 > sizeof(live.bytes)) {
+            live.flags = 3;
+            return;
+        }
+        memcpy(live.bytes + live.size, r->data + 5, r->len - 5);
+        live.size += r->len - 5;
+        live.flags = r->data[4];
+    } else if (r->type == RF_REC_STAT) {
         struct latency l;
 
         if (r->len == sizeof(l)) {
@@ -175,6 +196,8 @@ static void prx_record(void *ctx, const struct rf_rec *r) {
 static void prx_right_down(void *ctx) {
     static const uint8_t zero[12];
 
+    memset(live_status, 0, sizeof(live_status));
+    live.id = 0;
     out_push(RF_REC_KBD, zero, 8, 0);
     out_push(RF_REC_CONSUMER, zero, 12, 0);
     out_push(RF_REC_MOUSE, zero, sizeof(struct rf_mouse), 0);
@@ -200,12 +223,30 @@ static void fill_status(uint8_t *b) {
            (left && prx.left_battery) << 4 | (right && prx.right_battery_ok) << 5;
     b[2] = prx.left_battery;
     b[3] = prx.right_battery;
+    memcpy(b + 4, live_status, sizeof(live_status));
 }
 
 static int on_get_report(const struct device *dev, struct usb_setup_packet *setup, int32_t *len,
                          uint8_t **data) {
     static uint8_t buf[1 + STATS_LEN];
 
+    if (setup->wValue == ((3 << 8) | ID_LIVE)) {
+        unsigned int key = irq_lock();
+        memset(buf, 0, sizeof(buf));
+        buf[0] = ID_LIVE;
+        sys_put_le16(live.id, buf + 1);
+        if (live.flags) {
+            uint8_t n = MIN(live.size - live.cursor, STATS_LEN - 4);
+            memcpy(buf + 5, live.bytes + live.cursor, n);
+            live.cursor += n;
+            buf[3] = live.cursor == live.size ? live.flags : 0;
+            buf[4] = n;
+        }
+        irq_unlock(key);
+        *data = buf;
+        *len = sizeof(buf);
+        return 0;
+    }
     if (setup->wValue == ((3 << 8) | ID_STATUS)) {
         unsigned int key = irq_lock();
 
@@ -246,7 +287,30 @@ static int on_get_report(const struct device *dev, struct usb_setup_packet *setu
     return 0;
 }
 
-static const struct hid_ops ops = {.int_in_ready = on_in_ready, .get_report = on_get_report};
+static int on_set_report(const struct device *dev, struct usb_setup_packet *setup, int32_t *len,
+                         uint8_t **data) {
+    if (setup->wValue != ((3 << 8) | ID_LIVE) || *len < 7 || (*data)[0] != ID_LIVE)
+        return -ENOTSUP;
+    uint8_t n = (*data)[1];
+    uint8_t *packet = *data + 2;
+    if (n < 5 || n > RF_REC_MAX || n + 2 > *len) return -EINVAL;
+    unsigned int key = irq_lock();
+    struct rf_queue *q = &prx.st[RF_RIGHT].arq.q;
+    if (!live_status[0] || !prx.st[RF_RIGHT].up || q->count >= RF_QUEUE_LEN - 4) {
+        irq_unlock(key);
+        return -EBUSY;
+    }
+    if (!sys_get_le16(packet + 2)) {
+        live.id = sys_get_le16(packet);
+        live.size = live.cursor = live.flags = 0;
+    }
+    rf_queue_push(q, RF_REC_LIVE, packet, n, rf_now(), 0);
+    irq_unlock(key);
+    return 0;
+}
+
+static const struct hid_ops ops = {.int_in_ready = on_in_ready, .get_report = on_get_report,
+                                   .set_report = on_set_report};
 
 static void on_usb(enum usb_dc_status_code status, const uint8_t *param) {
     switch (status) {
