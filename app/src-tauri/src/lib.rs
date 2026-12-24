@@ -144,23 +144,21 @@ fn hide_main_window_raw(win: &tauri::Window) {
     }
 }
 
+// Windows keeps WS_VISIBLE set when a gesture minimizes the window.
+fn visible_and_not_minimized(win: &tauri::WebviewWindow) -> bool {
+    #[cfg(windows)]
+    if let Ok(h) = win.hwnd() {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+        let hwnd = HWND(h.0);
+        return unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() };
+    }
+    win.is_visible().unwrap_or(false) && !win.is_minimized().unwrap_or(false)
+}
+
 fn toggle_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
-        #[cfg(windows)]
-        let actually_visible = win
-            .hwnd()
-            .ok()
-            .map(|h| unsafe {
-                use windows::Win32::Foundation::HWND;
-                use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
-                let hwnd = HWND(h.0);
-                IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool()
-            })
-            .unwrap_or_else(|| win.is_visible().unwrap_or(false));
-        #[cfg(not(windows))]
-        let actually_visible = win.is_visible().unwrap_or(false) && !win.is_minimized().unwrap_or(false);
-
-        if actually_visible {
+        if visible_and_not_minimized(&win) {
             let _ = win.hide();
             #[cfg(windows)]
             if let Ok(hwnd) = win.hwnd() {
@@ -178,20 +176,7 @@ fn toggle_main_window(app: &AppHandle) {
 
 fn toggle_hud_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("hud") {
-        #[cfg(windows)]
-        let actually_visible = win
-            .hwnd()
-            .ok()
-            .map(|h| unsafe {
-                use windows::Win32::Foundation::HWND;
-                use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
-                IsWindowVisible(HWND(h.0)).as_bool()
-            })
-            .unwrap_or_else(|| win.is_visible().unwrap_or(false));
-        #[cfg(not(windows))]
-        let actually_visible = win.is_visible().unwrap_or(false);
-
-        if actually_visible {
+        if visible_and_not_minimized(&win) {
             let _ = win.hide();
             #[cfg(windows)]
             if let Ok(hwnd) = win.hwnd() {
@@ -202,6 +187,8 @@ fn toggle_hud_window(app: &AppHandle) {
                 }
             }
         } else {
+            // A previous hide can leave the HUD both hidden and minimized.
+            let _ = win.unminimize();
             let _ = win.center();
             let _ = win.show();
             #[cfg(windows)]
@@ -209,10 +196,10 @@ fn toggle_hud_window(app: &AppHandle) {
                 unsafe {
                     use windows::Win32::Foundation::HWND;
                     use windows::Win32::UI::WindowsAndMessaging::{
-                        SetForegroundWindow, ShowWindow, SW_SHOW,
+                        SetForegroundWindow, ShowWindow, SW_RESTORE,
                     };
                     let h = HWND(hwnd.0);
-                    let _ = ShowWindow(h, SW_SHOW);
+                    let _ = ShowWindow(h, SW_RESTORE);
                     let _ = SetForegroundWindow(h);
                 }
             }
