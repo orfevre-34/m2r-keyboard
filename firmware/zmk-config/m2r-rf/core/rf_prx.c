@@ -3,13 +3,120 @@
 #include <string.h>
 
 #define DWELL_US 25000 /* PTX が全チャネルを 2 周試す間に 1 度は重なる長さ */
-/* 右の往復の半分以上が失われる状態が続いたら移る。それ未満の損失と左右の衝突は再送で足りる */
-#define LOSS_HOP 40
+/* 右は、往復の約 4 割以上が失われる状態が続いたら移る。それ未満の損失と左右の衝突は再送で足りる。
+ * 左は、外部の干渉で左だけが失うことがある(実測)ので、左の損失でも移る。ただし左は右との衝突で
+ * 1〜2 回失敗することが多く、これはチャネルを変えても減らない。そこで、探し始めるほど続けて失敗した
+ * 送信(RF_SAME_CHAN_TRIES 回以上)の割合を見る。衝突だけなら約 5%(全チャネルで 1 割失っても約 13%)、
+ * 干渉のあるチャネルでは 5 割を超える(模擬実行)。3 割 3 分を超える状態が続くと増えていく */
+#define LOSS_HOP_RIGHT 40
+#define LOSS_HOP_LEFT 16
+#define LEFT_RUN_WEIGHT 2
+/* 損失で離れたチャネルには、しばらく戻らない。同じチャネルで繰り返したら倍にしていく */
+#define AVOID_US 10000000
+#define STRIKES_MAX 5
+#define STRIKES_FORGET_US 600000000
+/* 受信が途絶えて探す間は、同じチャネルを続けて選ばず、全チャネルを回る */
+#define SEARCH_AVOID_US (RF_CHANNELS * DWELL_US)
+/* 雑音の測定は 20ms に 1 回、他のチャネルを順に 1 つずつ。各チャネルを約 0.14 秒ごとに測る */
+#define SCAN_US 20000
+#define NOISE_UNKNOWN (-90 * 16)
+#define NOISE_AVOIDED (100 * 16) /* どの雑音よりも悪く見る */
+#define NEXT_MARGIN (3 * 16)     /* 知らせ済みの移り先を変えるのは、3dB 以上良いときだけ */
+
+#define ST_BIT(st) ((uint8_t)(1u << (st)))
+
+static uint8_t hop_limit(uint8_t st) { return st == RF_LEFT ? LOSS_HOP_LEFT : LOSS_HOP_RIGHT; }
+
+/* 小さいほど良い。避けている間は、避ける期間が早く終わるものから使う */
+static int32_t score(const struct rf_prx *p, uint8_t c, int64_t now) {
+    int32_t s = p->noise[c] ? p->noise[c] : NOISE_UNKNOWN;
+    if (now < p->avoid_until[c]) {
+        s += NOISE_AVOIDED + (int32_t)((p->avoid_until[c] - now) / 100000);
+    }
+    return s;
+}
+
+/* いまのチャネルを除いて最も良いもの。同じなら番号順で次のもの */
+static uint8_t best(const struct rf_prx *p, int64_t now) {
+    uint8_t b = (uint8_t)((p->chan + 1) % RF_CHANNELS);
+    int32_t bs = score(p, b, now);
+    for (uint8_t i = 2; i < RF_CHANNELS; i++) {
+        uint8_t c = (uint8_t)((p->chan + i) % RF_CHANNELS);
+        int32_t s = score(p, c, now);
+        if (s < bs) {
+            b = c;
+            bs = s;
+        }
+    }
+    return b;
+}
+
+/* 知らせている移り先を見直す。左は約 1 秒ごとにしか聞かないので、頻繁には変えない */
+static void update_next(struct rf_prx *p, int64_t now) {
+    uint8_t b = best(p, now);
+    if (p->next == p->chan || score(p, b, now) + NEXT_MARGIN < score(p, p->next, now)) {
+        p->next = b;
+    }
+}
+
+/* 知らせておいた移り先へ移る。bad なら、離れるチャネルをしばらく使わない */
+static void hop(struct rf_prx *p, int64_t now, bool bad) {
+    uint8_t from = p->chan;
+    int64_t until;
+
+    if (bad) {
+        if (now - p->avoid_until[from] > STRIKES_FORGET_US) {
+            p->strikes[from] = 0;
+        }
+        if (p->strikes[from] < STRIKES_MAX) {
+            p->strikes[from]++;
+        }
+        until = now + ((int64_t)AVOID_US << (p->strikes[from] - 1));
+    } else {
+        until = now + SEARCH_AVOID_US;
+    }
+    if (p->avoid_until[from] < until) {
+        p->avoid_until[from] = until;
+    }
+    if (p->next == from) {
+        update_next(p, now);
+    }
+    p->chan = p->next;
+    p->next = best(p, now);
+    memset(p->loss, 0, sizeof(p->loss));
+    p->hop_why = 0;
+    /* 移ったことを知らずに古いチャネルで失敗した分は、新しいチャネルの損失に数えない */
+    p->fresh = ST_BIT(RF_LEFT) | ST_BIT(RF_RIGHT);
+}
 
 void rf_prx_init(struct rf_prx *p, const struct rf_prx_cb *cb, void *ctx) {
     memset(p, 0, sizeof(*p));
     p->cb = cb;
     p->ctx = ctx;
+    p->next = 1;
+}
+
+int rf_prx_scan(struct rf_prx *p, int64_t now) {
+    if (!p->have_net || p->pairing || now < p->scan_at) {
+        return -1;
+    }
+    p->scan_at = now + SCAN_US;
+    p->scan = (uint8_t)((p->scan + 1) % RF_CHANNELS);
+    if (p->scan == p->chan) {
+        p->scan = (uint8_t)((p->scan + 1) % RF_CHANNELS);
+    }
+    return p->scan;
+}
+
+void rf_prx_noise(struct rf_prx *p, int64_t now, uint8_t c, int dbm) {
+    int16_t v = (int16_t)((dbm < -127 ? -127 : dbm > -1 ? -1 : dbm) * 16);
+
+    if (c >= RF_CHANNELS) {
+        return;
+    }
+    /* 1 回の測定は一瞬なので、干渉が出ている時間の割合が平均に表れる */
+    p->noise[c] = p->noise[c] ? (int16_t)(p->noise[c] + (v - p->noise[c]) / 16) : v;
+    update_next(p, now);
 }
 
 void rf_prx_set_net(struct rf_prx *p, const uint8_t net_key[RF_KEY_LEN]) {
@@ -170,10 +277,18 @@ static size_t on_data(struct rf_prx *p, uint8_t st, const uint8_t *f, uint8_t *r
     if (st == RF_RIGHT || !p->st[RF_RIGHT].up) {
         p->hold_until = now + 2 * hint + 12000;
     }
-    if (st == RF_RIGHT) {
-        p->loss += retries ? retries : -1;
-        if (p->loss < 0) {
-            p->loss = 0;
+    if (p->fresh & ST_BIT(st)) {
+        p->fresh &= (uint8_t)~ST_BIT(st);
+    } else {
+        int16_t add = st == RF_RIGHT                     ? (retries ? retries : -1)
+                      : retries >= RF_SAME_CHAN_TRIES ? LEFT_RUN_WEIGHT
+                                                         : -1;
+        p->loss[st] = (int16_t)(p->loss[st] + add);
+        if (p->loss[st] < 0) {
+            p->loss[st] = 0;
+        }
+        if (p->loss[st] >= hop_limit(st)) {
+            p->hop_why |= ST_BIT(st);
         }
     }
 
@@ -203,15 +318,23 @@ static size_t on_data(struct rf_prx *p, uint8_t st, const uint8_t *f, uint8_t *r
         }
     }
 
-    /* 損失が多ければ、この ACK で次のチャネルを知らせてから移る。ACK が失われても、
-     * PTX は数回の失敗のあと次のチャネルから順に試すので見つかる */
-    if (p->loss >= LOSS_HOP) {
-        p->loss = 0;
-        p->n_hop++;
-        p->chan = (uint8_t)((p->chan + 1) % RF_CHANNELS);
+    /* 損失が多ければ、この ACK で新しいチャネルを知らせてから移る。左の損失で移るときは、右からの
+     * 次の DATA を待って右への ACK で知らせる(右は ACK を受け取りやすく、右が途切れなければ
+     * 待ち受けを続けられる)。ACK を逃した側は、前もって知らせた移り先を最初に試すので見つかる */
+    if (p->hop_why && (st == RF_RIGHT || !p->st[RF_RIGHT].up)) {
+        if (now < p->avoid_until[p->next]) {
+            /* 移り先も、最近損失で離れたチャネルしかない。どこも同じように悪いので、移って探させる
+             * 手間を増やさずに留まる。避ける期間が切れたら、また移れるようになる */
+            memset(p->loss, 0, sizeof(p->loss));
+            p->hop_why = 0;
+        } else {
+            p->n_hop++;
+            p->n_hop_left += (p->hop_why & ST_BIT(RF_LEFT)) != 0;
+            hop(p, now, true);
+        }
     }
 
-    body[0] = flags;
+    body[0] = flags | RF_ACK_NEXT | (uint8_t)(p->next << RF_ACK_NEXT_SHIFT);
     size_t len = rf_arq_fill(&s->arq, &body[1], &body[RF_BODY_HDR], now);
     body[2] = s->arq.rx_seq;
     body[3] = p->chan;
@@ -271,6 +394,11 @@ size_t rf_prx_frame(struct rf_prx *p, int64_t now, uint8_t st, const uint8_t *f,
         return on_data(p, st, f, reply, now);
     }
     if (f[0] == RF_F_HELLO && rf_check_hello(&p->net, st, f, r) && rf_random(d, sizeof(d))) {
+        /* つながっていた相手が、送り直しを使い切って HELLO からやり直した。次の DATA で移る。
+         * 移ったことを知らずに探していた場合は数えない */
+        if (p->st[st].up && !(p->fresh & ST_BIT(st))) {
+            p->hop_why |= ST_BIT(st);
+        }
         /* 古い HELLO の再送でも今のセッションは壊さない。新しい鍵で DATA が届いてから切り替える */
         rf_session_init(&p->st[st].pend, &p->net, st, r, d);
         p->st[st].pend_ok = true;
@@ -300,12 +428,12 @@ int64_t rf_prx_tick(struct rf_prx *p, int64_t now) {
             }
         }
     }
-    /* 来るはずのフレームが来なければ、チャネルが塞がれたとみなして順に変える */
+    /* 来るはずのフレームが来なければ、チャネルが塞がれたとみなして良い順に変えていく */
     if (now >= p->hold_until) {
         if (now >= p->dwell_until) {
-            p->chan = (uint8_t)((p->chan + 1) % RF_CHANNELS);
+            p->n_search++;
+            hop(p, now, false);
             p->dwell_until = now + DWELL_US;
-            p->loss = 0;
         }
         return p->dwell_until < next ? p->dwell_until : next;
     }

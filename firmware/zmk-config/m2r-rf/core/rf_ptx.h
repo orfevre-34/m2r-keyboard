@@ -42,6 +42,7 @@ struct rf_ptx {
     int64_t last_ok, fail_since, last_activity, not_before, burst_at, burst_end, stage_start, ack_at;
     uint32_t prng;
     uint8_t station, state, chan, home, sweep, fails, burst_left;
+    uint8_t alt; /* ドングルが次に移る予定のチャネル(ACK で知らされる)。RF_CHANNELS 以上なら不明 */
     bool up, usb, peer, held, have_r, resume;
     uint8_t r[8];
     /* ペアリング */

@@ -173,10 +173,11 @@ static void test_queue(void) {
 #define T_TIMEOUT 700 /* 送信完了から返信の先頭を待つ時間 */
 #define T_HFXO 400
 #define HF_KEEP 5000
+#define T_SCAN 60 /* ドングルが ACK の後で他のチャネルの雑音を測る間、受信できない時間 */
 
 static int64_t air(size_t len) { return (int64_t)(2 + 4 + len + 3) * 4; } /* 2Mbps */
 
-enum phase { IDLE, PREP, TX, WAIT, RX };
+enum phase { IDLE, PREP, TX, WAIT, RX, SCAN };
 
 struct node {
     struct rf_ptx p;
@@ -200,11 +201,26 @@ struct sim {
     uint8_t dchan, dbuf[RF_FRAME_MAX];
     size_t dlen;
     double loss[RF_CHANNELS];
+    /* 外部の干渉。busy は電波が出ている時間の割合で、ドングルの雑音の測定にも表れる。burst が 0 なら
+     * フレームごとに独立に、0 でなければ平均 burst us の塊で出る。干渉の間に失う割合は局ごとに違う
+     * (受信電力の余裕が左右で違う)。sloss はその局の DATA と ACK の両方に掛かる */
+    double busy[RF_CHANNELS], sloss[3][RF_CHANNELS];
+    int64_t burst[RF_CHANNELS], toggle[RF_CHANNELS];
+    bool on[RF_CHANNELS];
+    int64_t on_chan[RF_CHANNELS]; /* ドングルが各チャネルで待ち受けた時間 */
+    int drops[3], left_drops; /* 左右が切断と判断した回数 / ドングルが左の切断を右へ伝えた回数 */
+    int scans;
     /* 上位層 */
     uint8_t left_phys[6], right_view[6], pc[8];
     int left_edges, pc_edges;
     int right_batt, left_link;
     int64_t edge_t, lat_sum, lat_max;
+    /* 左の打鍵ごとの時刻と、その時点の左の物理状態。PC の状態が一致したら、そこまでが届いた */
+    struct {
+        int64_t t;
+        uint8_t keys[6];
+    } pend[64];
+    int npend;
     int lat_n, right_down_n, links[3], mode_at_left, mode_ack;
     long mouse_in, mouse_out;
     bool room;
@@ -235,6 +251,7 @@ static void cb_link(void *ctx, bool up) {
     S.links[st] += up;
     if (!up) {
         S.down_at[st] = S.now;
+        S.drops[st]++;
     }
     if (st == RF_LEFT && up) {
         push_left();
@@ -259,6 +276,7 @@ static void cb_record(void *ctx, const struct rf_rec *r) {
         send_kbd();
     }
     if (st == RF_RIGHT && r->type == RF_REC_LEFT_LINK) {
+        S.left_drops += S.left_link && !r->data[0];
         S.left_link = r->data[0];
         if (!r->data[0]) {
             memset(S.right_view, 0, 6);
@@ -287,6 +305,11 @@ static void cb_done_p(void *ctx) { (void)ctx, S.pair_done++; }
 static const struct rf_ptx_cb PCB = {cb_link, cb_record, cb_usb, cb_peer_p, cb_done_p};
 
 static bool d_room(void *c) { return (void)c, S.room; }
+static void lat_add(int64_t l) {
+    S.lat_sum += l;
+    S.lat_n++;
+    S.lat_max = l > S.lat_max ? l : S.lat_max;
+}
 static void d_record(void *c, const struct rf_rec *r) {
     (void)c;
     if (r->type == RF_REC_LIVE) {
@@ -297,13 +320,20 @@ static void d_record(void *c, const struct rf_rec *r) {
     if (r->type == RF_REC_KBD) {
         if (memcmp(S.pc, r->data, 8)) {
             S.pc_edges++;
-            if (S.edge_t) {
-                int64_t l = S.now - S.edge_t;
-                S.lat_sum += l;
-                S.lat_n++;
-                S.lat_max = l > S.lat_max ? l : S.lat_max;
-                S.edge_t = 0;
+            int j = -1;
+            for (int i = 0; i < S.npend; i++) {
+                j = memcmp(S.pend[i].keys, r->data, 6) ? j : i;
             }
+            for (int i = 0; i <= j; i++) {
+                lat_add(S.now - S.pend[i].t);
+            }
+            if (j >= 0) {
+                S.npend -= j + 1;
+                memmove(S.pend, &S.pend[j + 1], sizeof(S.pend[0]) * (size_t)S.npend);
+            } else if (S.edge_t) {
+                lat_add(S.now - S.edge_t);
+            }
+            S.edge_t = 0;
         }
         memcpy(S.pc, r->data, 8);
     }
@@ -358,10 +388,39 @@ static void sim_init(double loss) {
 }
 
 static bool lost(uint8_t ch) { return (rnd() % 10000) < S.loss[ch] * 10000; }
+static bool interfered(uint8_t ch) {
+    if (S.burst[ch]) {
+        return S.on[ch];
+    }
+    return S.busy[ch] > 0 && (rnd() % 10000) < S.busy[ch] * 10000;
+}
+static bool lost_by(int st, uint8_t ch) {
+    bool l = lost(ch);
+    return (S.sloss[st][ch] > 0 && interfered(ch) && (rnd() % 10000) < S.sloss[st][ch] * 10000) || l;
+}
+
+/* 塊で出る干渉の、次に出る(止む)時刻。長さは平均の 0〜2 倍で一様にばらつかせる */
+static void interfere_step(void) {
+    for (int c = 0; c < RF_CHANNELS; c++) {
+        if (S.burst[c] && S.now >= S.toggle[c]) {
+            S.on[c] = !S.on[c] && S.busy[c] > 0;
+            double mean = S.on[c] ? (double)S.burst[c] : S.burst[c] * (1 - S.busy[c]) / S.busy[c];
+            S.toggle[c] = S.now + 1 + (int64_t)(mean * 2 * (rnd() % 1000) / 1000);
+        }
+    }
+}
+
+/* RSSI の 1 回の測定値(dBm)。外部の電波が出ていれば強く、なければ熱雑音の近くになる */
+static int noise_sample(uint8_t ch) {
+    return interfered(ch) ? -50 - (int)(rnd() % 15) : -97 + (int)(rnd() % 5) - 2;
+}
 
 static void step_ptx(int st) {
     struct node *n = &S.n[st];
     if (!n->on) {
+        if (S.dph == RX && S.dsrc == st) {
+            S.dph = IDLE; /* 送信の途中で電源が切れた。ドングルは CRC の誤りとして受信し直す */
+        }
         return;
     }
     switch (n->ph) {
@@ -385,7 +444,7 @@ static void step_ptx(int st) {
             n->chan = n->p.chan;
             n->pipe = rf_ptx_station(&n->p);
             n->ph = TX;
-            n->bad = lost(n->chan);
+            n->bad = lost_by(st, n->chan);
             n->until = S.now + T_RAMP + air(n->len);
             n->tx_time += T_RAMP + air(n->len);
             if (S.ncap < 4000) {
@@ -429,6 +488,7 @@ static void step_ptx(int st) {
         }
         break;
     case RX:
+    case SCAN:
         break;
     }
 }
@@ -440,6 +500,8 @@ static void step_dongle(void) {
     if (S.dph == IDLE) {
         rf_prx_tick(&S.d, S.now);
         S.dchan = S.d.chan;
+    } else if (S.dph == SCAN && S.now >= S.duntil) {
+        S.dph = IDLE;
     } else if (S.dph == PREP && S.now >= S.duntil) {
         S.dph = TX;
         S.duntil = S.now + T_RAMP + air(S.dlen);
@@ -449,8 +511,16 @@ static void step_dongle(void) {
     } else if (S.dph == TX && S.now >= S.duntil) {
         struct node *n = &S.n[S.dsrc];
         S.dph = IDLE;
+        /* ACK を送り終えた直後に、他のチャネルの雑音を測る(dongle/src/main.c の on_radio) */
+        int c = rf_prx_scan(&S.d, S.now);
+        if (c >= 0) {
+            rf_prx_noise(&S.d, S.now, (uint8_t)c, noise_sample((uint8_t)c));
+            S.dph = SCAN;
+            S.duntil = S.now + T_SCAN;
+            S.scans++;
+        }
         if (n->ph == RX) {
-            bool bad = lost(n->chan);
+            bool bad = lost_by(S.dsrc, n->chan);
             struct node *o = &S.n[3 - S.dsrc];
             bad |= o->on && o->ph == TX && o->chan == n->chan;
             n->ph = IDLE;
@@ -474,6 +544,10 @@ static void dongle_off(void) {
 
 static void run(int64_t us) {
     for (int64_t end = S.now + us; S.now < end; S.now += STEP) {
+        if (S.don) {
+            S.on_chan[S.d.chan] += STEP;
+        }
+        interfere_step();
         step_ptx(RF_LEFT);
         step_ptx(RF_RIGHT);
         step_dongle();
@@ -493,7 +567,12 @@ static void key(int k, bool down) {
     S.n[RF_LEFT].p.held = memcmp(S.left_phys, (uint8_t[6]){0}, 6) != 0;
     S.left_edges++;
     push_left();
-    S.edge_t = S.now;
+    if (S.npend == 64) { /* 届かないまま溜まった。古い分は遅延を数えない */
+        memmove(S.pend, &S.pend[1], sizeof(S.pend[0]) * 63);
+        S.npend--;
+    }
+    S.pend[S.npend].t = S.now;
+    memcpy(S.pend[S.npend++].keys, S.left_phys, 6);
 }
 
 static void same_state(const char *what) {
@@ -523,6 +602,9 @@ static void test_typing(double loss, bool mouse) {
     CHECK(S.pc_edges == S.left_edges, "変化の回数 %d / %d", S.pc_edges, S.left_edges);
     CHECK(S.mouse_in == S.mouse_out, "移動量 %ld / %ld", S.mouse_in, S.mouse_out);
     CHECK(S.down_at[1] == 0 && S.down_at[2] == 0, "途中で切断");
+    /* 左右の衝突と少しの損失は再送で足りるので、チャネルはほとんど変えない */
+    CHECK(loss > 0 || S.d.n_hop == 0, "衝突だけでチャネルを変えた %u", S.d.n_hop);
+    CHECK(loss > 0.1 || S.d.n_hop <= 3, "損失 %.0f%% でチャネルを変えた %u", loss * 100, S.d.n_hop);
     printf("  損失 %2.0f%% %s: 左の打鍵からドングルまで 平均 %.2fms 最大 %.2fms、再送 左 %u/%u 右 %u/%u、チャネル変更 %u\n",
            loss * 100, mouse ? "+ マウス" : "        ", (double)S.lat_sum / S.lat_n / 1000,
            (double)S.lat_max / 1000, S.n[1].p.n_fail, S.n[1].p.n_tx, S.n[2].p.n_fail,
@@ -901,6 +983,132 @@ static void test_pairing(double loss) {
            (S.now - 4000000 - t0) / 1000.0, loss * 100);
 }
 
+/* ---------- 外部の干渉で、チャネルごとに損失が違う ---------- */
+
+
+/* 左の物理キーをでたらめに押し離しし、右はトラックボールを動かし続ける */
+static void type_for(int64_t us, bool mouse) {
+    for (int64_t end = S.now + us; S.now < end;) {
+        int k = (int)(rnd() % 43);
+        key(k, !(S.left_phys[k / 8] & (1 << (k % 8))));
+        if (mouse) {
+            struct rf_mouse m = {.d = {(int16_t)(rnd() % 40)}};
+            S.mouse_in += m.d[0];
+            rf_ptx_push(&S.n[RF_RIGHT].p, RF_REC_MOUSE, &m, sizeof(m), S.now);
+        }
+        run(15000 + rnd() % 30000);
+    }
+}
+
+static void reset_stats(void) {
+    S.lat_sum = S.lat_max = 0;
+    S.lat_n = S.npend = 0;
+    memset(S.on_chan, 0, sizeof(S.on_chan));
+    S.drops[RF_LEFT] = S.drops[RF_RIGHT] = S.left_drops = 0;
+}
+
+/* 干渉のあるチャネル(busy が大きい)で待ち受けた時間の割合 */
+static double bad_share(void) {
+    int64_t all = 0, bad = 0;
+    for (int c = 0; c < RF_CHANNELS; c++) {
+        all += S.on_chan[c];
+        bad += S.busy[c] >= 0.2 ? S.on_chan[c] : 0;
+    }
+    return all ? (double)bad / all : 0;
+}
+
+static void print_span(const char *what) {
+    printf("  %s: 左の打鍵から PC まで 平均 %.2fms 最大 %.2fms、干渉のあるチャネルにいた割合 %.0f%%、"
+           "切断 左 %d 右 %d ドングルが左を切断 %d、損失によるチャネル変更 %u\n",
+           what, S.lat_n ? (double)S.lat_sum / S.lat_n / 1000 : 0, (double)S.lat_max / 1000,
+           bad_share() * 100, S.drops[RF_LEFT], S.drops[RF_RIGHT], S.left_drops, S.d.n_hop);
+}
+
+/* 実測(左が 4 つのチャネルで切れ、2414MHz では安定)に合わせ、8 チャネル中 4 つに、約 1ms の塊で
+ * 出る干渉を置く(混んだ Wi-Fi など)。干渉の間、左はフレームを失い、受信電力に余裕のある右は 15% だけ
+ * 失う。干渉は、つながった時点で使っているチャネルと、その次の 2 つ(順送りで移る先)に置く。
+ * 修正前のコアでは、左の打鍵の遅延が平均 39ms・最大 452ms、切断 1 回(最初の 20 秒)になり、実測
+ * (平均 25〜98ms、最大 194〜434ms、切断を繰り返す)に近い */
+static void test_bad_channels(void) {
+    static const uint8_t bad[4] = {0, 1, 2, 5};
+    static const double duty[4] = {0.55, 0.45, 0.65, 0.55};
+
+    sim_init(0);
+    run(500000);
+    CHECK(S.links[1] >= 1 && S.links[2] >= 1, "接続 %d %d", S.links[1], S.links[2]);
+    for (int c = 0; c < RF_CHANNELS; c++) {
+        S.busy[c] = 0.02;
+    }
+    for (int i = 0; i < 4; i++) {
+        uint8_t c = (uint8_t)((S.d.chan + bad[i]) % RF_CHANNELS);
+        S.busy[c] = duty[i];
+        S.burst[c] = 1000;
+        S.sloss[RF_LEFT][c] = 1;
+        S.sloss[RF_RIGHT][c] = 0.15;
+    }
+    S.pc_edges = S.left_edges = 0;
+    reset_stats();
+    type_for(20000000, true);
+    print_span("最初の 20 秒");
+    int drops = S.drops[RF_LEFT] + S.drops[RF_RIGHT] + S.left_drops;
+    reset_stats();
+    type_for(40000000, true);
+    run(300000);
+    print_span("続く 40 秒  ");
+    same_state("干渉のあるチャネルでの打鍵");
+    CHECK(S.pc_edges == S.left_edges, "変化の回数 %d / %d", S.pc_edges, S.left_edges);
+    CHECK(S.mouse_in == S.mouse_out, "移動量 %ld / %ld", S.mouse_in, S.mouse_out);
+    CHECK(bad_share() < 0.05, "干渉のないチャネルへ移って留まる %.0f%%", bad_share() * 100);
+    CHECK(drops == 0, "移るまでに切断しない %d", drops);
+    CHECK(S.drops[RF_LEFT] + S.drops[RF_RIGHT] + S.left_drops == 0, "移った後に切断しない");
+    CHECK(S.lat_max < 50000, "移った後の左の最大遅延 %.1fms", S.lat_max / 1000.0);
+}
+
+/* 使っているチャネルが悪くなるたびに移る。左だけが失う場合も移る。移るときに入力を落とさず、
+ * 切断もしない(移ったことを知らせる ACK を逃した側も、ドングルを見つけ直す) */
+static void test_hop_clean(void) {
+    int moved = 0;
+    int64_t worst = 0, total = 0;
+
+    sim_init(0.01);
+    for (int c = 0; c < RF_CHANNELS; c++) {
+        S.busy[c] = 0.02;
+    }
+    run(500000);
+    S.pc_edges = S.left_edges = 0;
+    reset_stats();
+    for (int i = 0; i < 12; i++) {
+        uint8_t c = S.d.chan;
+        int st = i % 3 == 2 ? RF_RIGHT : RF_LEFT;
+        S.sloss[st][c] = 1; /* フレームの半分を失う */
+        S.busy[c] = 0.5;
+        int64_t t0 = S.now;
+        while (S.d.chan == c && S.now - t0 < 10000000) {
+            type_for(100000, true);
+        }
+        moved += S.d.chan != c;
+        worst = S.now - t0 > worst ? S.now - t0 : worst;
+        total += S.now - t0;
+        type_for(2000000, true);
+        S.sloss[st][c] = 0;
+        S.busy[c] = 0.02;
+    }
+    run(300000);
+    printf("  12 回の悪化: 左の打鍵から PC まで 平均 %.2fms 最大 %.2fms、切断 左 %d 右 %d "
+           "ドングルが左を切断 %d、損失によるチャネル変更 %u\n",
+           (double)S.lat_sum / S.lat_n / 1000, (double)S.lat_max / 1000, S.drops[RF_LEFT],
+           S.drops[RF_RIGHT], S.left_drops, S.d.n_hop);
+    printf("  悪くなってから移るまで 平均 %.1f 秒 最大 %.1f 秒(移れたのは %d / 12 回)\n", total / 12e6,
+           worst / 1e6, moved);
+    same_state("移った後");
+    CHECK(moved == 12, "悪くなったチャネルから移る %d / 12", moved);
+    CHECK(S.pc_edges == S.left_edges, "変化の回数 %d / %d", S.pc_edges, S.left_edges);
+    CHECK(S.mouse_in == S.mouse_out, "移動量 %ld / %ld", S.mouse_in, S.mouse_out);
+    CHECK(S.drops[RF_LEFT] + S.drops[RF_RIGHT] + S.left_drops == 0, "移るときに切断しない %d %d %d",
+          S.drops[RF_LEFT], S.drops[RF_RIGHT], S.left_drops);
+    CHECK(S.lat_max < 250000, "左の最大遅延 %.1fms", S.lat_max / 1000.0);
+}
+
 /* 右の無線使用時間から平均電流を見積もる(RF.md の表の元) */
 static void test_power(void) {
     static const struct {
@@ -962,6 +1170,8 @@ int main(void) {
     RUN(test_peer(0.1));
     RUN(test_pairing(0));
     RUN(test_pairing(0.2));
+    RUN(test_bad_channels());
+    RUN(test_hop_clean());
     RUN(test_power());
     printf("%d 件中 %d 件が失敗\n", checks, failures);
     return failures != 0;

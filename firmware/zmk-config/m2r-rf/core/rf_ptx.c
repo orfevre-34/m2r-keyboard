@@ -2,7 +2,6 @@
 
 #include <string.h>
 
-#define SAME_CHAN_TRIES 3
 #define SWEEP (RF_CHANNELS * 2)
 #define LINKED_TRIES 27 /* 元のチャネルを挟みながら全チャネルを 1 周半 */
 #define BURST_PAUSE_US 60000
@@ -49,6 +48,7 @@ void rf_ptx_init(struct rf_ptx *p, uint8_t station, const struct rf_ptx_cb *cb, 
     p->ctx = ctx;
     p->prng = seed ? seed : 1;
     p->state = RF_PTX_OFF;
+    p->alt = UINT8_MAX;
 }
 
 void rf_ptx_start(struct rf_ptx *p, const uint8_t net_key[RF_KEY_LEN], int64_t now) {
@@ -202,6 +202,7 @@ static void accept_ack(struct rf_ptx *p, int64_t now, const uint8_t *body, int l
     if (body[3] < RF_CHANNELS) {
         p->chan = body[3];
     }
+    p->alt = body[0] & RF_ACK_NEXT ? (body[0] >> RF_ACK_NEXT_SHIFT) & (RF_CHANNELS - 1) : UINT8_MAX;
     if (body[0] & RF_ACK_BUSY) {
         /* PC が受け取らない状態が続いても、無操作なら間隔を空ける */
         p->not_before = now + (now - p->last_activity > RF_ACTIVE_US ? RF_POLL_IDLE_US : 2000);
@@ -300,16 +301,20 @@ void rf_ptx_result(struct rf_ptx *p, int64_t now, const uint8_t *reply) {
     p->not_before = now + backoff(p);
 
     if (p->state == RF_PTX_LINKED) {
-        /* 左右の衝突でもここへ来るので、元のチャネルを 1 回おきに試しながら他を探す */
-        if (p->fails == SAME_CHAN_TRIES) {
+        /* 左右の衝突でもここへ来るので、元のチャネルを 1 回おきに試しながら他を探す。
+         * ドングルが移ったことを知らせる ACK を逃した場合に備え、知らされていた移り先から試す */
+        if (p->fails == RF_SAME_CHAN_TRIES) {
             p->home = p->sweep = p->chan;
         }
-        if (p->fails >= SAME_CHAN_TRIES) {
-            if ((p->fails - SAME_CHAN_TRIES) % 2 == 0) {
+        if (p->fails >= RF_SAME_CHAN_TRIES) {
+            uint8_t k = p->fails - RF_SAME_CHAN_TRIES;
+            if (k % 2) {
+                p->chan = p->home;
+            } else if (k == 0 && p->alt < RF_CHANNELS && p->alt != p->home) {
+                p->chan = p->alt;
+            } else {
                 p->sweep = (uint8_t)((p->sweep + 1) % RF_CHANNELS);
                 p->chan = p->sweep;
-            } else {
-                p->chan = p->home;
             }
         }
         if (p->fails >= LINKED_TRIES) {

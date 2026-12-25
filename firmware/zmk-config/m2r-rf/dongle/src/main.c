@@ -74,9 +74,11 @@ struct stats {
     uint8_t version, chan, flags, left_battery;
     struct latency left;  /* 左の打鍵 → 右が受け取るまで */
     struct latency right; /* 右がレポートを作る → USB へ渡し終えるまで */
-    uint32_t n_rx, n_bad, n_retry, n_hop;
+    uint32_t n_rx, n_bad, n_retry, n_hop; /* n_hop は損失で移った回数(左右どちらの損失でも) */
     uint16_t turnaround_max; /* 受信の完了から返信の開始まで(us) */
-    uint16_t reserved[3];
+    uint16_t hop_left;       /* n_hop のうち、左の損失で移った回数(下位 16 ビット) */
+    uint16_t search;         /* 右からの受信が途絶えて、探すためにチャネルを変えた回数(下位 16 ビット) */
+    uint16_t reserved;
 } __packed;
 BUILD_ASSERT(sizeof(struct stats) == STATS_LEN);
 
@@ -117,6 +119,17 @@ static void on_radio(void) {
             rf_radio_tx(tx_buf, chan, station);
             turn_max = MAX(turn_max, k_cycle_get_32() - t0);
             return;
+        }
+    }
+    if (transmitting) {
+        /* ACK を送り終えた直後は、受け取った相手がすぐには次を送ってこない(復号と次の暗号化で
+         * 200us 以上かかる)。この間に、他のチャネルの雑音を約 60us で測る */
+        int c = rf_prx_scan(&prx, rf_now());
+        if (c >= 0) {
+            int dbm = rf_radio_noise((uint8_t)c);
+            if (dbm < 0) {
+                rf_prx_noise(&prx, rf_now(), (uint8_t)c, dbm);
+            }
         }
     }
     listen();
@@ -274,6 +287,8 @@ static int on_get_report(const struct device *dev, struct usb_setup_packet *setu
         .n_retry = prx.n_retry,
         .n_hop = prx.n_hop,
         .turnaround_max = MIN(k_cyc_to_us_ceil32(turn_max), UINT16_MAX),
+        .hop_left = (uint16_t)prx.n_hop_left,
+        .search = (uint16_t)prx.n_search,
     };
     /* 遅延は、読むたびに集計し直す */
     memset(&lat_left, 0, sizeof(lat_left));

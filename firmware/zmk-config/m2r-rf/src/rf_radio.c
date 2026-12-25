@@ -121,6 +121,45 @@ void rf_radio_rx(uint8_t *f, uint8_t chan, uint8_t stations, uint32_t timeout_us
 
 void rf_radio_disable(void) { NRF_RADIO->TASKS_DISABLE = 1; }
 
+/* 受信を始めてから RSSI が落ち着くまで(nRF52840 の RSSISETTLE は 15us) */
+#define RSSI_SETTLE_US 20
+
+static bool wait_event(volatile uint32_t *event, uint32_t us) {
+    for (uint32_t i = 0; !*event && i < us; i++) {
+        k_busy_wait(1);
+    }
+    return *event != 0;
+}
+
+int rf_radio_noise(uint8_t chan) {
+    uint32_t addresses = NRF_RADIO->RXADDRESSES;
+    int dbm = 0;
+
+    /* 受け付ける局をなくして、フレームを受信しない(END も出ない)状態で受信機だけを動かす */
+    NRF_RADIO->RXADDRESSES = 0;
+    NRF_RADIO->FREQUENCY = rf_channels[chan];
+    NRF_RADIO->EVENTS_READY = 0;
+    NRF_RADIO->EVENTS_RSSIEND = 0;
+    NRF_RADIO->EVENTS_DISABLED = 0;
+    __DMB();
+    NRF_RADIO->TASKS_RXEN = 1; /* SHORTS の READY_START で受信が始まる */
+    if (wait_event(&NRF_RADIO->EVENTS_READY, 100)) {
+        k_busy_wait(RSSI_SETTLE_US);
+        NRF_RADIO->TASKS_RSSISTART = 1;
+        if (wait_event(&NRF_RADIO->EVENTS_RSSIEND, 10)) {
+            dbm = -(int)(NRF_RADIO->RSSISAMPLE & RADIO_RSSISAMPLE_RSSISAMPLE_Msk);
+        }
+    }
+    NRF_RADIO->TASKS_DISABLE = 1;
+    wait_event(&NRF_RADIO->EVENTS_DISABLED, 20);
+    /* 止めたときの DISABLED で、割り込みがもう一度呼ばれないようにする */
+    NRF_RADIO->EVENTS_DISABLED = 0;
+    (void)NRF_RADIO->EVENTS_DISABLED;
+    NVIC_ClearPendingIRQ(RADIO_IRQn);
+    NRF_RADIO->RXADDRESSES = addresses;
+    return dbm;
+}
+
 bool rf_radio_received(const uint8_t *f, uint8_t *station) {
     if (!NRF_RADIO->EVENTS_END || !(NRF_RADIO->CRCSTATUS & RADIO_CRCSTATUS_CRCSTATUS_Msk)) {
         return false;

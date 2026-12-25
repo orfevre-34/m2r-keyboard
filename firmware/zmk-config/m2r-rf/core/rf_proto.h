@@ -6,6 +6,7 @@
  *   WELCOME  PRX→PTX: R(8) D(8) tag(8)       D を足してセッション鍵が決まる
  *   DATA     PTX→PRX: ctr(4) 暗号文 mic(8)   暗号文 = [flags][seq][ack][hint] レコード列
  *   ACK      PRX→PTX: ctr(4) 暗号文 mic(8)   暗号文 = [flags][seq][ack][chan] レコード列
+ *                                             flags の上位 4 ビットは次に移る予定のチャネル
  *   PAIR_*   ペアリング(P-256 の公開鍵と、共有秘密で暗号化したネットワーク鍵)
  *
  * セッション鍵は再起動や再接続のたびに両者の乱数から作り直すので、カウンターを保存しなくても
@@ -47,7 +48,14 @@ enum rf_frame_type {
 #define RF_ACK_USB 0x02
 #define RF_ACK_RESTART 0x04 /* 続きを知らない(再起動した)ので、通し番号を最初からやり直す */
 #define RF_ACK_PEER 0x08    /* もう片方もドングルとつながっている */
+/* ビット 4〜6 は、ドングルが次に移る予定のチャネル(RF_ACK_NEXT が立っているときだけ有効)。
+ * ACK を逃してドングルを見失ったら、最初にここを試す。古い PTX は知らないビットを無視する */
+#define RF_ACK_NEXT 0x80
+#define RF_ACK_NEXT_SHIFT 4
+_Static_assert(RF_CHANNELS == 8, "移り先は ACK の flags に 3 ビットで入れる");
 
+/* PTX は、同じチャネルでこの回数続けて失敗したら、ドングルが移った可能性を考えて探し始める */
+#define RF_SAME_CHAN_TRIES 3
 #define RF_HINT_UNIT_US 4000
 #define RF_LINK_TIMEOUT_US 300000
 /* 1 回の送信(暗号化から受信完了まで)の時間。遅延の統計で各区間に足す */
