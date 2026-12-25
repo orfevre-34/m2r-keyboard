@@ -10,6 +10,8 @@
  *      percent / 100 倍します。CPI の倍率を掛けた後の 2 段目として計算します。
  *   5. 動き出しの速さ: PMW3610 の待機中 (REST1〜3) のサンプル時間に上限を付けます。
  *      センサーへの書き込みは SPI を使うため、システムワークキューから行います。
+ *   6. PMW3610 の初期化の監視: 電源投入直後に初期化が失敗したとき、または設定が消えたときに
+ *      初期化をやり直します。ドライバは 1 回の失敗で初期化を中止し、再試行しません。
  *
  * ライブ値がなければ、プロセッサの引数 (DT の既定値) を使います。
  * 設定は BT スレッドから書かれ、input スレッドから読まれるため、X/Y の組と mul/div の組は
@@ -37,6 +39,10 @@
 #include <zmk/keymap.h>
 
 #include "m2r_trackball.h"
+
+#if IS_ENABLED(CONFIG_PMW3610_ALT)
+#include <pmw3610.h> /* zmk-pmw3610-driver の src/ (CMakeLists.txt でパスを追加) */
+#endif
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -356,6 +362,130 @@ static void idle_request_apply(void) {
     atomic_set(&idle_tries, 0);
     k_work_reschedule(&idle_apply_work, K_NO_WAIT);
 }
+
+/* ---------- PMW3610 の初期化の監視 ---------- */
+
+/*
+ * ドライバの初期化は非同期で、途中の 1 段階でも失敗すると中止したままになる。電源スイッチを
+ * 入れた直後はセンサーの起動が間に合わずに失敗することがあり、MCU をリセットするまで
+ * トラックボールが反応しない。そこで失敗を見つけたら最初の段階 (センサーのリセット) からやり直す。
+ * 初期化の後もしばらくはレジスタを読み返し、電圧の低下などで設定が消えていればやり直す。
+ *
+ * ドライバの初期化・読み取りも同じシステムワークキューで動くため、pixart_data の操作は競合しない。
+ */
+#define TB_INIT_POLL_MS 500
+#define TB_INIT_RETRY_DELAY_MS 100
+/* この回数までは TB_INIT_POLL_MS ごとに試し、その後は間隔を延ばして続ける */
+#define TB_INIT_FAST_RETRIES 20
+#define TB_INIT_SLOW_POLL_MS 10000
+/* 初期化後の確認。1 秒ごとに 10 回行い、2 回続けて一致しなければやり直す (最大 3 回) */
+#define TB_VERIFY_INTERVAL_MS 1000
+#define TB_VERIFY_COUNT 10
+#define TB_VERIFY_MISMATCHES 2
+#define TB_VERIFY_MAX_REINITS 3
+
+/* pmw3610_set_downshift_time が書く値 (単位は 32 ms)。リセット後の初期値とは異なる */
+#define TB_RUN_DOWNSHIFT_REG ((uint8_t)(CONFIG_PMW3610_ALT_RUN_DOWNSHIFT_TIME_MS / 32))
+
+static uint32_t init_retries;
+static uint8_t verify_done;
+static uint8_t verify_mismatches;
+static uint8_t verify_reinits;
+static bool init_restarted;
+
+static int sensor_read_reg(const struct device *sensor, uint8_t addr, uint8_t *value) {
+    const struct pixart_config *cfg = sensor->config;
+    const struct spi_buf tx_buf = {.buf = &addr, .len = sizeof(addr)};
+    const struct spi_buf_set tx = {.buffers = &tx_buf, .count = 1};
+    struct spi_buf rx_buf[] = {{.buf = NULL, .len = sizeof(addr)}, {.buf = value, .len = 1}};
+    const struct spi_buf_set rx = {.buffers = rx_buf, .count = ARRAY_SIZE(rx_buf)};
+    return spi_transceive_dt(&cfg->spi, &tx, &rx);
+}
+
+static bool sensor_config_intact(const struct device *sensor) {
+    uint8_t id = 0;
+    uint8_t downshift = 0;
+    return sensor_read_reg(sensor, PMW3610_REG_PRODUCT_ID, &id) == 0 && id == PMW3610_PRODUCT_ID &&
+           sensor_read_reg(sensor, PMW3610_REG_RUN_DOWNSHIFT, &downshift) == 0 &&
+           downshift == TB_RUN_DOWNSHIFT_REG;
+}
+
+static void sensor_restart_init(const struct device *sensor) {
+    struct pixart_data *data = sensor->data;
+    const struct pixart_config *cfg = sensor->config;
+
+    /* 完了時にドライバが割り込みを有効に戻す */
+    gpio_pin_interrupt_configure_dt(&cfg->irq_gpio, GPIO_INT_DISABLE);
+    k_work_cancel(&data->trigger_work);
+    data->ready = false;
+    data->err = 0;
+    data->async_init_step = 0;
+    data->dx = 0;
+    data->dy = 0;
+    data->sw_smart_flag = false;
+    init_restarted = true;
+    k_work_reschedule(&data->init_work, K_MSEC(TB_INIT_RETRY_DELAY_MS));
+}
+
+static void sensor_watch_work_cb(struct k_work *work) {
+    struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+    const struct device *sensor = DEVICE_DT_GET(TB_SENSOR_NODE);
+    struct pixart_data *data = sensor->data;
+
+    if (!device_is_ready(sensor)) {
+        LOG_ERR("PMW3610 device is not available");
+        return;
+    }
+
+    if (!data->ready) {
+        if (data->err != 0) {
+            init_retries++;
+            LOG_WRN("PMW3610 init failed in step %d (%d); retry %u", data->async_init_step,
+                    data->err, (unsigned)init_retries);
+            sensor_restart_init(sensor);
+        }
+        k_work_schedule(dwork, K_MSEC(init_retries <= TB_INIT_FAST_RETRIES ? TB_INIT_POLL_MS
+                                                                           : TB_INIT_SLOW_POLL_MS));
+        return;
+    }
+
+    if (init_restarted) {
+        /* やり直しでビルド時の値に戻ったサンプル時間へ、保存済みの設定を適用し直す */
+        init_restarted = false;
+        if (atomic_get(&idle_code) != 0) {
+            idle_request_apply();
+        }
+    }
+
+    if (sensor_config_intact(sensor)) {
+        verify_mismatches = 0;
+    } else if (++verify_mismatches >= TB_VERIFY_MISMATCHES) {
+        verify_mismatches = 0;
+        if (verify_reinits >= TB_VERIFY_MAX_REINITS) {
+            LOG_ERR("PMW3610 settings do not persist; giving up");
+            return;
+        }
+        verify_reinits++;
+        verify_done = 0;
+        LOG_WRN("PMW3610 lost its settings; reinitializing");
+        sensor_restart_init(sensor);
+        k_work_schedule(dwork, K_MSEC(TB_INIT_POLL_MS));
+        return;
+    }
+
+    if (++verify_done < TB_VERIFY_COUNT || verify_mismatches != 0) {
+        k_work_schedule(dwork, K_MSEC(TB_VERIFY_INTERVAL_MS));
+    }
+}
+
+static K_WORK_DELAYABLE_DEFINE(sensor_watch_work, sensor_watch_work_cb);
+
+static int sensor_watch_init(void) {
+    k_work_schedule(&sensor_watch_work, K_MSEC(TB_INIT_POLL_MS));
+    return 0;
+}
+
+SYS_INIT(sensor_watch_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
 
 #else /* !CONFIG_PMW3610_ALT: センサーへは書かない (値の保存と読み出しだけ行う) */
 

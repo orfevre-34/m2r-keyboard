@@ -1,6 +1,11 @@
 target_sources(app PRIVATE src/m2r_dfu.c)
 if(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
   target_sources(app PRIVATE src/m2r_host_os.c src/m2r_encoder.c src/m2r_trackball.c src/m2r_game.c)
+  if(CONFIG_PMW3610_ALT)
+    # m2r_trackball.c restarts the driver's one-shot init, so it needs pixart_data.
+    set_property(SOURCE src/m2r_trackball.c TARGET_DIRECTORY app APPEND PROPERTY
+                 INCLUDE_DIRECTORIES "${ZEPHYR_ZMK_PMW3610_DRIVER_MODULE_DIR}/src")
+  endif()
   # Intercept only top-level dispatch. A global --wrap would also see macro and
   # hold-tap children, which can reuse the physical encoder switch position.
   set_property(SOURCE "${APPLICATION_SOURCE_DIR}/src/keymap.c" "${APPLICATION_SOURCE_DIR}/src/combo.c"
