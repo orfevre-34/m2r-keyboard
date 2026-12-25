@@ -384,8 +384,20 @@ static void idle_request_apply(void) {
 #define TB_VERIFY_MISMATCHES 2
 #define TB_VERIFY_MAX_REINITS 3
 
-/* pmw3610_set_downshift_time が書く値 (単位は 32 ms)。リセット後の初期値とは異なる */
-#define TB_RUN_DOWNSHIFT_REG ((uint8_t)(CONFIG_PMW3610_ALT_RUN_DOWNSHIFT_TIME_MS / 32))
+/*
+ * pmw3610_set_downshift_time が書く値。実行中には変えない 3 つを照合する。1 つだけでは、
+ * 設定によってリセット後の初期値と同じになる (RUN は既定の 128 ms で初期値の 4 と一致する)。
+ */
+static const struct {
+    uint8_t reg;
+    uint8_t value;
+} expected_regs[] = {
+    {PMW3610_REG_RUN_DOWNSHIFT, CONFIG_PMW3610_ALT_RUN_DOWNSHIFT_TIME_MS / 32},
+    {PMW3610_REG_REST1_DOWNSHIFT, CONFIG_PMW3610_ALT_REST1_DOWNSHIFT_TIME_MS /
+                                      (16 * CONFIG_PMW3610_ALT_REST1_SAMPLE_TIME_MS)},
+    {PMW3610_REG_REST2_DOWNSHIFT, CONFIG_PMW3610_ALT_REST2_DOWNSHIFT_TIME_MS /
+                                      (128 * CONFIG_PMW3610_ALT_REST2_SAMPLE_TIME_MS)},
+};
 
 static uint32_t init_retries;
 static uint8_t verify_done;
@@ -403,11 +415,18 @@ static int sensor_read_reg(const struct device *sensor, uint8_t addr, uint8_t *v
 }
 
 static bool sensor_config_intact(const struct device *sensor) {
-    uint8_t id = 0;
-    uint8_t downshift = 0;
-    return sensor_read_reg(sensor, PMW3610_REG_PRODUCT_ID, &id) == 0 && id == PMW3610_PRODUCT_ID &&
-           sensor_read_reg(sensor, PMW3610_REG_RUN_DOWNSHIFT, &downshift) == 0 &&
-           downshift == TB_RUN_DOWNSHIFT_REG;
+    uint8_t value = 0;
+    if (sensor_read_reg(sensor, PMW3610_REG_PRODUCT_ID, &value) != 0 ||
+        value != PMW3610_PRODUCT_ID) {
+        return false;
+    }
+    for (size_t i = 0; i < ARRAY_SIZE(expected_regs); i++) {
+        if (sensor_read_reg(sensor, expected_regs[i].reg, &value) != 0 ||
+            value != expected_regs[i].value) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static void sensor_restart_init(const struct device *sensor) {
