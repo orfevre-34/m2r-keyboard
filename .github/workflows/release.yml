@@ -141,12 +141,41 @@ jobs:
           pnpm build
           cargo test --manifest-path src-tauri/Cargo.toml --locked
 
+      - name: Import macOS signing certificate
+        env:
+          CERT_P12: ${{ secrets.M2R_MACOS_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.M2R_MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${CERT_P12:?M2R_MACOS_CERTIFICATE is empty}"
+          : "${CERT_PASSWORD:?M2R_MACOS_CERTIFICATE_PASSWORD is empty}"
+          KEYCHAIN="$RUNNER_TEMP/m2r-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          printf '%s' "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/m2r-signing.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/m2r-signing.p12" -k "$KEYCHAIN" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/m2r-signing.p12"
+
       - name: Build macOS DMG and sign Tauri update
         working-directory: app
         env:
+          APPLE_SIGNING_IDENTITY: M2R Console Signing
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm tauri build --config src-tauri/updater.conf.json
+
+      - name: Verify macOS code signature
+        run: |
+          set -euo pipefail
+          APP="app/src-tauri/target/release/bundle/macos/M2R Console.app"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          REQ="$(codesign -dr - "$APP" 2>&1)"
+          echo "$REQ"
+          echo "$REQ" | grep -F 'certificate leaf = H"36bc888f121a869962f400c30f65bbd6961fb3b9"'
 
       - name: Collect macOS assets
         run: |

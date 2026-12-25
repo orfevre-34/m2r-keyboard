@@ -78,3 +78,12 @@ pnpm tauri build --config src-tauri/updater.conf.json
 
 - GitHub Secrets に `TAURI_SIGNING_PRIVATE_KEY` と `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` を登録する
 - この 2 つは、別の安全な場所にも保管する。移行の準備をせずに公開鍵を変えると、インストール済みのアプリを更新できなくなる
+
+### macOS のコード署名と入力監視
+
+macOS 版は、自己署名のコード署名証明書「M2R Console Signing」で署名します。ドングルの状態を読むには「入力監視」の許可が必要で、macOS はこの許可を署名ごとに記録します。ad-hoc 署名のままだとビルドのたびに署名が変わり、更新するたびに許可が外れます。同じ証明書で署名すれば、更新後も許可が残ります。
+
+- ローカルでビルドするときは、証明書をログインキーチェーンに入れたうえで、`APPLE_SIGNING_IDENTITY="M2R Console Signing" pnpm tauri build` を実行する。証明書がない環境では、この変数を付けずにビルドする(ad-hoc 署名になる)
+- `release.yml` は、GitHub Secrets の `M2R_MACOS_CERTIFICATE`(`.p12` を Base64 にしたもの)と `M2R_MACOS_CERTIFICATE_PASSWORD` を一時キーチェーンに取り込んで署名する
+- 署名を確かめるには `codesign -dr - "M2R Console.app"` を実行する。`certificate leaf = H"36bc888f121a869962f400c30f65bbd6961fb3b9"` が含まれていれば、この証明書で署名されている
+- 証明書を作り直すと署名が変わるので、利用者は入力監視の許可をやり直す必要がある。`.p12` とパスワードは別の安全な場所にも保管する

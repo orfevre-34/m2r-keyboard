@@ -12,6 +12,6 @@
    - バージョン（`app/package.json`, `app/src-tauri/tauri.conf.json`, `app/src-tauri/Cargo.toml`, `app/src-tauri/Cargo.lock`）を適切にインクリメントする。
    - `app/` で `pnpm tauri build` を実行し、ローカル環境に合わせて上書きインストールして `M2R Console` を再起動する:
      - **Windows**: 生成された NSIS インストーラを `/S` でサイレント上書きインストールして再起動する。
-     - **macOS**: 生成された `M2R Console.app` を `/Applications/M2R Console.app` に上書き配置して `open -a "M2R Console"` で再起動する。
+     - **macOS**: `APPLE_SIGNING_IDENTITY="M2R Console Signing" pnpm tauri build` でビルドする(ad-hoc 署名だと入力監視の許可が外れ、ドングルを読めなくなる。詳細は `docs/development.md` の「macOS のコード署名と入力監視」)。`codesign -dr -` で `certificate leaf = H"36bc888f…"` を確かめてから、生成された `M2R Console.app` を `/Applications/M2R Console.app` に上書き配置して `open -a "M2R Console"` で再起動する。
 3. **Git コミット・プッシュ・GitHub Release 更新**:
    - 変更をコミット・プッシュし、対応するバージョンタグ（`vX.Y.Z`）をプッシュして GitHub Release（`.github/workflows/release.yml`）の公開まで確認する。
