@@ -495,6 +495,42 @@ DEVICE_DT_DEFINE(MOUSE_NODE, NULL, NULL, NULL, NULL, POST_KERNEL,
 #endif
 #endif
 
+/* Hold timing: 10 ms units, bit 0 = prefer modifier, bit 1 = save (write)
+ * or unsaved (read). The hot path reads one coherent atomic snapshot. */
+#define HOLD_KEY "m2r/hold"
+#define HOLD_DEFAULT (16 | (20 << 8))
+static atomic_t hold_value = ATOMIC_INIT(HOLD_DEFAULT);
+static atomic_t hold_saved = ATOMIC_INIT(HOLD_DEFAULT);
+
+static int hold_apply(const uint8_t *v, bool persist, bool loading) {
+    if (v[0] < 8 || v[0] > 35 || v[1] < 8 || v[1] > 35 || v[2] > 1) return -EINVAL;
+    atomic_val_t packed = v[0] | (v[1] << 8) | (v[2] << 16);
+    if (persist && packed != atomic_get(&hold_saved)) {
+        int err = settings_save_one(HOLD_KEY, v, 3);
+        if (err) return err;
+    }
+    if (persist || loading) atomic_set(&hold_saved, packed);
+    atomic_set(&hold_value, packed);
+    return 0;
+}
+
+static int hold_load(const char *name, size_t len, settings_read_cb read_cb, void *arg) {
+    uint8_t v[3];
+    if (len != sizeof(v) || read_cb(arg, v, len) != len) return -EINVAL;
+    return hold_apply(v, false, true);
+}
+SETTINGS_STATIC_HANDLER_DEFINE(m2r_hold, HOLD_KEY, NULL, hold_load, NULL, NULL);
+
+void m2r_hold_adjust(const char *name, int *term_ms, bool *prefer) {
+    atomic_val_t v = atomic_get(&hold_value);
+    if (!strcmp(name, DEVICE_DT_NAME(DT_NODELABEL(mt)))) {
+        *term_ms = (v & 255) * 10;
+        *prefer = (v & BIT(16)) != 0;
+    } else if (!strcmp(name, DEVICE_DT_NAME(DT_NODELABEL(lt)))) {
+        *term_ms = ((v >> 8) & 255) * 10;
+    }
+}
+
 /* ---------- BLE GATT シリアライズ / Write ハンドラ ---------- */
 
 size_t m2r_encoder_serialize_state(uint8_t *buf, size_t max_len) {
@@ -527,7 +563,15 @@ size_t m2r_encoder_serialize_state(uint8_t *buf, size_t max_len) {
     k_mutex_unlock(&enc_mutex);
 
     /* 既存部分のバイト列は変えず、直後にトラックボール感度を追加する (対応しない構成では 0 バイト) */
-    return total + m2r_trackball_serialize(&buf[total], max_len - total);
+    total += m2r_trackball_serialize(&buf[total], max_len - total);
+    if (max_len - total >= 4) {
+        atomic_val_t v = atomic_get(&hold_value);
+        buf[total++] = 0x48;
+        buf[total++] = v & 255;
+        buf[total++] = (v >> 8) & 255;
+        buf[total++] = (v >> 16) | (v != atomic_get(&hold_saved) ? 2 : 0);
+    }
+    return total;
 }
 
 int m2r_encoder_handle_write(const uint8_t *data, size_t len) {
@@ -539,6 +583,11 @@ int m2r_encoder_handle_write(const uint8_t *data, size_t len) {
     uint8_t layer_count = clamped_layer_count();
 
     switch (cmd) {
+    case 0x0b: {
+        if (len != 4 || data[3] > 3) return -EINVAL;
+        uint8_t values[] = {data[1], data[2], data[3] & 1};
+        return hold_apply(values, data[3] & 2, false);
+    }
 #ifdef MOUSE_TARGET
     case 0x05: {
         if (len != 2 || data[1] > 1) return -EINVAL;

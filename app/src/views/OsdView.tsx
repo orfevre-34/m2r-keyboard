@@ -118,7 +118,7 @@ export function OsdView() {
 
         <div className="osd-foot-row">
           <div className="osd-slot-strip" aria-hidden="true">
-            {!isDongle && slots.map((slot) => {
+            {!isDongle && notice.kind !== "ble-switch" && slots.map((slot) => {
               const cls = [
                 "osd-slot-chip",
                 slot.active ? (isBleSelected ? "active-ble" : "active-standby") : "",

@@ -104,6 +104,7 @@ struct AppState {
     dongle: Mutex<Option<dongle::DongleState>>,
     /// 最後に使っていた経路 (切り替わりの通知に使う)
     last_link: Mutex<String>,
+    pending_switch: Mutex<Option<(u8, std::time::Instant)>>,
 }
 
 fn show_settings(app: &AppHandle) {
@@ -698,6 +699,10 @@ async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, statu
                     let _ = app_layer.emit("active-layer", layer_idx);
                 },
                 move |bytes| {
+                    if let [0xf1, target @ 0..=2] = bytes.as_slice() {
+                        switch_started(&app_status, &state_status, *target);
+                        return;
+                    }
                     let cfg = state_status.settings.lock().unwrap().clone();
                     let (updated, need_full_read, osd_notice) = {
                         let mut st = state_status.status.lock().unwrap();
@@ -975,6 +980,36 @@ fn apply_link(status: &mut KeyboardStatus, d: Option<dongle::DongleState>) {
     }
 }
 
+// Right-half switch intent, distinct from the confirmed destination. The same
+// event may arrive over USB and the radio, and is latched until reboot.
+fn switch_notice(target: u8, theme: String) -> OsdNotice {
+    let (kind, title, subtitle) = match target {
+        1 => ("dongle", "ドングルへ切り替え中", "左右の再起動を待っています"),
+        2 => ("ble-switch", "Bluetooth へ切り替え中", "左右の再起動を待っています"),
+        _ => ("ble-switch", "切り替えを中止しました", "Bluetooth 接続を継続します"),
+    };
+    OsdNotice {
+        seq: 0, kind: kind.into(), title: title.into(), subtitle: subtitle.into(),
+        os_label: None, state_kind: "paired".into(),
+        state_label: if target == 0 { "中止" } else { "切り替え中" }.into(),
+        selected_transport: if target == 1 { "dongle" } else { "ble" }.into(),
+        active_profile: 0, profiles: Vec::new(), theme, duration_ms: 4000,
+    }
+}
+
+fn switch_started(app: &AppHandle, state: &Arc<AppState>, target: u8) {
+    let mut pending = state.pending_switch.lock().unwrap();
+    if target == 0 {
+        if pending.take().is_none() { return; }
+    } else {
+        if pending.is_some_and(|(t, at)| t == target && at.elapsed().as_secs() < 12) { return; }
+        *pending = Some((target, std::time::Instant::now()));
+    }
+    drop(pending);
+    let theme = state.settings.lock().unwrap().theme.clone();
+    show_osd_notice(app, state, switch_notice(target, theme));
+}
+
 /// HID reports arrive before the slower BLE scan and Studio connection finish.
 /// Only link changes matter here, not battery, layer or game-mode updates.
 fn dongle_notice(
@@ -1065,7 +1100,11 @@ fn start_dongle_watch(app: AppHandle, state: Arc<AppState>) {
             if st.connected && st.layer_notify_available { st.device_id.clone() } else { String::new() }
         };
         let sample = match id.as_str() {
-            "usb" => usb::telemetry().map(|b| (b[0], b[3] != 0)),
+            "usb" => usb::telemetry().map(|b| {
+                let target = b[3] >> 6;
+                if matches!(target, 1 | 2) { switch_started(&live_app, &live_state, target); }
+                (b[0], b[3] & 1 != 0)
+            }),
             "dongle" => live_state.dongle.lock().unwrap().and_then(|d| Some((d.layer?, d.game))),
             _ => None,
         };
@@ -1099,11 +1138,23 @@ fn start_dongle_watch(app: AppHandle, state: Arc<AppState>) {
             }
             prev
         };
-        let notice = dongle_notice(prev, d, &state.settings.lock().unwrap());
-        if let Some(notice) = notice {
-            show_osd_notice(&app, &state, notice);
-        }
         let leaving = prev.is_some_and(|c| c.right) && !d.is_some_and(|c| c.right);
+        if d.is_some_and(|r| r.switching_to_ble) {
+            switch_started(&app, &state, 2);
+            // Don't start a settings read while the keyboard is rebooting.
+            return;
+        }
+        let expected_disconnect = {
+            let mut pending = state.pending_switch.lock().unwrap();
+            if d.is_some_and(|r| r.right) && pending.is_some_and(|(t, _)| t == 1) {
+                *pending = None;
+            }
+            leaving && pending.is_some_and(|(t, at)| t == 2 && at.elapsed().as_secs() < 12)
+        };
+        if !expected_disconnect {
+            let notice = dongle_notice(prev, d, &state.settings.lock().unwrap());
+            if let Some(notice) = notice { show_osd_notice(&app, &state, notice); }
+        }
         let (app, state) = (app.clone(), state.clone());
         tauri::async_runtime::spawn(async move {
             // Give BLE a chance to reconnect promptly, then back off. Stop if
@@ -1154,6 +1205,10 @@ async fn poll_once(app: AppHandle, state: Arc<AppState>) -> KeyboardStatus {
     if route_changed() { return state.status.lock().unwrap().clone(); }
     let dongle_now = *state.dongle.lock().unwrap();
     apply_link(&mut status, dongle_now);
+    if status.link_mode == "ble" && !dongle_now.is_some_and(|d| d.right) {
+        let mut pending = state.pending_switch.lock().unwrap();
+        if pending.is_some_and(|(t, _)| t == 2) { *pending = None; }
+    }
 
     let cfg = state.settings.lock().unwrap().clone();
     let osd_notice = {
@@ -1522,6 +1577,21 @@ async fn read_encoder_live_inner(state: &Arc<AppState>) -> Result<EncoderLiveSta
 #[tauri::command]
 async fn encoder_live_read(state: State<'_, Arc<AppState>>) -> Result<EncoderLiveState, String> {
     read_encoder_live_inner(state.inner()).await
+}
+
+#[tauri::command]
+async fn set_hold_timing(
+    state: State<'_, Arc<AppState>>, mod_ms: u16, layer_ms: u16, prefer_hold: bool, save: bool,
+) -> Result<EncoderLiveState, String> {
+    let packet = ble::hold_packet(mod_ms, layer_ms, prefer_hold, save)?;
+    write_encoder_payload(state.inner(), packet).await?;
+    let live = read_encoder_live_inner(state.inner()).await?;
+    let actual = live.hold_timing.as_ref().ok_or("右手側のファームウェアを更新してください")?;
+    if (actual.mod_ms, actual.layer_ms, actual.prefer_hold) != (mod_ms, layer_ms, prefer_hold)
+        || (save && actual.dirty) {
+        return Err("長押し判定の変更を確認できませんでした".into());
+    }
+    Ok(live)
 }
 
 #[tauri::command]
@@ -2050,6 +2120,7 @@ pub fn run() {
         active_osd: Mutex::new(None),
         dongle: Mutex::new(None),
         last_link: Mutex::new(String::new()),
+        pending_switch: Mutex::new(None),
     });
 
     let app = tauri::Builder::default()
@@ -2220,6 +2291,7 @@ pub fn run() {
             set_usb_host_os,
             set_mac_invert_scroll,
             encoder_live_read,
+            set_hold_timing,
             set_automouse,
             encoder_live_set_layer,
             encoder_live_set_speeds,
@@ -2277,6 +2349,7 @@ mod link_tests {
         layer: None,
         game: false,
         studio: false,
+        switching_to_ble: false,
     };
 
     fn live(selected: &str) -> KeyboardStatus {
@@ -2305,6 +2378,15 @@ mod link_tests {
         let mut st = live("usb");
         apply_link(&mut st, Some(ON));
         assert_eq!((st.left_battery, st.right_battery), (Some(90), Some(80)));
+    }
+
+    #[test]
+    fn switch_intent_is_not_a_connection_confirmation() {
+        assert_eq!(switch_notice(1, "dark".into()).selected_transport, "dongle");
+        let ble = switch_notice(2, "light".into());
+        assert_eq!(ble.selected_transport, "ble");
+        assert_eq!(ble.state_label, "切り替え中");
+        assert_eq!(switch_notice(0, "dark".into()).state_label, "中止");
     }
 
     #[test]

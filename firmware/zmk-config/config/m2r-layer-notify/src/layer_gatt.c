@@ -378,6 +378,18 @@ static void notify_status_work_cb(struct k_work *work) {
 
 static K_WORK_DEFINE(notify_status_work, notify_status_work_cb);
 
+/* Direction: 1 = dongle, 2 = Bluetooth. Separate from the actual endpoint.
+ * The USB poll and ESB layer report keep the intent until reboot or failure. */
+static atomic_t switch_target;
+uint8_t m2r_switch_target(void) { return atomic_get(&switch_target); }
+void m2r_switch_start(uint8_t target) {
+    atomic_set(&switch_target, target);
+    if (target != 2 && status_notify_enabled) {
+        uint8_t event[] = {0xf1, target};
+        (void)bt_gatt_notify(NULL, &m2r_layer_svc.attrs[4], event, sizeof(event));
+    }
+}
+
 static void notify_host_os_work_cb(struct k_work *work) {
     ARG_UNUSED(work);
     if (!host_os_notify_enabled) {
@@ -517,7 +529,7 @@ int m2r_live_request(uint8_t op, uint8_t *data, uint8_t len, uint8_t *out) {
         out[1] = zmk_battery_state_of_charge();
         out[2] = 255;
         if (zmk_split_central_get_peripheral_battery_level(0, &out[2]) || !out[2]) out[2] = 255;
-        out[3] = m2r_game_active();
+        out[3] = m2r_game_active() | (m2r_switch_target() << 6);
         return 4;
     default: return -EINVAL;
     }

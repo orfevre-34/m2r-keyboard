@@ -65,6 +65,7 @@ import { EncoderView } from "./views/EncoderView";
 import { LedView } from "./views/LedView";
 import { WidgetView } from "./views/WidgetView";
 import { SettingsView } from "./views/SettingsView";
+import { HoldTiming } from "./components/HoldTiming";
 import { FirmwareView } from "./views/FirmwareView";
 
 type NavTab =
@@ -1618,6 +1619,28 @@ export function App() {
             />
           )}
 
+          {tab === "settings" && (
+            <HoldTiming
+              key={status.deviceId}
+              value={status.connected ? encoderLive?.holdTiming ?? null : null}
+              busy={encoderLiveBusy}
+              onApply={async (modMs, layerMs, preferHold, save) => {
+                const deviceId = status.deviceId;
+                setEncoderLiveBusy(true);
+                try {
+                  const live = await invoke<EncoderLiveState>("set_hold_timing", { modMs, layerMs, preferHold, save });
+                  if (deviceIdRef.current !== deviceId) return;
+                  setEncoderLive(live);
+                  notify(save ? "長押し判定を本体に保存しました" : "長押し判定を反映しました。テスト欄で試してください");
+                } catch (error) {
+                  notify(String(error));
+                  throw error;
+                } finally {
+                  setEncoderLiveBusy(false);
+                }
+              }}
+            />
+          )}
           {tab === "settings" && (
             <SettingsView
               settings={settings}

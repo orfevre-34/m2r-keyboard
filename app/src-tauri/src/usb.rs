@@ -135,7 +135,7 @@ pub fn poll() -> Option<KeyboardStatus> {
                 st.layer_notify_available = true;
                 st.right_battery = (right <= 100).then_some(right);
                 st.left_battery = (left <= 100).then_some(left);
-                st.game_mode = game != 0;
+                st.game_mode = game & 1 != 0;
             }
         }
         Ok(())

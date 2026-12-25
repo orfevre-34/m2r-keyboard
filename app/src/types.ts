@@ -85,6 +85,7 @@ export interface TrackballPrecision {
 export interface EncoderLiveState {
   trackball?: TrackballLiveState | null;
   automouse: [number, boolean] | null;
+  holdTiming: { modMs: number; layerMs: number; preferHold: boolean; dirty: boolean } | null;
   available: boolean;
   dirty: boolean;
   scrollNormal: number;

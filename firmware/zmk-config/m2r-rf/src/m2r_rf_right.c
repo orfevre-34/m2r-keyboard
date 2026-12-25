@@ -236,6 +236,9 @@ int __wrap_zmk_ble_prof_disconnect(uint8_t index) {
 
 /* ---------- モードの切り替え ---------- */
 
+extern void m2r_live_status(void);
+extern void m2r_switch_start(uint8_t target);
+
 static void go_ble(struct k_work *work) {
     zmk_endpoint_clear_reports();
     m2r_rf_go_ble(100);
@@ -277,10 +280,11 @@ BT_CONN_CB_DEFINE(m2r_rf_conn_cb) = {.disconnected = on_disconnected};
 static void wait_left(struct k_work *work) {
     if (left_accepted) {
         zmk_endpoint_clear_reports();
-        m2r_rf_save_and_reboot(&next_cfg, 100);
+        if (m2r_rf_save_and_reboot(&next_cfg, 150)) m2r_switch_start(0);
     } else if (k_uptime_get() < switch_deadline) {
         k_work_schedule(k_work_delayable_from_work(work), K_MSEC(50));
     } else {
+        m2r_switch_start(0);
         LOG_ERR("左が応答しないため、BLE のままにします");
     }
 }
@@ -323,6 +327,7 @@ static int go_rf(bool new_pair) {
             return err;
         }
     }
+    m2r_switch_start(1);
     switch_deadline = k_uptime_get() + 8000;
     k_work_schedule(&wait_left_work, K_MSEC(50));
     return 0;
@@ -336,6 +341,8 @@ int m2r_rf_on_behavior(uint32_t param1, uint32_t param2, uint32_t position) {
         m2r_rf_link_pair(true);
         return 0;
     }
+    m2r_switch_start(2);
+    m2r_live_status();
     m2r_rf_link_push(RF_REC_MODE_BLE, NULL, 0);
     k_work_schedule(&go_ble_work, K_SECONDS(2)); /* 左の返事がなくても右は戻る */
     return 0;
@@ -344,7 +351,6 @@ int m2r_rf_on_behavior(uint32_t param1, uint32_t param2, uint32_t position) {
 /* ---------- 無線からの通知 ---------- */
 
 extern void m2r_live_receive(const struct rf_rec *r);
-extern void m2r_live_status(void);
 
 static void on_record(const struct rf_rec *r) {
     switch (r->type) {

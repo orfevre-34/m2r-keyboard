@@ -11,11 +11,12 @@
 extern bool m2r_live_push(const void *data, uint8_t len);
 extern int m2r_live_request(uint8_t op, uint8_t *data, uint8_t len, uint8_t *out);
 extern bool m2r_game_active(void);
+extern uint8_t m2r_switch_target(void);
 
 void m2r_live_status(void) {
     if (!m2r_rf_active() || !m2r_rf_link_up()) return;
     uint8_t status[] = {1, zmk_keymap_highest_layer_active(), m2r_game_active(),
-                        IS_ENABLED(CONFIG_ZMK_STUDIO_RPC)};
+                        IS_ENABLED(CONFIG_ZMK_STUDIO_RPC) | (m2r_switch_target() << 6)};
     m2r_rf_link_push(RF_REC_LAYER, status, sizeof(status));
 }
 

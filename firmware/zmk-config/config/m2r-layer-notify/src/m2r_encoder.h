@@ -16,7 +16,7 @@
 #define M2R_ENC_LAYER_ENTRY_SIZE 10
 /* 末尾にトラックボールの追加ペイロード (感度 + 精密モード = M2R_TB_READ_TOTAL_SIZE バイト) が付くことがあります */
 #define M2R_ENC_READ_BUF_MAX \
-    (M2R_ENC_HEADER_SIZE + M2R_ENC_MAX_LAYERS * M2R_ENC_LAYER_ENTRY_SIZE + M2R_TB_READ_TOTAL_SIZE)
+    (M2R_ENC_HEADER_SIZE + M2R_ENC_MAX_LAYERS * M2R_ENC_LAYER_ENTRY_SIZE + M2R_TB_READ_TOTAL_SIZE + 4)
 
 /* エンコーダー動作モード (BLE GATT プロトコルと共通) */
 enum m2r_enc_mode {

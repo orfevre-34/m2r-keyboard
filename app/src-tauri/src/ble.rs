@@ -92,6 +92,31 @@ pub struct TrackballPrecision {
     pub idle_code: u8,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HoldTiming {
+    pub mod_ms: u16,
+    pub layer_ms: u16,
+    pub prefer_hold: bool,
+    pub dirty: bool,
+}
+
+pub fn hold_packet(mod_ms: u16, layer_ms: u16, prefer: bool, save: bool) -> Result<Vec<u8>, String> {
+    if [mod_ms, layer_ms].iter().any(|ms| !(80..=350).contains(ms) || ms % 10 != 0) {
+        return Err("長押し判定は 80〜350 ms の範囲で 10 ms 刻みにしてください".into());
+    }
+    Ok(vec![0x0b, (mod_ms / 10) as u8, (layer_ms / 10) as u8, prefer as u8 | (save as u8) << 1])
+}
+
+fn parse_hold_timing(extra: &[u8]) -> Option<HoldTiming> {
+    let at = if extra.first() == Some(&M2R_TB_READ_ID) { M2R_TB_READ_SIZE + M2R_TB_PREC_READ_SIZE } else { 0 };
+    let [0x48, m @ 8..=35, l @ 8..=35, flags @ 0..=3, ..] = *extra.get(at..)? else { return None };
+    Some(HoldTiming {
+        mod_ms: m as u16 * 10, layer_ms: l as u16 * 10,
+        prefer_hold: flags & 1 != 0, dirty: flags & 2 != 0,
+    })
+}
+
 /// キーボード本体のエンコーダーライブ設定スナップショット
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -100,6 +125,8 @@ pub struct EncoderLiveState {
     #[serde(default)]
     pub trackball: Option<TrackballLiveState>,
     pub automouse: Option<(u8, bool)>,
+    #[serde(default)]
+    pub hold_timing: Option<HoldTiming>,
     pub available: bool,
     pub dirty: bool,
     pub scroll_normal: u16,
@@ -525,6 +552,7 @@ pub fn parse_encoder_live_state(bytes: &[u8]) -> Option<EncoderLiveState> {
 
     Some(EncoderLiveState {
         trackball: parse_trackball_live_state(&bytes[8 + layer_count * 10..]),
+        hold_timing: parse_hold_timing(&bytes[8 + layer_count * 10..]),
         automouse: (bytes[7] & 0x80 != 0).then_some((bytes[7] & 31, bytes[7] & 0x40 != 0)),
         available: true,
         dirty,
@@ -2169,6 +2197,21 @@ mod tests {
         let (ok2, need_read2) = apply_transport_bt_notify(&mut st, &[1, 2, 2, 1, 2, 0x03, 0x07]);
         assert!(ok2);
         assert!(need_read2);
+    }
+
+    #[test]
+    fn hold_timing_extension_and_limits() {
+        let mut extra = vec![0; M2R_TB_READ_SIZE + M2R_TB_PREC_READ_SIZE];
+        extra[0] = M2R_TB_READ_ID;
+        assert!(parse_hold_timing(&extra).is_none());
+        extra.extend([0x48, 16, 20, 3]);
+        assert_eq!(parse_hold_timing(&extra), Some(HoldTiming {
+            mod_ms: 160, layer_ms: 200, prefer_hold: true, dirty: true,
+        }));
+        assert!(parse_hold_timing(&[0x48, 7, 35, 1]).is_none());
+        assert_eq!(hold_packet(80, 350, true, false).unwrap(), [11, 8, 35, 1]);
+        assert_eq!(hold_packet(160, 200, false, true).unwrap(), [11, 16, 20, 2]);
+        for ms in [0, 79, 125, 360, u16::MAX] { assert!(hold_packet(100, ms, false, false).is_err()); }
     }
 
     #[test]

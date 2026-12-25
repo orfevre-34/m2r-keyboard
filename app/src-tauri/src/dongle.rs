@@ -16,6 +16,8 @@ pub struct DongleState {
     pub layer: Option<u8>,
     pub studio: bool,
     pub game: bool,
+    #[serde(default)]
+    pub switching_to_ble: bool,
 }
 
 #[cfg(any(windows, target_os = "macos", test))]
@@ -39,7 +41,8 @@ fn parse(b: &[u8]) -> Option<DongleState> {
         right_battery: battery(5, b[4]),
         layer: (flag(1) && b[5] == 1).then_some(b[6]),
         game: flag(1) && b[5] == 1 && b[7] == 1,
-        studio: flag(1) && b[5] == 1 && b[8] == 1,
+        studio: flag(1) && b[5] == 1 && b[8] & 1 != 0,
+        switching_to_ble: flag(1) && b[5] == 1 && b[8] >> 6 == 2,
     })
 }
 
@@ -178,7 +181,9 @@ mod tests {
     #[test]
     fn live_reports_and_capabilities() {
         let d = parse(&[5, 1, 2, 0, 0, 1, 7, 1, 1]).unwrap();
-        assert!(d.game && d.studio && d.layer == Some(7));
+        assert!(d.game && d.studio && d.layer == Some(7) && !d.switching_to_ble);
+        let pending = parse(&[5, 1, 2, 0, 0, 1, 0, 0, 0x81]).unwrap();
+        assert!(pending.switching_to_ble && pending.studio && !pending.game);
         assert_eq!(parse(&[5, 1, 2, 0, 0, 0, 0, 0, 0]).unwrap().layer, None);
         assert_eq!(&reports(1, 2, &[]).unwrap()[0][..7], &[6, 5, 1, 0, 0, 0, 130]);
         let parts = reports(257, 6, &[9; 46]).unwrap();
