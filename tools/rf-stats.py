@@ -11,6 +11,11 @@
   右の区間: 右がレポートを作ってから、PC がドングルから読み終えるまで
   左の打鍵が PC に届くまで = 左の区間 + 右の区間
 どちらにも、キースイッチのデバウンス(約 5ms)と、hold-tap などのキーマップの判定時間は含まない。
+
+回数は前回の読み取りからの増分。
+  チャネル変更: 損失(再送しても届かない状態)によるチャネルの変更の回数
+  うち左: チャネル変更のうち、左の損失で移った回数(古いドングルでは 0)
+  探索: 右からの受信が途絶えて、探すためにチャネルを変えた回数(古いドングルでは 0)
 """
 import argparse
 import struct
@@ -19,7 +24,7 @@ import time
 import hid
 
 VID, PID, USAGE_PAGE, REPORT_ID = 0x1D50, 0x615E, 0xFF52, 4
-FORMAT = "<4B HHI HHI 4I H6x"
+FORMAT = "<4B HHI HHI 4I 4H"
 UNIT_MS = 0.05
 
 
@@ -37,18 +42,20 @@ def main():
         raise SystemExit("ドングルが見つかりません")
     dev = hid.device()
     dev.open_path(found[0]["path"])
-    before = None
+    before = before16 = None
     while True:
         data = bytes(dev.get_feature_report(REPORT_ID, 1 + struct.calcsize(FORMAT)))[1:]
-        version, chan, flags, battery, ln, lmax, lsum, rn, rmax, rsum, *counts, turn = struct.unpack(FORMAT, data)
+        version, chan, flags, battery, ln, lmax, lsum, rn, rmax, rsum, *counts, turn, hop_left, search, _ = struct.unpack(FORMAT, data)
+        counts16 = (hop_left, search)
         if version != 1:
             raise SystemExit(f"未対応の形式です: {version}")
         if before:
             rx, bad, retry, hop = ((b - a) & 0xFFFFFFFF for a, b in zip(before, counts))
+            hop_left, search = ((b - a) & 0xFFFF for a, b in zip(before16, counts16))
             print(f"{2400 + chan}MHz 左{'○' if flags & 1 else '×'} 右{'○' if flags & 2 else '×'} 左の電池 {battery}%"
-                  f" | 受信 {rx} 不正 {bad} 再送 {retry} チャネル変更 {hop} 折り返し最大 {turn}us")
+                  f" | 受信 {rx} 不正 {bad} 再送 {retry} 損失によるチャネル変更 {hop}(うち左 {hop_left})、探索 {search} 折り返し最大 {turn}us")
             print(f"  左の区間 {latency(ln, lmax, lsum)}\n  右の区間 {latency(rn, rmax, rsum)}", flush=True)
-        before = counts
+        before, before16 = counts, counts16
         time.sleep(args.interval)
 
 
