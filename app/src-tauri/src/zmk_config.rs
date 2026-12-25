@@ -1477,6 +1477,27 @@ fn write_if_changed(path: &Path, original: &str, updated: &str, what: &str) -> R
     fs::write(path, updated).map_err(|e| format!("{what} の保存に失敗: {e}"))
 }
 
+// Migrate only the two shipped O+P bindings. A custom combo or an explicitly
+// assigned Studio behavior must not change. ZMK cannot use an empty combos node.
+fn remove_legacy_desk_combo(text: &str) -> String {
+    let legacy = Regex::new(concat!(
+        r"(?m)^[ \t]*(?:/\* O\(8\) \+ P\(9\) 同時押し:[^*\n]*\*/\s*)?",
+        r"combo_desk_gesture\s*\{\s*timeout-ms\s*=\s*<60>;\s*",
+        r"key-positions\s*=\s*<8\s+9>;\s*bindings\s*=\s*",
+        r"<&(?:lt_desk_gesture\s+8\s+0|lt\s+8\s+LA\(TAB\))>;\s*\};",
+    )).unwrap();
+    let Some((start, end)) = find_named_block_span(text, "combos") else { return text.into() };
+    let body = &text[start..end];
+    if !legacy.is_match(body) { return text.into(); }
+    let mut result = text.to_owned();
+    result.replace_range(start..end, &legacy.replace(body, ""));
+    let empty = Regex::new(r#"(?m)^[ \t]*combos\s*\{\s*compatible\s*=\s*"zmk,combos";\s*\};"#).unwrap();
+    empty.replace(&result, "").replace(
+        "DeskGest (O+P コンボ: タップ=Alt+Tab / ホールド+ボールで仮想デスクトップ・タスクビュー)",
+        "DeskGest (仮想デスクトップ・タスクビュー)",
+    )
+}
+
 /// ビルドの直前に、設定が変更されていなくても毎回行う準備。失敗したらビルドを始めない。
 ///   1. 内蔵モジュールを同期 (既定の zmk-config フォルダのみ)
 ///   2. キーマップの不正なラベル (ノード名) を修復
@@ -1491,7 +1512,8 @@ pub fn prepare_for_build(root: &Path) -> Result<(), String> {
     let km_path = dir.join("m2r.keymap");
     let km = fs::read_to_string(&km_path)
         .map_err(|e| format!("m2r.keymap の読み込みに失敗: {e}"))?;
-    write_if_changed(&km_path, &km, &repair_keymap_binding_labels(&km), "m2r.keymap")?;
+    let repaired = remove_legacy_desk_combo(&repair_keymap_binding_labels(&km));
+    write_if_changed(&km_path, &km, &repaired, "m2r.keymap")?;
 
     if module_supports_scale_processors(root) {
         let ovl_path = dir.join("m2r_right.overlay");
@@ -2393,6 +2415,25 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
         crate::settings::ensure_zmk_config_template(&tmp).expect("template");
         tmp
+    }
+
+    #[test]
+    fn retire_only_the_factory_op_combo() {
+        let old = "    combos {\r\n        compatible = \"zmk,combos\";\r\n        /* O(8) + P(9) 同時押し: Alt+Tab */\r\n        combo_desk_gesture { timeout-ms = <60>; key-positions = <8 9>; bindings = <&lt 8 LA(TAB)>; };\r\n    };";
+        for binding in ["&lt 8 LA(TAB)", "&lt_desk_gesture 8 0"] {
+            let input = old.replace("&lt 8 LA(TAB)", binding);
+            assert!(remove_legacy_desk_combo(&input).trim().is_empty());
+            let custom = input.replace("<60>", "<25>");
+            assert_eq!(remove_legacy_desk_combo(&custom), custom);
+            let sibling = "combo_other { key-positions = <1 2>; bindings = <&kp X>; };";
+            let mixed = input.replace("    };", &format!("{sibling}\n    }};"));
+            let result = remove_legacy_desk_combo(&mixed);
+            assert!(result.contains(sibling) && !result.contains("combo_desk_gesture"));
+            assert_eq!(remove_legacy_desk_combo(&result), result);
+        }
+        let bundled = include_str!("../../../firmware/zmk-config/config/boards/shields/m2r/m2r.keymap");
+        assert!(!bundled.contains("combo_desk_gesture"));
+        assert!(bundled.contains("&kp O") && bundled.contains("&lt 6 P"));
     }
 
     #[test]

@@ -9,7 +9,7 @@
  *   Layer 5: Mouse    (オートマウス 10秒 / 文字打鍵で即解除: J=左 K=中 L=右 M=戻 .=進)
  *   Layer 6: Scroll   (P ホールド: ボール操作で上下左右スクロール)
  *   Layer 7: TabGest  (- ホールド: ボール操作でタブ移動/新規/閉じる)
- *   Layer 8: DeskGest (O+P コンボ: タップ=Alt+Tab / ホールド+ボールで仮想デスクトップ・タスクビュー)
+ *   Layer 8: DeskGest (仮想デスクトップ・タスクビュー、起動キーは未割り当て)
  */
 
 #define ZMK_POINTING_DEFAULT_SCRL_VAL 100
@@ -35,17 +35,6 @@
 };
 
 / {
-    combos {
-        compatible = "zmk,combos";
-
-        /* O(8) + P(9) 同時押し: タップ = Alt+Tab(Win)/Cmd+Tab(Mac)、ホールド + ボール = 仮想デスクトップジェスチャ */
-        combo_desk_gesture {
-            timeout-ms = <60>;
-            key-positions = <8 9>;
-            bindings = <&lt_desk_gesture 8 0>;
-        };
-    };
-
     behaviors {
         scroll_up_down: behavior_sensor_rotate_mouse_wheel_up_down {
             compatible = "m2r,behavior-encoder";

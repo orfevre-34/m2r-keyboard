@@ -54,7 +54,7 @@ const GESTURE_GUIDES: Record<number, GestureGuide> = {
   },
   8: {
     title: "Desk Gesture",
-    trigger: "O+P ホールド + ボール",
+    trigger: "レイヤーを有効にしてボールを操作",
     up: ["タスクビュー", "Win+Tab"],
     down: ["ウィンドウ最小化", "Win+↓"],
     left: ["左デスクトップ", "Win+Ctrl+←"],
@@ -69,7 +69,7 @@ const LAYER_HINTS: Record<number, string> = {
   5: "マウス操作 — J: 左クリック  K: 中クリック  L: 右クリック  M: 戻る  .: 進む",
   6: "スクロール（P ホールド） — ボール操作で上下左右スクロール（J/K/L クリック有効）",
   7: "タブジェスチャ（- ホールド / カーソル停止） — ← 前のタブ  → 次のタブ  ↑ 新規タブ  ↓ タブを閉じる",
-  8: "仮想デスクトップ（O+P タップ=Alt+Tab / ホールド+ボール） — ←→ デスクトップ切替  ↑ タスクビュー  ↓ 最小化",
+  8: "仮想デスクトップ（ボール操作） — ←→ デスクトップ切替  ↑ タスクビュー  ↓ 最小化",
 };
 
 function readStoredOpacity(): number {

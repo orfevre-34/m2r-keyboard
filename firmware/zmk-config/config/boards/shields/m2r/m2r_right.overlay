@@ -122,7 +122,7 @@
         };
     };
 
-    /* Layer 8 (O+P コンボホールド): 仮想デスクトップ＆タスクビュージェスチャ (Win・macOS 自動切替) */
+    /* Layer 8: 仮想デスクトップ＆タスクビュージェスチャ (Win・macOS 自動切替) */
     zip_gesture_desk: zip_gesture_desk {
         compatible = "zmk,input-processor-mouse-gesture";
         #input-processor-cells = <0>;
@@ -173,7 +173,7 @@
             input-processors = <&zip_gesture_tab>;
         };
 
-        /* Layer 8 (O+P コンボホールド): 仮想デスクトップジェスチャ */
+        /* Layer 8: 仮想デスクトップジェスチャ */
         gesture_desk {
             layers = <8>;
             input-processors = <&zip_gesture_desk>;

@@ -22,7 +22,7 @@ struct held_binding {
     uint8_t layer;
 };
 
-/* One extra slot for the M2R O+P desk gesture combo (a virtual position). */
+/* Reserve a virtual position for a user-defined combo. */
 static struct held_binding held[POSITION_COUNT + 1];
 
 /* Only the switch needs a timer. A single tap is replayed once, a long press
