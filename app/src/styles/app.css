@@ -2,6 +2,22 @@
    面は 3 段: 外枠 (--sidebar-bg、Windows のタイトルバーと同色) → シート (--canvas) → まとまり (--panel)。
    面の区別は塗りで行い、枠線は入力欄とボタンだけに使う。 */
 
+/* Ricty は字面が小さいため、本文の書体と大きさがそろうように拡大する。太字は英数字と矢印だけを同梱 */
+@font-face {
+  font-family: "Ricty Diminished";
+  src: url("../assets/fonts/RictyDiminished-Regular.woff2") format("woff2");
+  font-weight: 400;
+  size-adjust: 110%;
+}
+
+@font-face {
+  font-family: "Ricty Diminished";
+  src: url("../assets/fonts/RictyDiminished-Bold-Latin.woff2") format("woff2");
+  font-weight: 700;
+  size-adjust: 110%;
+  unicode-range: U+20-7E, U+A0-FF, U+2190-2193;
+}
+
 :root {
   color-scheme: light dark;
 
@@ -56,7 +72,7 @@
   /* 和文は字形とウェイトがそろう Noto Sans JP (Windows 11 に同梱) を優先し、無ければ游ゴシック UI を使う */
   --font-sans: "Segoe UI Variable Text", "Segoe UI", -apple-system, "Hiragino Sans", "Noto Sans JP",
     "Yu Gothic UI", system-ui, sans-serif;
-  --font-mono: "Cascadia Mono", "JetBrains Mono", ui-monospace, Consolas, "Hiragino Sans", "Noto Sans JP",
+  --font-mono: "Ricty Diminished", "Cascadia Mono", "JetBrains Mono", ui-monospace, Consolas, "Hiragino Sans", "Noto Sans JP",
     monospace;
 
   /* 入れ子角丸スケール */
@@ -1361,52 +1377,6 @@ button.status-chip:hover {
 
 /* ---------- トラックボール・スクロール・ジェスチャ ---------- */
 
-.layer-chip-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px 0;
-}
-
-.layer-chip {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  background: var(--surface);
-  color: var(--ink-secondary);
-  font-size: 12px;
-  font-weight: 400;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: border-color var(--dur-fast) var(--ease-out),
-    background-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
-}
-
-.layer-chip:hover:not(.active) {
-  border-color: var(--border-strong);
-  color: var(--ink);
-}
-
-.layer-chip:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.layer-chip-note {
-  margin-left: 2px;
-  font-size: 12px;
-  color: var(--ink-muted);
-}
-
-.layer-chip.active {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 500;
-}
-
 .gesture-card {
   display: flex;
   flex-direction: column;
@@ -1429,11 +1399,6 @@ button.status-chip:hover {
   gap: 12px;
 }
 
-.gesture-dir-top > :first-child {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-
 .gesture-params-row .inline-field {
   flex-direction: column;
   align-items: stretch;
@@ -1444,74 +1409,109 @@ button.status-chip:hover {
   flex: none;
 }
 
-.gesture-dir-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.gesture-dir-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+/* レイヤーの複数選択 */
+.layer-select {
+  position: relative;
   min-width: 0;
 }
 
-.gesture-dir-top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.gesture-dir-preview {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--accent);
+.layer-select > .select {
+  width: 200px;
+  max-width: 100%;
+  text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.gesture-os-split-btn {
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--ink-secondary);
-  border-radius: var(--radius-xs);
-  font-size: 12px;
-  font-weight: 500;
-  padding: 2px 6px;
   cursor: pointer;
-  flex-shrink: 0;
-  transition: border-color var(--dur-fast) var(--ease-out),
-    background-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
 }
 
-.gesture-os-split-btn.active {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent);
+.layer-select > .select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
-.gesture-os-row {
+.layer-select-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 100%;
+  width: max-content;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-modal);
+}
+
+.layer-select-menu label {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  font-size: 13px;
+  cursor: pointer;
 }
 
-.gesture-os-tag {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-secondary);
-  width: 28px;
+.layer-select-menu label:hover {
+  background: var(--surface-subtle);
+}
+
+.layer-select-menu label:has(:disabled) {
+  color: var(--ink-muted);
+  cursor: not-allowed;
+}
+
+.layer-select-menu input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.layer-select-menu .row-desc {
+  margin-left: auto;
+  padding-left: 12px;
+}
+
+.gesture-layer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.gesture-layer > .row-desc {
   flex-shrink: 0;
 }
 
-.gesture-os-row .input {
-  flex: 1;
-  min-width: 0;
+.gesture-keys {
+  display: grid;
+  grid-template-columns: auto repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.gesture-keys .input {
+  width: 100%;
+}
+
+.gesture-keys .wide {
+  grid-column: span 2;
+}
+
+.gesture-keys-dir {
+  font-size: 13px;
+}
+
+.led-color {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.led-color .select {
+  width: 132px;
 }
 
 /* トラックボール画面: 話題ごとの節を 1 列に並べる */
@@ -1534,19 +1534,6 @@ button.status-chip:hover {
 }
 
 /* 層の選択欄は直前の行の続きなので、間に線を引かない */
-.tb-section .section-row:has(+ .layer-chip-grid) {
-  border-bottom: none;
-  padding-bottom: 0;
-}
-
-.tb-section .layer-chip-grid {
-  padding-bottom: 12px;
-}
-
-.tb-section .stage .layer-chip-grid {
-  border-bottom: 1px solid var(--border);
-}
-
 .tb-axis {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 236px;
@@ -1585,10 +1572,6 @@ button.status-chip:hover {
   padding: 16px 20px;
   border-radius: var(--radius-lg);
   background: var(--panel);
-}
-
-.gesture-list .layer-chip:not(.active) {
-  background: var(--surface);
 }
 
 /* 未保存の変更がある間は、保存ボタンを画面の下端に出し続ける */
@@ -1852,46 +1835,6 @@ button.status-chip:hover {
   gap: 6px;
   min-width: 76px;
   font-size: 13px;
-}
-
-.swatch-grid {
-  display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
-  gap: 6px;
-}
-
-@media (max-width: 1020px) {
-  .swatch-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-.swatch-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 6px;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  background: var(--surface);
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: border-color var(--dur-fast) var(--ease-out),
-    background-color var(--dur-fast) var(--ease-out);
-}
-
-.swatch-btn:hover:not(.active) {
-  background: var(--surface-subtle);
-}
-
-.swatch-btn.active {
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 500;
 }
 
 .swatch-dot {
@@ -2766,11 +2709,8 @@ body.osd-root #root {
   .picker-chip,
   .slot-box,
   .slot-clear,
-  .layer-chip,
-  .gesture-os-split-btn,
   .macro-item,
   .macro-step-del,
-  .swatch-btn,
   .toggle,
   .toggle::after,
   .hud-key,

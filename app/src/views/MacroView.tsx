@@ -412,7 +412,7 @@ export function MacroView({
                 <span className="row-desc">キーの間隔 (ms)</span>
                 <input
                   type="number"
-                  className="input input-sm mono"
+                  className="input input-sm"
                   min={0}
                   max={500}
                   step={5}
@@ -424,7 +424,7 @@ export function MacroView({
                 <span className="row-desc">キーを押す長さ (ms)</span>
                 <input
                   type="number"
-                  className="input input-sm mono"
+                  className="input input-sm"
                   min={0}
                   max={500}
                   step={5}

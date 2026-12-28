@@ -11,3 +11,5 @@
 - ビルドガイドの XIAO の図は、Seeed Studio が公開している基板データ・3D モデル・写真から寸法を測って描いたものです。Seeed Studio のロゴと製品名は同社のもので、上のライセンスの対象ではありません。
 - ZMK などの外部モジュールは、それぞれのライセンスに従います。
 - `assets/logo/` のロゴと M2R の名称は、改変品が公式品だと誤解される使い方をしないでください。
+
+M2R Console に同梱しているフォント Ricty Diminished は、SIL Open Font License 1.1 です。著作権表示と全文は [OFL.txt](app/src/assets/fonts/OFL.txt) にあります。

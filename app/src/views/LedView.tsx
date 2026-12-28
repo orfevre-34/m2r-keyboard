@@ -22,26 +22,32 @@ export function LedView({ config, onChange, onSaveConfig, dirty }: LedViewProps)
   const [simPct, setSimPct] = useState(54);
   const preview = resolveColor(simPct, config);
 
-  const renderSwatchRow = (
+  const renderColorRow = (
     title: string,
     selectedId: number,
     onPick: (id: number) => void
   ) => (
-    <div className="section-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 6 }}>
+    <div className="section-row">
       <span className="row-title">{title}</span>
-      <div className="swatch-grid">
-        {LED_COLORS.map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            className={`swatch-btn${selectedId === c.id ? " active" : ""}`}
-            onClick={() => onPick(c.id)}
-          >
-            <span className="swatch-dot" style={{ background: c.hex }} />
-            {c.name}
-          </button>
-        ))}
-      </div>
+      <span className="led-color">
+        <span
+          className="swatch-dot"
+          style={{ background: LED_COLORS.find((c) => c.id === selectedId)?.hex }}
+          aria-hidden="true"
+        />
+        <select
+          className="select input-sm"
+          aria-label={title}
+          value={selectedId}
+          onChange={(e) => onPick(Number(e.target.value))}
+        >
+          {LED_COLORS.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </span>
     </div>
   );
 
@@ -99,17 +105,17 @@ export function LedView({ config, onChange, onSaveConfig, dirty }: LedViewProps)
             </div>
           </div>
 
-          {renderSwatchRow(
+          {renderColorRow(
             `${config.levelHigh}% 以上の色`,
             config.colorHigh,
             (id) => onChange({ ...config, colorHigh: id })
           )}
-          {renderSwatchRow(
+          {renderColorRow(
             `${config.levelLow}〜${config.levelHigh - 1}% の色`,
             config.colorMedium,
             (id) => onChange({ ...config, colorMedium: id })
           )}
-          {renderSwatchRow(
+          {renderColorRow(
             `${config.levelLow}% 未満の色`,
             config.colorLow,
             (id) => onChange({ ...config, colorLow: id })
@@ -124,7 +130,7 @@ export function LedView({ config, onChange, onSaveConfig, dirty }: LedViewProps)
             <input
               id="led-blink"
               type="number"
-              className="input input-sm mono"
+              className="input input-sm"
               style={{ width: 92 }}
               min={500}
               max={5000}

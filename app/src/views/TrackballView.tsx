@@ -1,13 +1,11 @@
 import { useEffect, useState } from "react";
 import { Save } from "lucide-react";
-import {
-  buildOsKpBinding,
-  formatBindingSummary,
-  parseOsKpBinding,
-} from "../data/m2rLayout";
+import { GestureKeys } from "../components/GestureKeys";
+import { LayerSelect } from "../components/LayerSelect";
 import type { TrackballValues } from "../trackballLiveSender";
 import {
   IDLE_CAP_MS,
+  maskToLayerIds,
   PRECISION_PERCENT_MAX,
   PRECISION_PERCENT_MIN,
   PRECISION_PERCENT_STEP,
@@ -208,6 +206,11 @@ export function TrackballView({
     1
   );
 
+  const layerOptions = layers.map((l, idx) => ({
+    id: l.studioId ?? idx,
+    label: `${idx}: ${l.displayName}`,
+  }));
+
   const updateGesture = (idx: number, patch: Partial<TrackballGestureConfig>) => {
     const next = config.gestures.map((g, i) => (i === idx ? { ...g, ...patch } : g));
     onChange({ ...config, gestures: next });
@@ -369,36 +372,17 @@ export function TrackballView({
                     : unavailableText}
                 </span>
               </div>
-            </div>
-            <div
-              className="layer-chip-grid"
-              role="group"
-              aria-label="精密モードのレイヤー"
-            >
-              {layers.map((l, idx) => {
-                const id = l.studioId ?? idx;
-                const block = precisionBlockReason(id, precisionCtx);
-                const active = !block && ((precisionMask >>> id) & 1) === 1;
-                return (
-                  <button
-                    key={l.id + idx}
-                    type="button"
-                    className={`layer-chip${active ? " active" : ""}`}
-                    aria-pressed={active}
-                    disabled={precisionOff || block !== null}
-                    title={block?.detail}
-                    onClick={() => {
-                      if (!precision) return;
-                      live?.onPrecisionChange({
-                        layerMask: togglePrecisionLayer(precisionMask, id, precisionCtx),
-                      });
-                    }}
-                  >
-                    {idx}: {l.displayName}
-                    {block && <span className="layer-chip-note">（{block.short}）</span>}
-                  </button>
-                );
-              })}
+              <LayerSelect
+                label="精密モードを有効にするレイヤー"
+                options={layerOptions.map((o) => ({ ...o, blocked: precisionBlockReason(o.id, precisionCtx) }))}
+                selected={maskToLayerIds(precisionMask)}
+                disabled={precisionOff}
+                onToggle={(id) =>
+                  live?.onPrecisionChange({
+                    layerMask: togglePrecisionLayer(precisionMask, id, precisionCtx),
+                  })
+                }
+              />
             </div>
             <div className="section-row wrap-row">
               <div className="row-label">
@@ -572,7 +556,7 @@ export function TrackballView({
                 </select>
                 <input
                   type="number"
-                  className="input input-sm mono"
+                  className="input input-sm"
                   style={{ width: 88 }}
                   min={100}
                   max={15000}
@@ -597,26 +581,16 @@ export function TrackballView({
                 <span className="row-title">有効にするレイヤー</span>
                 <span className="row-desc">選んだレイヤーを使っている間、ボールでスクロールします</span>
               </div>
-            </div>
-            <div className="layer-chip-grid" role="group" aria-label="スクロール発動レイヤー">
-              {layers.map((l, idx) => {
-                const active = config.scrollLayers.includes(l.studioId ?? idx);
-                return (
-                  <button
-                    key={l.id + idx}
-                    type="button"
-                    className={`layer-chip${active ? " active" : ""}`}
-                    aria-pressed={active}
-                    onClick={() => {
-                      const scrollLayers = toggleLayerInList(config.scrollLayers, l.studioId ?? idx);
-                      onChange({ ...config, scrollLayers });
-                      dropBlockedPrecision({ scrollLayers });
-                    }}
-                  >
-                    {idx}: {l.displayName}
-                  </button>
-                );
-              })}
+              <LayerSelect
+                label="スクロールを有効にするレイヤー"
+                options={layerOptions}
+                selected={config.scrollLayers}
+                onToggle={(id) => {
+                  const scrollLayers = toggleLayerInList(config.scrollLayers, id);
+                  onChange({ ...config, scrollLayers });
+                  dropBlockedPrecision({ scrollLayers });
+                }}
+              />
             </div>
 
             <div className="section-row wrap-row">
@@ -697,7 +671,7 @@ export function TrackballView({
 
       <section className="tb-section" aria-labelledby="tb-gesture">
         <h3 id="tb-gesture">4 方向ジェスチャ</h3>
-        <p className="row-desc">選んだレイヤーで、ボールを上下左右に素早く弾いて実行します</p>
+        <p className="row-desc">選んだレイヤーで、ボールを素早く弾いて実行します</p>
           {config.gestures.length === 0 ? (
             <p className="row-desc" style={{ margin: 0 }}>
               m2r_right.overlay にジェスチャ定義（zip_gesture_*）が見つかりませんでした。
@@ -712,39 +686,35 @@ export function TrackballView({
                     </span>
                   </div>
 
-                  <div className="layer-chip-grid" role="group" aria-label={`${g.id} の発動レイヤー`}>
-                    {layers.map((l, idx) => {
-                      const active = g.layers.includes(l.studioId ?? idx);
-                      return (
-                        <button
-                          key={l.id + idx}
-                          type="button"
-                          className={`layer-chip${active ? " active" : ""}`}
-                          aria-pressed={active}
-                          onClick={() => {
-                            const nextLayers = toggleLayerInList(g.layers, l.studioId ?? idx);
-                            if (nextLayers.length > 0) {
-                              updateGesture(gIdx, { layers: nextLayers });
-                              dropBlockedPrecision({
-                                gestureLayers: config.gestures.map((x, i) =>
-                                  i === gIdx ? nextLayers : x.layers
-                                ),
-                              });
-                            }
-                          }}
-                        >
-                          {idx}: {l.displayName}
-                        </button>
-                      );
-                    })}
+                  <div className="gesture-layer">
+                    <span className="row-desc">使うレイヤー</span>
+                    <LayerSelect
+                      label={`${GESTURE_TITLES[g.id] ?? g.id}を使うレイヤー`}
+                      options={layerOptions}
+                      selected={g.layers}
+                      required
+                      onToggle={(id) => {
+                        const nextLayers = toggleLayerInList(g.layers, id);
+                        updateGesture(gIdx, { layers: nextLayers });
+                        dropBlockedPrecision({
+                          gestureLayers: config.gestures.map((x, i) => (i === gIdx ? nextLayers : x.layers)),
+                        });
+                      }}
+                    />
                   </div>
+
+                  <GestureKeys
+                    title={GESTURE_TITLES[g.id] ?? g.id}
+                    bindings={g}
+                    onChange={(dir, binding) => updateGesture(gIdx, { [dir]: binding })}
+                  />
 
                   <div className="gesture-params-row">
                     <label className="inline-field">
                       <span className="row-desc">弾く距離</span>
                       <input
                         type="number"
-                        className="input input-sm mono"
+                        className="input input-sm"
                         min={60}
                         max={800}
                         step={20}
@@ -755,10 +725,10 @@ export function TrackballView({
                       />
                     </label>
                     <label className="inline-field">
-                      <span className="row-desc">次の操作までの間隔 (ms)</span>
+                      <span className="row-desc">操作の間隔 (ms)</span>
                       <input
                         type="number"
-                        className="input input-sm mono"
+                        className="input input-sm"
                         min={50}
                         max={2000}
                         step={50}
@@ -768,104 +738,6 @@ export function TrackballView({
                         }
                       />
                     </label>
-                  </div>
-
-                  <div className="gesture-dir-grid">
-                    {(
-                      [
-                        ["up", "↑ 上"],
-                        ["down", "↓ 下"],
-                        ["left", "← 左"],
-                        ["right", "→ 右"],
-                      ] as const
-                    ).map(([dir, lbl]) => {
-                      const rawBind = g[dir];
-                      const osParsed = parseOsKpBinding(rawBind);
-                      return (
-                        <div key={dir} className="gesture-dir-cell">
-                          <div className="gesture-dir-top">
-                            <span className="row-desc">{lbl}</span>
-                            <div style={{ display: "flex", alignItems: "center", gap: 4, minWidth: 0 }}>
-                              <span className="gesture-dir-preview" title={formatBindingSummary(rawBind)}>
-                                {formatBindingSummary(rawBind)}
-                              </span>
-                              {osParsed && (
-                                <button
-                                  type="button"
-                                  className={`gesture-os-split-btn${osParsed.isOsSplit ? " active" : ""}`}
-                                  title={
-                                    osParsed.isOsSplit
-                                      ? "クリックで Win / Mac 共通キー (&kp) に統合"
-                                      : "クリックで Win / Mac 別キー (&os_kp) に分割"
-                                  }
-                                  onClick={() => {
-                                    if (osParsed.isOsSplit) {
-                                      updateGesture(gIdx, { [dir]: `&kp ${osParsed.winKey}` });
-                                    } else {
-                                      updateGesture(gIdx, {
-                                        [dir]: `&os_kp ${osParsed.winKey} ${osParsed.macKey}`,
-                                      });
-                                    }
-                                  }}
-                                >
-                                  {osParsed.isOsSplit ? "OS別" : "共通"}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                          {osParsed?.isOsSplit ? (
-                            <>
-                              <div className="gesture-os-row">
-                                <span className="gesture-os-tag">Win</span>
-                                <input
-                                  className="input input-sm mono"
-                                  aria-label={`${g.id} ${lbl} Windows キー`}
-                                  value={osParsed.winKey}
-                                  onChange={(e) =>
-                                    updateGesture(gIdx, {
-                                      [dir]: `&os_kp ${e.target.value.trim() || "NONE"} ${osParsed.macKey}`,
-                                    })
-                                  }
-                                  placeholder="LC(T)"
-                                />
-                              </div>
-                              <div className="gesture-os-row">
-                                <span className="gesture-os-tag">Mac</span>
-                                <input
-                                  className="input input-sm mono"
-                                  aria-label={`${g.id} ${lbl} macOS キー`}
-                                  value={osParsed.macKey}
-                                  onChange={(e) =>
-                                    updateGesture(gIdx, {
-                                      [dir]: `&os_kp ${osParsed.winKey} ${e.target.value.trim() || "NONE"}`,
-                                    })
-                                  }
-                                  placeholder="LG(T)"
-                                />
-                              </div>
-                            </>
-                          ) : (
-                            <input
-                              className="input input-sm mono"
-                              aria-label={`${g.id} ${lbl} バインディング`}
-                              value={rawBind}
-                              onChange={(e) => updateGesture(gIdx, { [dir]: e.target.value })}
-                              onBlur={(e) => {
-                                // 手動で &os_kp で同キーを入れた場合も壊さずそのまま保持
-                                const p = parseOsKpBinding(e.target.value);
-                                if (p && !p.isOsSplit) {
-                                  const nextVal = buildOsKpBinding(p.winKey, p.macKey);
-                                  if (nextVal !== e.target.value) {
-                                    updateGesture(gIdx, { [dir]: nextVal });
-                                  }
-                                }
-                              }}
-                              placeholder="&kp LC(T) / &os_kp LC(T) LG(T)"
-                            />
-                          )}
-                        </div>
-                      );
-                    })}
                   </div>
                 </div>
               ))}
