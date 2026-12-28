@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
-import { Bluetooth, RadioReceiver, X } from "lucide-react";
+import { Bluetooth, X } from "lucide-react";
+import { DongleIcon } from "./DongleIcon";
 import type { FirmwareProgress, KeyboardStatus, Uf2Artifact } from "../types";
 
 type Side = "left" | "right";
@@ -149,7 +150,7 @@ export function WirelessUpdate({ update, status, artifacts, busy, onBusy }: {
         </div>
       </div>
       {guide && <div className="notice-inline">
-        <RadioReceiver size={14} strokeWidth={1.5} style={{ flexShrink: 0 }} />
+        <DongleIcon size={14} strokeWidth={1.5} style={{ flexShrink: 0 }} />
         <span>{guide}</span>
         {dongle && !dongle.right && status.connected && (
           <button type="button" className="btn btn-sm" disabled={blocked} onClick={switchToDongle}>
@@ -181,7 +182,7 @@ export function WirelessUpdate({ update, status, artifacts, busy, onBusy }: {
               <button type="button" className="btn btn-sm"
                 disabled={blocked || !ready || !dongle?.[side]}
                 onClick={() => start(side, "rf")}>
-                <RadioReceiver size={14} strokeWidth={1.5} /> 2.4GHz で更新
+                <DongleIcon size={14} strokeWidth={1.5} /> 2.4GHz で更新
               </button>
               <button type="button" className="btn btn-sm" disabled={blocked || !ready || !status.connected}
                 onClick={() => { setPending({ side, method: "ota" }); dialogRef.current?.showModal(); }}>

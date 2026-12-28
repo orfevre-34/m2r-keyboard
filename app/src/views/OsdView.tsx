@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Bluetooth, RadioReceiver, Usb } from "lucide-react";
+import { Bluetooth, Usb } from "lucide-react";
+import { DongleIcon } from "../components/DongleIcon";
 import type { OsdNotice } from "../types";
 
 type Phase = "hidden" | "visible" | "leaving";
@@ -101,7 +102,7 @@ export function OsdView() {
         <div className="osd-main-row">
           <div key={`icon-${notice.seq}`} className={`osd-icon-box tone-${notice.stateKind}`}>
             {isDongle ? (
-              <RadioReceiver size={16} strokeWidth={1.5} aria-hidden="true" />
+              <DongleIcon size={16} strokeWidth={1.5} aria-hidden="true" />
             ) : isUsb ? (
               <Usb size={16} strokeWidth={1.5} aria-hidden="true" />
             ) : (
