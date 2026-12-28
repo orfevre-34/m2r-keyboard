@@ -209,7 +209,7 @@ export function WirelessUpdate({ update, status, artifacts, busy, onBusy }: {
         <h1 id="ota-confirm-title">{pending && SIDE_LABEL[pending.side]}を Bluetooth で更新しますか？</h1>
         <p>
           本体が再起動し、終わるまでその側は使えません。転送の途中で切れると USB での書き込みが必要です。
-          この方法で更新した後は、USB (UF2) で 1 回書き込むまで 2.4GHz で更新できません。uv が必要です。
+          uv が必要です。
         </p>
         <form method="dialog" className="dialog-actions">
           <button type="submit" value="cancel" className="btn" autoFocus>キャンセル</button>

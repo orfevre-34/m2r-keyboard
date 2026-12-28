@@ -325,7 +325,7 @@ export function FirmwareView({
           <span className="mono">{pendingFlash?.uf2}</span> を{" "}
           <span className="mono">{pendingFlash?.drive}</span> に書き込みます。完了すると XIAO
           は自動で再起動します。
-          {pendingFlash?.serial && "対象の左右とファイル名を確認してください。中断時は UF2 による復旧が必要になる場合があります。書き込んだ後は、UF2 で 1 回書き込むまで 2.4GHz で更新できません。"}
+          {pendingFlash?.serial && "対象の左右とファイル名を確認してください。中断時は UF2 による復旧が必要になる場合があります。"}
         </p>
         <form method="dialog" className="dialog-actions">
           <button type="submit" value="cancel" className="btn" autoFocus>

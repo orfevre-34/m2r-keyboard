@@ -190,11 +190,24 @@ static void test_check_image(void) {
         uint8_t s[8];
         bool ok;
     } b[] = {{{1, 0, 0, 0, 0, 0}, true},          {{1, 0, 0, 0, 0xff, 0}, true},
-             {{1, 0, 0x34, 0x12, 0xff, 0}, false}, /* シリアル DFU や OTA で書いた機体 */
+             {{1, 0, 0x34, 0x12, 0xff, 0}, true}, /* シリアル DFU や OTA で書いた機体 */
              {{0xff, 0xff, 0xff, 0xff}, false},    /* 設定がない */
              {{0xfe, 0, 0, 0}, false},             {{1, 0, 0, 0, 0xaa, 0}, false}};
     for (size_t i = 0; i < sizeof(b) / sizeof(b[0]); i++) {
         CHECK(rf_ota_boot_settings_ok(b[i].s) == b[i].ok, "ブートローダーの設定 %zu", i);
+    }
+
+    uint32_t word;
+    CHECK(!rf_ota_boot_crc_clear(b[0].s, &word), "UF2 で書いた機体では書き換えない");
+    for (uint32_t crc = 1; crc <= UINT16_MAX; crc++) {
+        uint8_t s[8] = {1, 0, (uint8_t)crc, (uint8_t)(crc >> 8), 0xff, 0};
+        uint32_t old;
+
+        memcpy(&old, s, 4);
+        CHECK(rf_ota_boot_crc_clear(s, &word), "照合を外す");
+        old &= word; /* フラッシュへの書き込みは、1 を 0 にするだけ */
+        memcpy(s, &old, 4);
+        CHECK(rf_ota_boot_settings_ok(s) && !rf_ota_boot_crc_clear(s, &word), "消去せずに照合を外せる");
     }
 }
 
@@ -206,7 +219,8 @@ static int n_state, n_digest;
 static uint8_t battery;
 static enum rf_ota_err blocked;
 static uint32_t uptime;
-static bool fail_erase;
+static bool fail_erase, fail_unlock;
+static int n_unlock;
 static uint32_t fail_write_at;
 
 static bool io_erase(void *c, uint32_t a) {
@@ -246,8 +260,10 @@ static void io_send(void *c, const void *d, uint8_t n) {
 }
 static uint8_t io_battery(void *c) { return (void)c, battery; }
 static enum rf_ota_err io_blocked(void *c) { return (void)c, blocked; }
+static bool io_unlock(void *c) { return (void)c, n_unlock++, !fail_unlock; }
 static uint32_t io_uptime(void *c) { return (void)c, uptime; }
-static const struct rf_ota_io IO = {io_erase, io_write, io_map, io_send, io_battery, io_blocked, io_uptime};
+static const struct rf_ota_io IO = {io_erase, io_write, io_map, io_send, io_battery, io_blocked, io_uptime,
+                                    io_unlock};
 
 static struct rf_ota dev;
 
@@ -262,7 +278,8 @@ static void reset_dev(uint8_t side) {
     stuck_addr = 0;
     battery = 80;
     blocked = RF_OTA_OK;
-    fail_erase = false;
+    fail_erase = fail_unlock = false;
+    n_unlock = 0;
     fail_write_at = 0;
     rf_ota_init(&dev, side, &IO, NULL);
 }
@@ -410,6 +427,16 @@ static void test_resume_and_abort(void) {
     battery = 100;
     op(RF_OTA_SWAP, 2, NULL, 0);
     CHECK(dev.phase == RF_OTA_READY, "番号の違う指示では入れ替えない");
+    CHECK(n_unlock == 0, "入れ替えを始めるまでは照合を外さない");
+    struct rf_ota ready = dev;
+    fail_unlock = true;
+    op(RF_OTA_SWAP, 3, NULL, 0);
+    CHECK(last.phase == RF_OTA_FAILED && last.err == RF_OTA_E_BOOT, "照合を外せなければ入れ替えない");
+    dev = ready;
+    fail_unlock = false;
+    op(RF_OTA_SWAP, 3, NULL, 0);
+    CHECK(dev.phase == RF_OTA_SWAPPING && n_unlock == 2, "照合を外してから入れ替える");
+    dev = ready;
     op(RF_OTA_ABORT, 3, NULL, 0);
     CHECK(last.phase == RF_OTA_IDLE, "中止");
     op(RF_OTA_SWAP, 3, NULL, 0);
@@ -468,7 +495,7 @@ static void test_reject(void) {
         work();
         CHECK(last.phase == RF_OTA_FAILED && last.err == want[k], "%d: %d", k, last.err);
         op(RF_OTA_SWAP, 4, NULL, 0);
-        CHECK(dev.phase == RF_OTA_FAILED, "拒否した内容には入れ替えない");
+        CHECK(dev.phase == RF_OTA_FAILED && n_unlock == 0, "拒否した内容には入れ替えない");
         old_untouched("拒否");
     }
     reset_dev(1);

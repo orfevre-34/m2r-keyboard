@@ -93,7 +93,17 @@ static enum rf_ota_err blocked(void *ctx) {
 
 static uint32_t uptime(void *ctx) { return k_uptime_get_32(); }
 
-static const struct rf_ota_io io = {erase, write, map, send, battery, blocked, uptime};
+/* 照合を外した後も、動作中のアプリはそのまま起動できる */
+static bool unlock(void *ctx) {
+    const uint8_t *settings = (const uint8_t *)BOOT_SETTINGS;
+    uint32_t word;
+
+    return !rf_ota_boot_crc_clear(settings, &word) ||
+           (flash_write(flash, BOOT_SETTINGS, &word, sizeof(word)) == 0 &&
+            !rf_ota_boot_crc_clear(settings, &word) && rf_ota_boot_settings_ok(settings));
+}
+
+static const struct rf_ota_io io = {erase, write, map, send, battery, blocked, uptime, unlock};
 
 K_MSGQ_DEFINE(ota_records, sizeof(struct rf_rec), 32, 8);
 

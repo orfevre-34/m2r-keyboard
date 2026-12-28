@@ -117,7 +117,12 @@ enum rf_ota_err rf_ota_check_image(const uint8_t *image, uint32_t size, uint8_t 
 
 bool rf_ota_boot_settings_ok(const uint8_t s[8]) {
     /* [bank_0 2][bank_0_crc 2][bank_1 2][予約 2]。bank_1 = 0xaa はブートローダーの更新の途中 */
-    return s[0] == 1 && s[1] == 0 && s[2] == 0 && s[3] == 0 && !(s[4] == 0xaa && s[5] == 0);
+    return s[0] == 1 && s[1] == 0 && !(s[4] == 0xaa && s[5] == 0);
+}
+
+bool rf_ota_boot_crc_clear(const uint8_t s[8], uint32_t *word) {
+    *word = s[0] | (uint32_t)s[1] << 8;
+    return s[2] || s[3];
 }
 
 /* ---------- 受信 ---------- */
@@ -283,6 +288,8 @@ void rf_ota_record(struct rf_ota *o, const uint8_t *d, size_t len) {
             report(o);
         } else if (o->io->blocked(o->ctx)) {
             set(o, RF_OTA_FAILED, o->io->blocked(o->ctx));
+        } else if (!o->io->unlock(o->ctx)) {
+            set(o, RF_OTA_FAILED, RF_OTA_E_BOOT);
         } else {
             set(o, RF_OTA_SWAPPING, RF_OTA_OK);
         }

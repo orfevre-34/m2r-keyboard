@@ -57,7 +57,7 @@ enum rf_ota_err {
     RF_OTA_E_HASH,    /* SHA-256 が合わない */
     RF_OTA_E_FLASH,   /* 消去または書き込みの失敗 */
     RF_OTA_E_BATTERY, /* 電池の残量が少ない */
-    RF_OTA_E_BOOT,    /* ブートローダーが CRC を照合する設定になっている */
+    RF_OTA_E_BOOT,    /* ブートローダーの設定が想定と違う、または CRC の照合を外せない */
     RF_OTA_E_SELF,    /* 動作中のアプリが前半に収まっていない */
 };
 
@@ -104,6 +104,7 @@ struct rf_ota_io {
     uint8_t (*battery)(void *ctx);   /* 残量(%)。給電中は 100 */
     enum rf_ota_err (*blocked)(void *ctx); /* 入れ替えられない理由。なければ RF_OTA_OK */
     uint32_t (*uptime_ms)(void *ctx);
+    bool (*unlock)(void *ctx); /* 入れ替えの直前に、ブートローダーの CRC の照合を外す */
 };
 #define RF_OTA_MIN_BATTERY 20
 
@@ -125,6 +126,10 @@ bool rf_ota_step(struct rf_ota *o);
 /* 先頭のベクターと判別用の情報を確かめる。RF_OTA_OK なら書き込んでよい */
 enum rf_ota_err rf_ota_check_image(const uint8_t *image, uint32_t size, uint8_t side);
 
-/* ブートローダー 0.9.2 の設定ページ(0xff000)の先頭 8 バイトから判断する。bank_0 が有効(1)で、
- * bank_0_crc が 0(照合しない)でなければ、入れ替えた後に無効と判定される */
+/* ブートローダー 0.9.2 の設定ページ(0xff000)の先頭 8 バイトから判断する。bank_0 が有効(1)で
+ * なければ、入れ替えた後に無効と判定される */
 bool rf_ota_boot_settings_ok(const uint8_t settings[8]);
+/* bank_0_crc が 0(照合しない)なら false。シリアル DFU や OTA で書いた機体では true になり、word に、
+ * 先頭のワードへ書く値を入れる。1 のビットを 0 にするだけなので、ページを消さずに書ける。
+ * 途中で電源が切れても、bank_0 は有効のまま残る */
+bool rf_ota_boot_crc_clear(const uint8_t settings[8], uint32_t *word);
