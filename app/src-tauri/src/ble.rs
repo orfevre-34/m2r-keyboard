@@ -147,6 +147,25 @@ pub struct HostOsState {
     pub usb_os: String,
     /// 各 BT スロット (0..N-1) の記憶設定: "auto" | "windows" | "macos"
     pub bt_os: Vec<String>,
+    /// 2.4GHz ドングル用の設定と判定結果 (対応していないファームウェアでは None)
+    #[serde(default)]
+    pub dongle: Option<DongleHostOs>,
+}
+
+/// ドングルを挿した PC の OS。`manual` の "auto" は自動、それ以外の "auto" は「なし」
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DongleHostOs {
+    /// キーボードがドングル接続で起動しているか
+    pub active: bool,
+    /// 手動設定
+    pub manual: String,
+    /// いまの USB 接続で Console が通知した OS
+    pub notified: String,
+    /// いまの USB 接続のドングルの推定
+    pub guess: String,
+    /// 自動で最後に判定できた OS
+    pub last: String,
 }
 
 /// キーボードの現在状態スナップショット
@@ -300,6 +319,8 @@ pub const M2R_HOST_OS_CMD_SET_USB: u8 = 0x02;
 #[allow(dead_code)]
 pub const M2R_HOST_OS_CMD_SET_ACTIVE: u8 = 0x03;
 pub const M2R_HOST_OS_CMD_SET_FLAGS: u8 = 0x04;
+pub const M2R_HOST_OS_CMD_SET_DONGLE: u8 = 0x05;
+pub const M2R_HOST_OS_CMD_NOTIFY_DONGLE: u8 = 0x06;
 pub const M2R_HOST_OS_FLAG_MAC_INVERT_SCROLL: u8 = 0x01;
 
 pub const M2R_HOST_OS_SLOT_AUTO: u8 = 0;
@@ -336,7 +357,7 @@ pub fn host_os_slot_str_to_code(s: &str) -> Result<u8, String> {
     }
 }
 
-/// 7d2e0005 の Read / Notify ペイロード (5 + N bytes) をパースする
+/// 7d2e0005 の Read / Notify ペイロード (5 + N bytes。ドングル用の 5 bytes が続くことがある) をパースする
 pub fn parse_host_os_state(bytes: &[u8]) -> Option<HostOsState> {
     if bytes.len() < 5 || bytes[0] != 1 {
         return None;
@@ -352,12 +373,23 @@ pub fn parse_host_os_state(bytes: &[u8]) -> Option<HostOsState> {
         .iter()
         .map(|&b| host_os_slot_code_to_str(b))
         .collect();
+    let dongle = match bytes.get(5 + count..10 + count) {
+        Some(&[active, manual, notified, guess, last]) => Some(DongleHostOs {
+            active: active & 1 != 0,
+            manual: host_os_slot_code_to_str(manual),
+            notified: host_os_slot_code_to_str(notified),
+            guess: host_os_slot_code_to_str(guess),
+            last: host_os_slot_code_to_str(last),
+        }),
+        _ => None,
+    };
     Some(HostOsState {
         available: true,
         active_os,
         mac_invert_scroll,
         usb_os,
         bt_os,
+        dongle,
     })
 }
 
@@ -408,6 +440,14 @@ pub fn library_io(
 
 pub fn encode_host_os_set_usb(os_code: u8) -> [u8; 2] {
     [M2R_HOST_OS_CMD_SET_USB, os_code]
+}
+
+pub fn encode_host_os_set_dongle(os_code: u8) -> [u8; 2] {
+    [M2R_HOST_OS_CMD_SET_DONGLE, os_code]
+}
+
+pub fn encode_host_os_notify_dongle(os_code: u8) -> [u8; 2] {
+    [M2R_HOST_OS_CMD_NOTIFY_DONGLE, os_code]
 }
 
 pub fn encode_host_os_set_flags(mac_invert_scroll: bool) -> [u8; 2] {
@@ -2439,6 +2479,25 @@ mod tests {
             parsed.bt_os,
             vec!["windows", "macos", "auto", "auto", "auto"]
         );
+
+        assert_eq!(parsed.dongle, None, "ドングル用の項目がない従来の形式");
+
+        let raw = vec![1, 1, 0, 1, 5, 1, 2, 0, 0, 0, 1, 0, 2, 1, 2];
+        let parsed = parse_host_os_state(&raw).expect("valid host os payload");
+        assert_eq!(parsed.bt_os.len(), 5);
+        assert_eq!(
+            parsed.dongle,
+            Some(DongleHostOs {
+                active: true,
+                manual: "auto".into(),
+                notified: "macos".into(),
+                guess: "windows".into(),
+                last: "macos".into(),
+            })
+        );
+        assert_eq!(parse_host_os_state(&raw[..14]).unwrap().dongle, None);
+        assert_eq!(encode_host_os_set_dongle(M2R_HOST_OS_SLOT_AUTO), [5, 0]);
+        assert_eq!(encode_host_os_notify_dongle(M2R_HOST_OS_SLOT_WINDOWS), [6, 1]);
 
         assert_eq!(
             encode_host_os_set_bt_slot(1, M2R_HOST_OS_SLOT_MACOS),

@@ -484,6 +484,20 @@ export function App() {
     }
   };
 
+  const handleSetDongleHostOs = async (os: HostOsSlotValue) => {
+    setBtBusy(true);
+    try {
+      const st = await invoke<KeyboardStatus>("set_dongle_host_os", { os });
+      setStatus(st);
+      const label = os === "macos" ? "macOS" : os === "windows" ? "Windows" : "自動";
+      notify(`ドングル接続時のホスト OS を ${label} に設定しました（本体保存済み）`);
+    } catch (e) {
+      notify(`ドングルのホスト OS 設定エラー: ${String(e)}`);
+    } finally {
+      setBtBusy(false);
+    }
+  };
+
   const handleSetMacInvertScroll = async (enabled: boolean) => {
     setBtBusy(true);
     try {
@@ -1354,7 +1368,12 @@ export function App() {
                   onClick={() => setTab("battery")}
                 >
                   <RadioReceiver size={14} strokeWidth={1.5} />
-                  <span>ドングル</span>
+                  <span>
+                    ドングル
+                    {status.hostOs.available && status.hostOs.dongle
+                      ? ` · ${status.hostOs.activeOs === "macos" ? "Mac" : "Win"}`
+                      : ""}
+                  </span>
                 </button>
               )}
               {status.linkMode !== "dongle" && status.transportBt.available && (
@@ -1506,6 +1525,7 @@ export function App() {
               onClearAllBtProfiles={handleClearAllBtProfiles}
               onSetBtProfileHostOs={handleSetBtProfileHostOs}
               onSetUsbHostOs={handleSetUsbHostOs}
+              onSetDongleHostOs={handleSetDongleHostOs}
               onSetMacInvertScroll={handleSetMacInvertScroll}
             />
           )}

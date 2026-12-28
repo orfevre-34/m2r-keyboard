@@ -7,4 +7,8 @@ target_include_directories(app PRIVATE ../core ../src)
 target_sources(app PRIVATE
   src/main.c
   ../core/rf_crypto.c ../core/rf_queue.c ../core/rf_proto.c ../core/rf_prx.c
+  ../core/rf_host.c
   ../src/rf_radio.c ../src/rf_crypto_port.c ../src/rf_pair.c)
+
+# 標準要求のたびに呼ばれる関数を差し替えて、文字列記述子の要求を記録する(PC の OS の推定に使う)
+zephyr_ld_options(-Wl,--wrap=usb_handle_os_desc)

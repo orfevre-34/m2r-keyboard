@@ -51,6 +51,7 @@ struct rf_prx {
     uint8_t left_keys[RF_LEFT_KEYS_MAX], left_keys_len, left_battery;
     uint8_t right_battery; /* right_battery_ok なら有効 */
     bool right_battery_ok;
+    struct rf_host host; /* 右がつながるたびに送る */
     /* ペアリング */
     bool pairing, have_kek, peer_ok;
     int64_t pair_until, peer_at;
@@ -65,6 +66,8 @@ void rf_prx_init(struct rf_prx *p, const struct rf_prx_cb *cb, void *ctx);
 void rf_prx_set_net(struct rf_prx *p, const uint8_t net_key[RF_KEY_LEN]);
 void rf_prx_pair_open(struct rf_prx *p, const uint8_t pub[RF_PUB_LEN], int64_t until);
 void rf_prx_pair_kek(struct rf_prx *p, const uint8_t kek[RF_KEY_LEN]);
+/* PC の OS の推定を右へ知らせる。右がいなければ、つながったときに送る */
+void rf_prx_host(struct rf_prx *p, int64_t now, uint16_t epoch, uint8_t os);
 size_t rf_prx_frame(struct rf_prx *p, int64_t now, uint8_t station, const uint8_t *f,
                     uint8_t *reply);
 int64_t rf_prx_tick(struct rf_prx *p, int64_t now);

@@ -28,6 +28,7 @@ enum rf_rec_type {
     RF_REC_STAT,      /* 右 → ドングル: 左の区間の遅延の統計 */
     RF_REC_LIVE,  /* Console request/reply */
     RF_REC_LAYER, /* active layer and capabilities */
+    RF_REC_HOST,  /* ドングル → 右: struct rf_host(PC の OS の推定) */
 };
 
 struct rf_mouse {
@@ -39,6 +40,11 @@ struct rf_sensor {
     uint8_t index;
     uint8_t channel;
     int32_t v[2]; /* 整数部、100 万分の 1 単位の小数部 */
+} __attribute__((packed));
+
+struct rf_host {
+    uint16_t epoch; /* USB の列挙の番号。変わったら、PC が変わったかもしれない */
+    uint8_t os;     /* rf_host.h の RF_OS_*。まだ決まっていなければ 0 */
 } __attribute__((packed));
 
 struct rf_rec {

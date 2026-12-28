@@ -102,6 +102,17 @@ export interface HostOsState {
   macInvertScroll: boolean;
   usbOs: HostOsSlotValue | string;
   btOs: (HostOsSlotValue | string)[];
+  /** ドングル用の設定と判定結果。未対応のファームウェアでは null */
+  dongle?: DongleHostOs | null;
+}
+
+/** ドングルを挿した PC の OS。notified / guess / last の "auto" は「なし」 */
+export interface DongleHostOs {
+  active: boolean;
+  manual: HostOsSlotValue | string;
+  notified: HostOsSlotValue | string;
+  guess: HostOsSlotValue | string;
+  last: HostOsSlotValue | string;
 }
 
 /** 2.4GHz USB ドングルの状態 */

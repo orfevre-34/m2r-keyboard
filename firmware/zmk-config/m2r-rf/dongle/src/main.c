@@ -6,12 +6,14 @@
 #include <zephyr/drivers/clock_control/nrf_clock_control.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
+#include <zephyr/random/random.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/storage/flash_map.h>
 #include <zephyr/usb/class/usb_hid.h>
 #include <zephyr/usb/usb_device.h>
 
 #include "rf_crypto_port.h"
+#include "rf_host.h"
 #include "rf_pair.h"
 #include "rf_prx.h"
 #include "rf_radio.h"
@@ -19,12 +21,15 @@
 /* ---------- HID 記述子 ----------
  * レポート 1〜3 は ZMK の右側(HKRO 6 キー、コンシューマー 6 個、ポインティング)と同じ形にする。
  * レポート 4 は診断用(tools/rf-stats.py が読む。読むたびに遅延の集計をやり直す)、
- * レポート 5 は接続と電池の状態(M2R Console が読む)で、どちらも feature report */
+ * レポート 5 は接続と電池の状態(M2R Console が読む)、レポート 7 は PC の OS の推定の診断用
+ * (tools/host-os.py が読む)で、どれも feature report。hidapi の Windows 版は最も長いレポートに
+ * 合わせたバッファーを求めるので、STATS_LEN より長いレポートは加えない */
 
 enum { ID_KBD = 1, ID_CONSUMER, ID_MOUSE, ID_STATS, ID_STATUS };
 #define STATS_LEN 44
 #define STATUS_LEN 8
 #define ID_LIVE 6
+#define ID_HOST 7
 #include <zephyr/sys/byteorder.h>
 
 static const uint8_t hid_desc[] = {
@@ -60,6 +65,7 @@ static const uint8_t hid_desc[] = {
     0x09, 0x02, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, STATS_LEN, 0xB1, 0x02, /* */
     0x85, ID_STATUS, 0x09, 0x03, 0x95, STATUS_LEN, 0xB1, 0x02, /* 状態 */
     0x85, ID_LIVE, 0x09, 0x04, 0x95, STATS_LEN, 0xB1, 0x02,
+    0x85, ID_HOST, 0x09, 0x05, 0x95, STATS_LEN, 0xB1, 0x02, /* PC の OS の推定 */
     0xC0,
 };
 
@@ -81,6 +87,13 @@ struct stats {
     uint16_t reserved;
 } __packed;
 BUILD_ASSERT(sizeof(struct stats) == STATS_LEN);
+
+struct host_report {
+    uint8_t version, os, configured, count, judged, reserved;
+    uint16_t epoch;
+    uint16_t len[RF_HOST_LOG];
+} __packed;
+BUILD_ASSERT(sizeof(struct host_report) == STATS_LEN);
 
 static struct latency lat_left, lat_right;
 static uint32_t turn_max;
@@ -225,6 +238,32 @@ static void on_in_ready(const struct device *dev) {
     k_sem_give(&wake);
 }
 
+/* ---------- PC の OS の推定 ---------- */
+
+static struct rf_host_probe probe;
+
+static void host_changed(void) { rf_prx_host(&prx, rf_now(), probe.epoch, probe.os); }
+
+/* 標準要求のたびに、Zephyr の usb_device.c が最初に呼ぶ。記録だけして、処理は元の関数に任せる */
+int __real_usb_handle_os_desc(struct usb_setup_packet *setup, int32_t *len, uint8_t **data);
+int __wrap_usb_handle_os_desc(struct usb_setup_packet *setup, int32_t *len, uint8_t **data) {
+    if (setup->bmRequestType == 0x80 && setup->bRequest == USB_SREQ_GET_DESCRIPTOR &&
+        USB_GET_DESCRIPTOR_TYPE(setup->wValue) == USB_DESC_STRING) {
+        unsigned int lock = irq_lock();
+        rf_host_request(&probe, setup->wLength, rf_now());
+        irq_unlock(lock);
+    }
+    return __real_usb_handle_os_desc(setup, len, data);
+}
+
+static void poll_host(void) {
+    unsigned int lock = irq_lock();
+    if (rf_host_poll(&probe, atomic_get(&configured), rf_now())) {
+        host_changed();
+    }
+    irq_unlock(lock);
+}
+
 /* [版数 = 1, フラグ, 左の残量, 右の残量, 予約 4]
  * フラグ: 0 左と接続、1 右と接続、2 鍵あり、3 ペアリング受付中、4 左の残量が有効、5 右の残量が有効 */
 static void fill_status(uint8_t *b) {
@@ -268,6 +307,24 @@ static int on_get_report(const struct device *dev, struct usb_setup_packet *setu
         irq_unlock(key);
         *data = buf;
         *len = 1 + STATUS_LEN;
+        return 0;
+    }
+    if (setup->wValue == ((3 << 8) | ID_HOST)) {
+        unsigned int key = irq_lock();
+        struct host_report h = {
+            .version = 1,
+            .os = probe.os,
+            .configured = atomic_get(&configured) != 0,
+            .count = probe.count,
+            .judged = probe.judged,
+            .epoch = probe.epoch,
+        };
+        memcpy(h.len, probe.len, sizeof(h.len));
+        irq_unlock(key);
+        buf[0] = ID_HOST;
+        memcpy(&buf[1], &h, sizeof(h));
+        *data = buf;
+        *len = sizeof(buf);
         return 0;
     }
     if (setup->wValue != ((3 << 8) | ID_STATS)) { /* feature report だけ */
@@ -342,7 +399,13 @@ static void on_usb(enum usb_dc_status_code status, const uint8_t *param) {
         atomic_clear(&suspended);
         atomic_set(&resend, 1);
         break;
-    case USB_DC_RESET:
+    case USB_DC_RESET: { /* 列挙のやり直し。別の PC かもしれないので、右の Console の通知も無効にする */
+        unsigned int lock = irq_lock();
+        rf_host_reset(&probe);
+        host_changed();
+        irq_unlock(lock);
+    }
+        __fallthrough;
     case USB_DC_DISCONNECTED:
     case USB_DC_ERROR:
         atomic_clear(&configured);
@@ -501,6 +564,13 @@ int main(void) {
 
     rf_crypto_port_init();
     rf_prx_init(&prx, &callbacks, NULL);
+    /* 起動のたびに違う番号から始める。別の PC に挿し替えたことを右が見分けるため */
+    /* rf_random は、この時点ではまだ乱数の用意ができていない */
+    while (sys_csrand_get(&probe.epoch, sizeof(probe.epoch))) {
+        k_sleep(K_MSEC(1));
+    }
+    rf_host_reset(&probe);
+    host_changed();
     if (settings_subsys_init()) { /* 前に入っていたソフトの内容が残っている */
         const struct flash_area *fa;
 
@@ -544,6 +614,7 @@ int main(void) {
         if (k_uptime_get() >= next_ui) {
             next_ui = k_uptime_get() + 50;
             poll_ui();
+            poll_host();
         }
     }
     return 0;

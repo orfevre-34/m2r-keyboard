@@ -255,6 +255,9 @@ fn resolve_osd_os_label(
     };
     let slot_os = if effective_transport == "usb" {
         host_os.usb_os.as_str()
+    } else if let Some(d) = host_os.dongle.as_ref().filter(|d| d.active) {
+        // ドングル接続では BT スロットの設定を使わない
+        if d.manual != "auto" { d.manual.as_str() } else { d.last.as_str() }
     } else {
         host_os
             .bt_os
@@ -891,7 +894,8 @@ async fn maybe_auto_sync_host_os(state: &Arc<AppState>, status: &mut KeyboardSta
 
     let pc_os = ble::current_pc_host_os_code();
     let payload: Option<Vec<u8>> = match status.transport_bt.selected_transport.as_str() {
-        "ble" => {
+        // USB で読んだ状態の "ble" は、ドングルやほかの PC につながっていることがある
+        "ble" if status.device_id != "usb" => {
             let idx = status.transport_bt.active_profile as usize;
             if status
                 .host_os
@@ -924,6 +928,42 @@ async fn maybe_auto_sync_host_os(state: &Arc<AppState>, status: &mut KeyboardSta
                 status.host_os = fresh_ho;
             }
         }
+    }
+}
+
+/// ドングルを挿した PC の OS を右手へ通知する必要があれば、送る内容を返す。
+/// 右手が覚えている通知と比べるので、右手の再起動や挿し替えで通知が消えたときだけ送り直す
+fn dongle_os_notice(
+    auto_sync: bool,
+    dongle: Option<dongle::DongleState>,
+    host_os: &HostOsState,
+    pc_os: u8,
+) -> Option<[u8; 2]> {
+    // layer があれば、右手が設定の中継に応じられる
+    let ready = dongle.is_some_and(|d| d.right && d.layer.is_some());
+    let known = host_os.dongle.as_ref()?.notified.as_str();
+    (auto_sync && ready && ble::host_os_slot_str_to_code(known) != Ok(pc_os))
+        .then(|| ble::encode_host_os_notify_dongle(pc_os))
+}
+
+/// USB ライブ接続中でも、必ずこの PC のドングルを経由して送る。失敗したら次の状態確認で送り直す
+async fn notify_dongle_host_os(state: &Arc<AppState>, status: &mut KeyboardStatus) {
+    let auto_sync = state.settings.lock().unwrap().auto_sync_host_os;
+    let dongle = *state.dongle.lock().unwrap();
+    let Some(notice) =
+        dongle_os_notice(auto_sync, dongle, &status.host_os, ble::current_pc_host_os_code())
+    else {
+        return;
+    };
+    let fresh = tokio::task::spawn_blocking(move || {
+        dongle::request(3, &notice)?;
+        ble::parse_host_os_state(&dongle::request(3, &[])?).ok_or_else(|| "host OS".to_string())
+    })
+    .await;
+    match fresh {
+        Ok(Ok(host_os)) => status.host_os = host_os,
+        Ok(Err(e)) => eprintln!("ドングル経由で OS を通知できませんでした: {e}"),
+        Err(e) => eprintln!("OS の通知を実行できませんでした: {e}"),
     }
 }
 
@@ -1202,6 +1242,7 @@ async fn poll_once(app: AppHandle, state: Arc<AppState>) -> KeyboardStatus {
     if route_changed() { return state.status.lock().unwrap().clone(); }
     ensure_layer_subscription(&app, &state, &mut status).await;
     maybe_auto_sync_host_os(&state, &mut status).await;
+    notify_dongle_host_os(&state, &mut status).await;
     if route_changed() { return state.status.lock().unwrap().clone(); }
     let dongle_now = *state.dongle.lock().unwrap();
     apply_link(&mut status, dongle_now);
@@ -1296,7 +1337,15 @@ fn update_settings(
     state: State<'_, Arc<AppState>>,
     new_settings: AppSettings,
 ) -> Result<AppSettings, String> {
-    apply_settings(&app, &state, |cfg| *cfg = new_settings)
+    let was_on = state.settings.lock().unwrap().auto_sync_host_os;
+    let applied = apply_settings(&app, &state, |cfg| *cfg = new_settings)?;
+    if !was_on && applied.auto_sync_host_os {
+        let state = state.inner().clone();
+        tauri::async_runtime::spawn(async move {
+            poll_once(app, state).await;
+        });
+    }
+    Ok(applied)
 }
 
 fn apply_settings(
@@ -1490,6 +1539,17 @@ async fn set_usb_host_os(
 ) -> Result<KeyboardStatus, String> {
     let code = ble::host_os_slot_str_to_code(&os)?;
     let pkt = ble::encode_host_os_set_usb(code).to_vec();
+    write_host_os_and_refresh(app, state.inner().clone(), pkt).await
+}
+
+#[tauri::command]
+async fn set_dongle_host_os(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    os: String,
+) -> Result<KeyboardStatus, String> {
+    let code = ble::host_os_slot_str_to_code(&os)?;
+    let pkt = ble::encode_host_os_set_dongle(code).to_vec();
     write_host_os_and_refresh(app, state.inner().clone(), pkt).await
 }
 
@@ -2289,6 +2349,7 @@ pub fn run() {
             clear_all_bt_profiles,
             set_bt_profile_host_os,
             set_usb_host_os,
+            set_dongle_host_os,
             set_mac_invert_scroll,
             encoder_live_read,
             set_hold_timing,
@@ -2378,6 +2439,31 @@ mod link_tests {
         let mut st = live("usb");
         apply_link(&mut st, Some(ON));
         assert_eq!((st.left_battery, st.right_battery), (Some(90), Some(80)));
+    }
+
+    #[test]
+    fn dongle_os_is_notified_only_when_needed() {
+        let live = Some(dongle::DongleState { layer: Some(0), ..ON });
+        let ho = |notified: &str| HostOsState {
+            available: true,
+            dongle: Some(ble::DongleHostOs {
+                active: true,
+                manual: "auto".into(),
+                notified: notified.into(),
+                guess: "auto".into(),
+                last: "macos".into(),
+            }),
+            ..Default::default()
+        };
+        // 右手の再起動や挿し替えで通知が消えた、または前の PC の通知が残っている
+        assert_eq!(dongle_os_notice(true, live, &ho("auto"), 1), Some([6, 1]));
+        assert_eq!(dongle_os_notice(true, live, &ho("macos"), 1), Some([6, 1]));
+        // 通知済み、無効、中継できない、ドングルなし、対応していないファームウェア
+        assert_eq!(dongle_os_notice(true, live, &ho("windows"), 1), None);
+        assert_eq!(dongle_os_notice(false, live, &ho("auto"), 1), None);
+        assert_eq!(dongle_os_notice(true, Some(ON), &ho("auto"), 1), None);
+        assert_eq!(dongle_os_notice(true, None, &ho("auto"), 1), None);
+        assert_eq!(dongle_os_notice(true, live, &HostOsState::default(), 1), None);
     }
 
     #[test]
@@ -2473,6 +2559,7 @@ mod osd_tests {
                 "auto".into(),
                 "auto".into(),
             ],
+            dongle: None,
         }
     }
 
@@ -2506,6 +2593,25 @@ mod osd_tests {
         assert_eq!(to_ble.subtitle, "BT #0 へ切替");
         assert_eq!(to_ble.state_kind, "connected");
         assert_eq!(to_ble.os_label.as_deref(), Some("Windows"));
+    }
+
+    #[test]
+    fn osd_label_ignores_bt_slots_on_dongle() {
+        let mut ho = sample_host_os();
+        ho.dongle = Some(ble::DongleHostOs {
+            active: true,
+            manual: "auto".into(),
+            notified: "auto".into(),
+            guess: "auto".into(),
+            last: "macos".into(),
+        });
+        let label = |ho: &HostOsState, tr| resolve_osd_os_label(&sample_tb(tr, tr, 0), ho);
+        assert_eq!(label(&ho, "ble").as_deref(), Some("macOS"));
+        assert_eq!(label(&ho, "usb").as_deref(), Some("Windows"));
+        ho.dongle.as_mut().unwrap().manual = "windows".into();
+        assert_eq!(label(&ho, "ble").as_deref(), Some("Windows"));
+        ho.dongle.as_mut().unwrap().active = false;
+        assert_eq!(label(&ho, "ble").as_deref(), Some("Windows"));
     }
 
     #[test]

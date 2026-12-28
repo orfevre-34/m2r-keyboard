@@ -1,6 +1,7 @@
 target_sources(app PRIVATE src/m2r_dfu.c)
 if(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
-  target_sources(app PRIVATE src/m2r_host_os.c src/m2r_encoder.c src/m2r_trackball.c src/m2r_game.c)
+  target_sources(app PRIVATE src/m2r_host_os.c src/m2r_encoder.c src/m2r_trackball.c src/m2r_game.c
+    src/m2r_output.c)
   if(CONFIG_PMW3610_ALT)
     # m2r_trackball.c restarts the driver's one-shot init, so it needs pixart_data.
     set_property(SOURCE src/m2r_trackball.c TARGET_DIRECTORY app APPEND PROPERTY

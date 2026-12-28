@@ -69,6 +69,8 @@ void m2r_rf_link_activity(void);
 #if defined(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
 /* 最後に受け取った左のキーの状態、左の接続、ドングルの USB の状態 */
 void m2r_rf_link_latest(uint8_t *keys, size_t len, bool *left, bool *usb);
+/* 最後に受け取った PC の OS の推定。受け取っていなければ epoch が 0 */
+struct rf_host m2r_rf_link_host(void);
 /* 新しい鍵の対を作ってペアリングを始める。resume なら 20 秒で諦めて元の接続に戻る */
 void m2r_rf_link_pair(bool resume);
 #endif

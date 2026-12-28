@@ -166,6 +166,7 @@ static void post(const struct m2r_rf_event *ev) {
 
 static uint8_t latest_keys[RF_REC_MAX];
 static bool latest_left;
+static struct rf_host latest_host;
 
 static void on_link(void *ctx, bool up) {
     if (!up) {
@@ -187,6 +188,8 @@ static void on_record(void *ctx, const struct rf_rec *r) {
         if (!latest_left) {
             memset(latest_keys, 0, sizeof(latest_keys));
         }
+    } else if (r->type == RF_REC_HOST && r->len == sizeof(latest_host)) {
+        memcpy(&latest_host, r->data, sizeof(latest_host));
     }
     post(&ev);
 }
@@ -216,6 +219,13 @@ void m2r_rf_link_latest(uint8_t *keys, size_t len, bool *left, bool *usb) {
     *left = latest_left;
     *usb = ptx.usb;
     irq_unlock(lock);
+}
+
+struct rf_host m2r_rf_link_host(void) {
+    unsigned int lock = irq_lock();
+    struct rf_host h = latest_host;
+    irq_unlock(lock);
+    return h;
 }
 
 void m2r_rf_link_pair(bool resume) {

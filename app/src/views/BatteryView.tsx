@@ -4,6 +4,7 @@ import type {
   AppSettings,
   BatteryHistoryPoint,
   BleDeviceInfo,
+  DongleHostOs,
   HostOsSlotValue,
   KeyboardStatus,
 } from "../types";
@@ -24,6 +25,7 @@ interface BatteryViewProps {
   onClearAllBtProfiles: () => void;
   onSetBtProfileHostOs: (slot: number, os: HostOsSlotValue) => void;
   onSetUsbHostOs: (os: HostOsSlotValue) => void;
+  onSetDongleHostOs: (os: HostOsSlotValue) => void;
   onSetMacInvertScroll: (enabled: boolean) => void;
 }
 
@@ -55,6 +57,22 @@ function formatBatteryDelta(
   return `${span} ${diff > 0 ? `+${diff}%` : `${diff}%`}`;
 }
 
+const DONGLE_OS_OPTIONS: { value: HostOsSlotValue; label: string }[] = [
+  { value: "auto", label: "自動" },
+  { value: "windows", label: "Windows" },
+  { value: "macos", label: "macOS" },
+];
+
+/** ドングル接続で使う OS と、それをどう決めたか (優先順位は本体の rf_host.h と同じ) */
+function dongleOsInfo(d: DongleHostOs): { label: string; reason: string } {
+  const label = (os: string) => (os === "macos" ? "macOS" : "Windows");
+  if (d.manual !== "auto") return { label: label(d.manual), reason: "手動設定" };
+  if (d.last === "auto") return { label: "Windows", reason: "まだ判定していないため既定値" };
+  if (d.last === d.notified) return { label: label(d.last), reason: "M2R Console の通知" };
+  if (d.last === d.guess) return { label: label(d.last), reason: "ドングルの推定" };
+  return { label: label(d.last), reason: "前回の判定" };
+}
+
 export function BatteryView({
   status,
   history,
@@ -71,6 +89,7 @@ export function BatteryView({
   onClearAllBtProfiles,
   onSetBtProfileHostOs,
   onSetUsbHostOs,
+  onSetDongleHostOs,
   onSetMacInvertScroll,
 }: BatteryViewProps) {
   const link = linkInfo(status);
@@ -90,6 +109,26 @@ export function BatteryView({
       : tb.selectedTransport === "none"
       ? "出力先未接続"
       : "未取得";
+
+  const dongleOs = ho.available && ho.dongle ? dongleOsInfo(ho.dongle) : null;
+  const autoSyncRow = (
+    <div className="section-row">
+      <div className="row-label">
+        <span className="row-title">接続 PC の OS を自動で本体へ伝える</span>
+        <span className="row-desc">
+          ドングル接続ではこの PC の OS（Windows / macOS）を通知し、Bluetooth では未設定のスロットへ保存します
+        </span>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={settings.autoSyncHostOs}
+        aria-label="接続 PC の OS を自動で本体へ伝える"
+        className="toggle"
+        onClick={() => onUpdateSettings({ autoSyncHostOs: !settings.autoSyncHostOs })}
+      />
+    </div>
+  );
 
   const updateProfileLabel = (index: number, label: string) => {
     const next = { ...(settings.btProfileLabels ?? {}) };
@@ -185,7 +224,7 @@ export function BatteryView({
               {onDongle && !tb.available
                 ? "ドングル接続中は Bluetooth が止まっています"
                 : tb.available
-                ? `現在: ${outputLabel}（ZMK Studio の BLE 接続は Bluetooth 時のみ有効）`
+                ? `現在: ${outputLabel}。選んだ出力先は本体に保存され、無線がつながっていない間だけ自動で USB を使います`
                 : "出力モードと BT スロット管理を使うには最新の右ファームウェアを書き込んでください"}
             </span>
           </div>
@@ -220,6 +259,35 @@ export function BatteryView({
             )}
           </div>
         </div>
+
+        {ho.dongle && dongleOs && (
+          <div className="section-row wrap-row">
+            <div className="row-label">
+              <span className="row-title">ドングル接続時のホスト OS</span>
+              <span className="row-desc">
+                {ho.dongle.active ? "現在" : "次のドングル接続の開始時"}: {dongleOs.label}（{dongleOs.reason}
+                ）。Bluetooth スロットの OS 設定は使いません
+              </span>
+            </div>
+            <div className="row-control">
+              <div className="segment" role="group" aria-label="ドングル接続時のホスト OS">
+                {DONGLE_OS_OPTIONS.map((o) => (
+                  <button
+                    key={o.value}
+                    type="button"
+                    className={`segment-btn${ho.dongle?.manual === o.value ? " active" : ""}`}
+                    aria-pressed={ho.dongle?.manual === o.value}
+                    disabled={btBusy}
+                    onClick={() => onSetDongleHostOs(o.value)}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+        {ho.dongle && !tb.available && autoSyncRow}
 
         {!tb.available ? (
           <div className="notice-inline" style={{ marginTop: 10 }}>
@@ -279,22 +347,7 @@ export function BatteryView({
                   />
                 </div>
 
-                <div className="section-row">
-                  <div className="row-label">
-                    <span className="row-title">未設定スロットへ接続 PC の OS を自動記憶</span>
-                    <span className="row-desc">
-                      新規ペアリングした未設定 (Auto) スロットに接続したとき、この PC の OS（Windows / macOS）を自動でキーボードへ保存します
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={settings.autoSyncHostOs}
-                    aria-label="未設定スロットへ接続 PC の OS を自動記憶"
-                    className="toggle"
-                    onClick={() => onUpdateSettings({ autoSyncHostOs: !settings.autoSyncHostOs })}
-                  />
-                </div>
+                {autoSyncRow}
               </>
             )}
 
@@ -304,7 +357,7 @@ export function BatteryView({
                   Bluetooth 登録スロット ({pairedCount} / {tb.profiles.length})
                 </span>
                 <span className="row-desc">
-                  スロットごとの OS 設定に応じて、接続切替時にエンコーダーやジェスチャーが自動で切り替わります
+                  Bluetooth 接続では、スロットごとの OS 設定に応じてエンコーダーやジェスチャーが自動で切り替わります
                 </span>
               </div>
               <div className="row-control">

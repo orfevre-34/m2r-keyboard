@@ -351,11 +351,23 @@ int m2r_rf_on_behavior(uint32_t param1, uint32_t param2, uint32_t position) {
 /* ---------- 無線からの通知 ---------- */
 
 extern void m2r_live_receive(const struct rf_rec *r);
+extern void m2r_host_os_dongle_report(uint16_t epoch, uint8_t os);
+
+static void apply_host(void) {
+    struct rf_host h = m2r_rf_link_host();
+
+    if (h.epoch) {
+        m2r_host_os_dongle_report(h.epoch, h.os);
+    }
+}
 
 static void on_record(const struct rf_rec *r) {
     switch (r->type) {
     case RF_REC_LIVE:
         m2r_live_receive(r);
+        break;
+    case RF_REC_HOST:
+        apply_host();
         break;
     case RF_REC_LEFT_LINK:
         if (r->data[0]) {
@@ -434,5 +446,6 @@ void m2r_rf_on_overflow(void) {
         m2r_rf_trial_passed();
     }
     apply_left_keys(keys);
+    apply_host();
     update_ready();
 }

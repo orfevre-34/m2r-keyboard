@@ -2,7 +2,8 @@
  * M2R 無線プロトコルのホストテスト。
  *   1. 暗号の公開テストベクター
  *   2. キューの単体テスト
- *   3. 左・右・ドングルを、損失・衝突・電源断のある無線路でつないだ模擬実行
+ *   3. PC の OS の推定と、右手での決め方
+ *   4. 左・右・ドングルを、損失・衝突・電源断のある無線路でつないだ模擬実行
  *      (送信時間、暗号処理、HFXO の起動は RF.md に書いた見積もり値を使う)
  */
 #include <inttypes.h>
@@ -10,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "rf_host.h"
 #include "rf_prx.h"
 #include "rf_ptx.h"
 
@@ -175,6 +177,131 @@ static void test_queue(void) {
 #define HF_KEEP 5000
 #define T_SCAN 60 /* ドングルが ACK の後で他のチャネルの雑音を測る間、受信できない時間 */
 
+/* ---------- 3. PC の OS ---------- */
+
+struct seq {
+    const char *name;
+    uint8_t os;
+    uint16_t len[20]; /* 0 で終わる */
+};
+/* QMK の quantum/os_detection/tests/os_detection.cpp に記録されている、実機で集めた要求の並び。
+ * OS は M2R での扱い(Windows と macOS 以外は「不明」) */
+static const struct seq SEQS[] = {
+#define A 0xFF
+#define L 0x20A
+    {"Windows 10 (ChibiOS)", 1, {A, A, 4, 0x24, 4, 0x24, 4, A, 0x24, A, 4, A, 0x24, 4, 0x24, L, L, L}},
+    {"Windows 10 別の PC (ChibiOS)", 1, {A, A, 4, 0x24, 4, 0x24, 4, 0x24, 4, 0x24, 4, 0x24}},
+    {"Windows 10 初回 (LUFA)", 1, {0x12, A, A, 4, 0x10, A, A, A, 4, 0x10, L, L, L, L, L, L}},
+    {"Windows 10 2 回目以降 (LUFA)", 1, {A, A, 4, 0x10, A, 4, A, 0x10, A, L, L, L, L, L, L}},
+    {"Windows 10 別の PC (LUFA)", 1, {A, A, 4, 0x10, 4, 0x10}},
+    {"Windows 10 (V-USB)", 1, {A, A, 4, 0xE, A}},
+    {"Windows 10 別の PC (V-USB)", 1, {A, A, 4, 0xE, 4}},
+    {"Windows 11 (M2R のドングル、書き込み直後)", 1,
+     {A, A, A, 0x202, 0x202, 0x202, 0x202, 0x402, 0x402, A, 0x402, A, 0x402, A, 0x402, A, 0x402, A}},
+    {"Windows 11 (M2R のドングル、挿し直し)", 1,
+     {A, A, A, A, A, A, A, 0x402, A, 0x402, A, 0x402, A, 0x202, 0x402, A, 0x202, 0x402}},
+    {"macOS 12.5", 2, {2, 0x24, 2, 0x28, A}},
+    {"macOS M1", 2, {2, 0x32, 2, 0x24, 0x101, A}},
+    {"macOS 15.1", 2, {2, 0x4E, 2, 0x1C, 2, 0x1A, A, A}},
+    {"macOS 15 別の PC", 2, {2, 0x0E, 2, 0x1E, 2, 0x42, A}},
+    {"macOS 15 繰り返し", 2, {2, 0x42, 2, 0x1C, 2, 0x1A, A, 2, 0x42, 2, 0x1C, 2, 0x1A, A}},
+    {"macOS 26", 2, {2, 0x22, 2, 0x0E, 2, 0x42, A, A, 4, A}},
+    {"macOS (LUFA)", 2, {2, 0x10, 2, 0xE, A}},
+    {"macOS 15 (LUFA)", 2, {2, 0x64, 2, 0x28, A, A}},
+    {"macOS (V-USB)", 2, {2, 0xE, 2, 0xE, A}},
+    {"iOS (ChibiOS)", 0, {2, 0x24, 2, 0x28}},
+    {"iOS (V-USB)", 0, {2, 0xE, 2, 0xE}},
+    {"Linux", 0, {A, A, A}},
+    {"Linux 別の PC", 0, {A, A, A, A, A, A}},
+    {"PS5 (ChibiOS)", 0, {2, 4, 2, 0x28, 2, 0x24}},
+    {"PS5 (V-USB)", 0, {2, 4, 2, 0xE, 2}},
+    {"Nintendo Switch", 0, {0x82, A, 0x40, 0x40, A, 0x40, 0x40, A, 0x40, 0x40}},
+    {"Quest 2", 0, {A, A, A, 0xFE, A, 0xFE, A, 0xFE, A, 0xFE, A}},
+    {"途中まで", 0, {0x12, A, A}},
+    {"macOS の途中まで", 0, {2, 0x24, A}},
+    {"要求なし", 0, {0}},
+#undef A
+#undef L
+};
+
+static void test_host_guess(void) {
+    for (size_t i = 0; i < sizeof(SEQS) / sizeof(SEQS[0]); i++) {
+        size_t n = 0;
+        while (n < 20 && SEQS[i].len[n]) {
+            n++;
+        }
+        uint8_t os = rf_host_guess(SEQS[i].len, n);
+        CHECK(os == SEQS[i].os, "%s: %d", SEQS[i].name, os);
+    }
+}
+
+static void test_host_probe(void) {
+    static const uint16_t win[] = {0xFF, 0xFF, 4, 0x16}, mac[] = {2, 0x16, 2, 8, 2, 0x22};
+    struct rf_host_probe p = {.epoch = UINT16_MAX};
+    int64_t t = 1000000;
+
+    rf_host_reset(&p);
+    CHECK(p.epoch == 1, "番号 0 は飛ばす");
+    CHECK(!rf_host_poll(&p, true, t + 9000000) && p.judged == 0, "要求がなければ判定しない");
+    for (int i = 0; i < 4; i++) {
+        rf_host_request(&p, win[i], t += 1000);
+        CHECK(!rf_host_poll(&p, true, t), "落ち着くまで待つ");
+    }
+    CHECK(!rf_host_poll(&p, false, t + RF_HOST_QUIET_US), "SET_CONFIGURATION まで待つ");
+    CHECK(rf_host_poll(&p, true, t + RF_HOST_QUIET_US) && p.os == RF_OS_WINDOWS, "Windows");
+    /* 後からアプリが文字列を読んでも変えない */
+    for (int i = 0; i < 300; i++) {
+        rf_host_request(&p, 2, t += 1000000);
+        CHECK(!rf_host_poll(&p, true, t + RF_HOST_QUIET_US) && p.os == RF_OS_WINDOWS, "確定後");
+    }
+    CHECK(p.count == UINT8_MAX, "数は一回りしない");
+
+    /* 途中で間が空いても、続きが来たら判定し直す */
+    rf_host_reset(&p);
+    CHECK(p.epoch == 2 && p.os == 0 && p.count == 0, "リセットで消える");
+    for (int i = 0; i < 6; i++) {
+        rf_host_request(&p, mac[i], t += 1000);
+    }
+    t += RF_HOST_QUIET_US;
+    CHECK(!rf_host_poll(&p, true, t) && p.judged == 6 && p.os == 0, "iOS と区別できない間は不明");
+    rf_host_request(&p, 0xFF, t += 1000);
+    CHECK(rf_host_poll(&p, true, t + RF_HOST_QUIET_US) && p.os == RF_OS_MACOS, "macOS");
+}
+
+static void test_host_os(void) {
+    struct rf_host_os h = {0};
+
+    CHECK(rf_host_os_value(&h) == RF_OS_UNKNOWN, "一度も判定していない");
+    /* Windows の PC。推定、Console の通知の順に届く */
+    CHECK(!rf_host_os_report(&h, 10, 0), "列挙中");
+    CHECK(rf_host_os_report(&h, 10, 1) && rf_host_os_value(&h) == 1, "推定");
+    CHECK(!rf_host_os_notify(&h, 1), "同じ値なら保存しない");
+    /* 通知は推定より優先し、無線の再接続で同じ内容が届いても変わらない */
+    CHECK(!rf_host_os_report(&h, 10, 2) && rf_host_os_value(&h) == 1 && h.notified == 1, "通知を優先");
+
+    /* スリープ復帰: 列挙し直す間も、推定が不明でも値は揺れない */
+    CHECK(!rf_host_os_report(&h, 11, 0) && rf_host_os_value(&h) == 1 && !h.notified, "列挙し直し");
+    CHECK(!rf_host_os_report(&h, 11, 1) && rf_host_os_value(&h) == 1, "同じ PC");
+
+    /* Console の通知の後に Mac へ挿し替え。推定が決まったらすぐ切り替わる */
+    rf_host_os_notify(&h, 1);
+    CHECK(!rf_host_os_report(&h, 500, 0) && rf_host_os_value(&h) == 1, "確定するまでは前回の値");
+    CHECK(rf_host_os_report(&h, 500, 2) && rf_host_os_value(&h) == 2, "前の PC の通知は使わない");
+    CHECK(!rf_host_os_report(&h, 501, 0) && rf_host_os_value(&h) == 2, "不明なら前回の値");
+
+    /* 手動設定は最優先で、前回の値には残さない */
+    h.manual = 1;
+    CHECK(rf_host_os_value(&h) == 1 && h.last == 2, "手動設定");
+    CHECK(!rf_host_os_notify(&h, 2) && rf_host_os_value(&h) == 1, "通知より手動設定");
+    h.manual = 0;
+    CHECK(rf_host_os_value(&h) == 2, "自動に戻す");
+
+    /* 推定を送らない古いドングル: Console の通知だけで動く */
+    struct rf_host_os old = {.last = 2};
+    CHECK(rf_host_os_value(&old) == 2 && rf_host_os_notify(&old, 1) && rf_host_os_value(&old) == 1,
+          "古いドングル");
+}
+
 static int64_t air(size_t len) { return (int64_t)(2 + 4 + len + 3) * 4; } /* 2Mbps */
 
 enum phase { IDLE, PREP, TX, WAIT, RX, SCAN };
@@ -265,11 +392,18 @@ static void cb_link(void *ctx, bool up) {
     }
 }
 static int live_replies;
+static struct rf_host host_seen;
+static int host_n;
 static void cb_record(void *ctx, const struct rf_rec *r) {
     int st = (int)(intptr_t)ctx;
     if (r->type == RF_REC_LIVE) {
         CHECK(st == RF_RIGHT, "Console request goes only to right");
         rf_ptx_push(&S.n[st].p, RF_REC_LIVE, r->data, r->len, S.now);
+    }
+    if (r->type == RF_REC_HOST) {
+        CHECK(st == RF_RIGHT && r->len == sizeof(host_seen), "OS の推定は右にだけ届く");
+        memcpy(&host_seen, r->data, sizeof(host_seen));
+        host_n++;
     }
     if (st == RF_RIGHT && r->type == RF_REC_KEYS) {
         memcpy(S.right_view, r->data, 6);
@@ -895,6 +1029,33 @@ static void test_live(void) {
     CHECK(live_replies == 8, "Console round trip %d/8", live_replies);
 }
 
+static void test_host_relay(void) {
+    sim_init(0.1);
+    host_n = 0;
+    rf_prx_host(&S.d, S.now, 7, 0); /* 右がいない間に決まった内容は、つながったときに届く */
+    CHECK(S.d.st[RF_RIGHT].arq.q.count == 0, "右がいなければ積まない");
+    run(500000);
+    CHECK(host_n > 0 && host_seen.epoch == 7 && host_seen.os == 0, "接続時に届く");
+    host_n = 0;
+    run(2000000);
+    CHECK(host_n == 0, "変わらない間は送らない %d", host_n);
+    rf_prx_host(&S.d, S.now, 7, RF_OS_MACOS);
+    run(100000);
+    CHECK(host_n == 1 && host_seen.os == RF_OS_MACOS, "変わったら届く %d", host_n);
+
+    /* 右だけが短時間で再起動しても、もう一度届く */
+    memset(&host_seen, 0, sizeof(host_seen));
+    boot(RF_RIGHT);
+    run(500000);
+    CHECK(host_seen.epoch == 7 && host_seen.os == RF_OS_MACOS, "右の再起動後に届く");
+
+    /* 推定を送らないドングルでは届かない */
+    sim_init(0);
+    host_n = 0;
+    run(500000);
+    CHECK(host_n == 0, "番号がなければ送らない");
+}
+
 static void test_mode(void) {
     sim_init(0.1);
     run(500000);
@@ -1148,6 +1309,9 @@ static void test_power(void) {
 int main(void) {
     RUN(test_crypto());
     RUN(test_queue());
+    RUN(test_host_guess());
+    RUN(test_host_probe());
+    RUN(test_host_os());
     RUN(test_typing(0, false));
     RUN(test_typing(0, true));
     RUN(test_typing(0.1, true));
@@ -1165,6 +1329,7 @@ int main(void) {
     RUN(test_replay());
     RUN(test_nonce());
     RUN(test_live());
+    RUN(test_host_relay());
     RUN(test_mode());
     RUN(test_peer(0));
     RUN(test_peer(0.1));

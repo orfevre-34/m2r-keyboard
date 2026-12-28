@@ -7,7 +7,8 @@ if(CONFIG_M2R_RF)
   # BLE のスタックを起動する箇所だけを差し替える。BLE モードでは元の関数をそのまま呼ぶ
   set(wraps bt_enable)
   if(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
-    target_sources(app PRIVATE src/m2r_rf_right.c src/rf_pair.c src/m2r_rf_live.c)
+    target_sources(app PRIVATE
+      src/m2r_rf_right.c src/rf_pair.c src/m2r_rf_live.c core/rf_host.c)
     # Select our Studio transport only for RPC, never for keyboard HID.
     set_property(SOURCE "${APPLICATION_SOURCE_DIR}/src/studio/rpc.c" TARGET_DIRECTORY app
                  APPEND PROPERTY COMPILE_DEFINITIONS zmk_endpoint_get_selected=m2r_rpc_endpoint)

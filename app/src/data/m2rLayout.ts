@@ -233,7 +233,7 @@ export const KEY_CATEGORIES: KeyCategory[] = [
       { code: "&bt BT_SEL 4", label: "BT 4" },
       { code: "&bt BT_CLR", label: "BT Clr" },
       { code: "&bt BT_CLR_ALL", label: "全消去" },
-      { code: "&out OUT_TOG", label: "USB/BT" },
+      { code: "&out OUT_TOG", label: "USB/Wireless" },
       { code: "&m2r_rf 0", label: "2.4G 切替" },
       { code: "&m2r_rf 1", label: "2.4G 登録" },
       { code: "&bootloader", label: "Boot" },
@@ -611,9 +611,9 @@ export function formatBindingLabel(
     return { main: parts.slice(1).join(" "), sub: "BLE" };
   }
   if (parts[0] === "&out" && parts[1]) {
-    if (parts[1] === "OUT_TOG") return { main: "USB/BT" };
+    if (parts[1] === "OUT_TOG") return { main: "USB", sub: "Wireless" };
     if (parts[1] === "OUT_USB") return { main: "USB", sub: "OUT" };
-    if (parts[1] === "OUT_BLE") return { main: "BLE", sub: "OUT" };
+    if (parts[1] === "OUT_BLE") return { main: "Wireless", sub: "OUT" };
   }
   if (trimmed === "&m2r_rf 0") return { main: "2.4G", sub: "切替" };
   if (trimmed === "&m2r_rf 1") return { main: "2.4G", sub: "登録" };
@@ -664,6 +664,7 @@ export function formatBindingSummary(binding: string, macros?: KeymapMacro[]): s
     const modLbl = MOD_LABEL[modNorm] ?? parts[1];
     return `${labelForKeycode(parts.slice(2).join(" "))} / 長押し ${modLbl}`;
   }
+  if (trimmed === "&out OUT_TOG") return "USB/Wireless";
   const { main, sub } = formatBindingLabel(trimmed, macros);
   return sub ? `${sub}: ${main}` : main;
 }

@@ -51,11 +51,16 @@
  *     [3] usb_os (0=Auto/Win, 1=Windows, 2=macOS)
  *     [4] profile_count (N)
  *     [5 + i] 各 BT スロットの OS 設定 (0=Auto/Win, 1=Windows, 2=macOS)
+ *     2.4GHz 対応の構成では、直後に 5 bytes 追加 (OS は 0=なし, 1=Windows, 2=macOS):
+ *       [0] この起動がドングル接続か, [1] ドングル用の手動設定 (0=自動),
+ *       [2] Console が通知した OS, [3] ドングルの推定, [4] 最後に判定できた OS
  *   Write:
  *     0x01: BT スロット OS 設定 [0x01, slot, os_val]
  *     0x02: USB OS 設定 [0x02, os_val]
  *     0x03: アクティブ接続先 OS 設定 [0x03, os_val]
  *     0x04: フラグ設定 [0x04, flags]
+ *     0x05: ドングル用の OS 設定 [0x05, os_val] (2.4GHz 対応の構成だけ)
+ *     0x06: ドングルを挿した PC の OS を通知 [0x06, os_val] (ドングル接続中だけ)
  */
 
 #include <errno.h>

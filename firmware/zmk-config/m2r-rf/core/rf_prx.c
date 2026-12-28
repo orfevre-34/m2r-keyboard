@@ -146,6 +146,18 @@ static void to_right(struct rf_prx *p, uint8_t type, const void *d, uint8_t len,
     }
 }
 
+static void send_host(struct rf_prx *p, int64_t now) {
+    if (p->host.epoch) {
+        to_right(p, RF_REC_HOST, &p->host, sizeof(p->host), now, 0);
+    }
+}
+
+void rf_prx_host(struct rf_prx *p, int64_t now, uint16_t epoch, uint8_t os) {
+    p->host.epoch = epoch;
+    p->host.os = os;
+    send_host(p, now);
+}
+
 static void station_down(struct rf_prx *p, uint8_t st, int64_t now) {
     struct rf_prx_station *s = &p->st[st];
     uint8_t zero = 0;
@@ -185,6 +197,7 @@ static void station_new_session(struct rf_prx *p, uint8_t st, bool resume, int64
             p->mode_pending = false; /* 右が ESB で起動し直したので、古い指示は取り消す */
         }
         s->up = true;
+        send_host(p, now); /* Console の中継より先に届ける。古い右は読み飛ばす */
         one = p->st[RF_LEFT].up;
         to_right(p, RF_REC_LEFT_LINK, &one, 1, now, 0);
         if (p->st[RF_LEFT].up) {

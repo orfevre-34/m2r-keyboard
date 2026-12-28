@@ -3,7 +3,8 @@
  *
  * 機能:
  *   1. BT プロファイル (0..N-1) および USB ごとにホスト OS を NVS ("m2r/host_os") へ永続保存
- *   2. 出力先 (USB / BLE) とアクティブ BT プロファイルに応じた現在 OS の自動解決
+ *   2. 出力先 (USB / BLE / 2.4GHz ドングル) とアクティブ BT プロファイルに応じた現在 OS の自動解決
+ *      ドングルは BT スロットを参照しない。決め方は m2r-rf/core/rf_host.h
  *   3. m2r,behavior-os-kp (#binding-cells = <2>): param1=Windows, param2=macOS キー送出
  *   4. m2r,behavior-os-kp-preset (#binding-cells = <0>): hold-tap 用のプリセット OS 分岐キー送出
  *   5. m2r,input-processor-os-scroll (#input-processor-cells = <0>): macOS 時のスクロール方向反転
@@ -34,6 +35,11 @@
 
 #include "m2r_host_os.h"
 
+#if IS_ENABLED(CONFIG_M2R_RF)
+#include "m2r_rf.h"
+#include "rf_host.h"
+#endif
+
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #define M2R_HOST_OS_SETTINGS_KEY "m2r/host_os"
@@ -43,7 +49,7 @@ struct m2r_host_os_persisted {
     uint8_t version;
     uint8_t flags;
     uint8_t usb_os;
-    uint8_t reserved;
+    uint8_t dongle; /* bit0-1: 手動設定、bit2-3: 最後に判定できた OS。以前は予約(常に 0) */
     uint8_t bt_os[M2R_HOST_OS_MAX_PROFILES];
 };
 
@@ -60,9 +66,14 @@ static struct m2r_host_os_persisted os_state = {
     .version = M2R_HOST_OS_PROTOCOL_VERSION,
     .flags = 0,
     .usb_os = M2R_HOST_OS_SLOT_AUTO,
-    .reserved = 0,
+    .dongle = 0,
     .bt_os = {0},
 };
+#if IS_ENABLED(CONFIG_M2R_RF)
+static struct rf_host_os dongle_os; /* os_mutex で守る */
+/* 自動の判定は、挿し替えの直後に推定から通知へ変わることがあるので、落ち着いてから保存する */
+#define M2R_DONGLE_OS_SAVE_DELAY K_SECONDS(3)
+#endif
 static struct k_work_delayable os_persist_work;
 static struct m2r_os_kp_pressed_entry os_kp_pressed[M2R_OS_KP_MAX_ACTIVE];
 
@@ -82,6 +93,20 @@ static uint8_t slot_val_to_active_os(uint8_t v) {
     return (v == M2R_HOST_OS_SLOT_MACOS) ? M2R_HOST_OS_ACTIVE_MACOS : M2R_HOST_OS_ACTIVE_WINDOWS;
 }
 
+/* この起動で、無線の相手がドングルか */
+static bool dongle_mode(void) {
+#if IS_ENABLED(CONFIG_M2R_RF)
+    return m2r_rf_active();
+#else
+    return false;
+#endif
+}
+
+static enum zmk_transport current_transport(void) {
+    enum zmk_transport tr = zmk_endpoint_get_selected().transport;
+    return tr == ZMK_TRANSPORT_NONE ? zmk_endpoint_get_preferred_transport() : tr;
+}
+
 static void schedule_persist(void) {
     k_work_reschedule(&os_persist_work, K_MSEC(50));
 }
@@ -90,6 +115,9 @@ static void os_persist_work_cb(struct k_work *work) {
     ARG_UNUSED(work);
 
     k_mutex_lock(&os_mutex, K_FOREVER);
+#if IS_ENABLED(CONFIG_M2R_RF)
+    os_state.dongle = dongle_os.manual | dongle_os.last << 2;
+#endif
     struct m2r_host_os_persisted snapshot = os_state;
     k_mutex_unlock(&os_mutex);
 
@@ -127,13 +155,16 @@ static int m2r_host_os_settings_set(const char *name, size_t len, settings_read_
 
     loaded.flags &= M2R_HOST_OS_FLAG_MAC_INVERT_SCROLL;
     loaded.usb_os = sanitize_slot_val(loaded.usb_os);
-    loaded.reserved = 0;
     for (int i = 0; i < M2R_HOST_OS_MAX_PROFILES; i++) {
         loaded.bt_os[i] = sanitize_slot_val(loaded.bt_os[i]);
     }
 
     k_mutex_lock(&os_mutex, K_FOREVER);
     os_state = loaded;
+#if IS_ENABLED(CONFIG_M2R_RF)
+    dongle_os.manual = sanitize_slot_val(loaded.dongle & 0x03);
+    dongle_os.last = sanitize_slot_val(loaded.dongle >> 2 & 0x03);
+#endif
     k_mutex_unlock(&os_mutex);
 
     LOG_INF("Loaded M2R host OS settings from NVS (usb=%u, flags=0x%02x)", loaded.usb_os,
@@ -146,14 +177,16 @@ SETTINGS_STATIC_HANDLER_DEFINE(m2r_host_os, M2R_HOST_OS_SETTINGS_KEY, NULL,
 #endif
 
 static uint8_t resolve_current_slot_val_locked(void) {
-    enum zmk_transport tr = zmk_endpoint_get_selected().transport;
-    if (tr == ZMK_TRANSPORT_NONE) {
-        tr = zmk_endpoint_get_preferred_transport();
-    }
+    enum zmk_transport tr = current_transport();
 
     if (tr == ZMK_TRANSPORT_USB) {
         return os_state.usb_os;
     }
+#if IS_ENABLED(CONFIG_M2R_RF)
+    if (dongle_mode()) { /* ZMK からは BLE の宛先に見えるが、BT スロットの PC とは限らない */
+        return rf_host_os_value(&dongle_os);
+    }
+#endif
 
 #if IS_ENABLED(CONFIG_ZMK_BLE)
     if (tr == ZMK_TRANSPORT_BLE) {
@@ -187,7 +220,7 @@ bool m2r_host_os_mac_invert_scroll(void) {
 }
 
 void m2r_host_os_reset_bt_slot(uint8_t slot) {
-    if (slot >= M2R_HOST_OS_MAX_PROFILES) {
+    if (slot >= M2R_HOST_OS_MAX_PROFILES || dongle_mode()) {
         return;
     }
     k_mutex_lock(&os_mutex, K_FOREVER);
@@ -201,6 +234,9 @@ void m2r_host_os_reset_bt_slot(uint8_t slot) {
 }
 
 void m2r_host_os_reset_all_bt_slots(void) {
+    if (dongle_mode()) {
+        return;
+    }
     bool changed = false;
     k_mutex_lock(&os_mutex, K_FOREVER);
     for (int i = 0; i < M2R_HOST_OS_MAX_PROFILES; i++) {
@@ -218,6 +254,9 @@ void m2r_host_os_reset_all_bt_slots(void) {
 size_t m2r_host_os_serialize_state(uint8_t *buf, size_t max_len) {
     uint8_t count = profile_count_clamped();
     size_t total = M2R_HOST_OS_HEADER_SIZE + (size_t)count;
+#if IS_ENABLED(CONFIG_M2R_RF)
+    total += M2R_HOST_OS_DONGLE_SIZE;
+#endif
     if (max_len < total) {
         return 0;
     }
@@ -231,6 +270,14 @@ size_t m2r_host_os_serialize_state(uint8_t *buf, size_t max_len) {
     for (uint8_t i = 0; i < count; i++) {
         buf[5 + i] = os_state.bt_os[i];
     }
+#if IS_ENABLED(CONFIG_M2R_RF)
+    uint8_t *d = &buf[M2R_HOST_OS_HEADER_SIZE + count];
+    d[0] = dongle_mode();
+    d[1] = dongle_os.manual;
+    d[2] = dongle_os.notified;
+    d[3] = dongle_os.guess;
+    d[4] = dongle_os.last;
+#endif
     k_mutex_unlock(&os_mutex);
 
     return total;
@@ -278,14 +325,15 @@ int m2r_host_os_handle_write(const uint8_t *data, size_t len) {
         if (val > M2R_HOST_OS_SLOT_MAX) {
             return -EDOM;
         }
-        enum zmk_transport tr = zmk_endpoint_get_selected().transport;
-        if (tr == ZMK_TRANSPORT_NONE) {
-            tr = zmk_endpoint_get_preferred_transport();
-        }
         k_mutex_lock(&os_mutex, K_FOREVER);
-        if (tr == ZMK_TRANSPORT_USB) {
+        if (current_transport() == ZMK_TRANSPORT_USB) {
             os_state.usb_os = val;
         }
+#if IS_ENABLED(CONFIG_M2R_RF)
+        else if (dongle_mode()) {
+            dongle_os.manual = val;
+        }
+#endif
 #if IS_ENABLED(CONFIG_ZMK_BLE)
         else {
             int active_idx = zmk_ble_active_profile_index();
@@ -308,10 +356,52 @@ int m2r_host_os_handle_write(const uint8_t *data, size_t len) {
         return 0;
     }
 
+#if IS_ENABLED(CONFIG_M2R_RF)
+    case M2R_HOST_OS_CMD_SET_DONGLE: {
+        uint8_t val = data[1];
+        if (val > M2R_HOST_OS_SLOT_MAX) {
+            return -EDOM;
+        }
+        k_mutex_lock(&os_mutex, K_FOREVER);
+        dongle_os.manual = val;
+        k_mutex_unlock(&os_mutex);
+        schedule_persist();
+        return 0;
+    }
+
+    case M2R_HOST_OS_CMD_NOTIFY_DONGLE: {
+        uint8_t val = data[1];
+        if (val != M2R_HOST_OS_SLOT_WINDOWS && val != M2R_HOST_OS_SLOT_MACOS) {
+            return -EDOM;
+        }
+        if (!dongle_mode()) {
+            return -ENOTSUP;
+        }
+        k_mutex_lock(&os_mutex, K_FOREVER);
+        bool changed = rf_host_os_notify(&dongle_os, val);
+        k_mutex_unlock(&os_mutex);
+        if (changed) {
+            k_work_schedule(&os_persist_work, M2R_DONGLE_OS_SAVE_DELAY);
+        }
+        return 0;
+    }
+#endif
+
     default:
         return -ENOTSUP;
     }
 }
+
+#if IS_ENABLED(CONFIG_M2R_RF)
+void m2r_host_os_dongle_report(uint16_t epoch, uint8_t os) {
+    k_mutex_lock(&os_mutex, K_FOREVER);
+    bool changed = rf_host_os_report(&dongle_os, epoch, sanitize_slot_val(os));
+    k_mutex_unlock(&os_mutex);
+    if (changed) {
+        k_work_schedule(&os_persist_work, M2R_DONGLE_OS_SAVE_DELAY);
+    }
+}
+#endif
 
 static int m2r_host_os_sys_init(void) {
     k_mutex_init(&os_mutex);

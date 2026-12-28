@@ -114,6 +114,10 @@ const ZMK_TEMPLATE_FILES: &[(&str, &str)] = &[
         include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_host_os.c"),
     ),
     (
+        "config/m2r-layer-notify/src/m2r_output.c",
+        include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_output.c"),
+    ),
+    (
         "config/m2r-layer-notify/src/m2r_encoder.h",
         include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_encoder.h"),
     ),
@@ -146,6 +150,8 @@ const RF_MODULE_FILES: &[(&str, &str)] = &[
     ("Kconfig", include_str!("../../../firmware/zmk-config/m2r-rf/Kconfig")),
     ("core/rf_crypto.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_crypto.c")),
     ("core/rf_crypto.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_crypto.h")),
+    ("core/rf_host.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_host.c")),
+    ("core/rf_host.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_host.h")),
     ("core/rf_proto.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_proto.c")),
     ("core/rf_proto.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_proto.h")),
     ("core/rf_prx.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_prx.c")),
