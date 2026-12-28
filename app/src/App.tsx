@@ -3,19 +3,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  ArrowUpDown,
-  BatteryCharging,
   Bluetooth,
-  Cpu,
-  Disc,
   Download,
-  Keyboard,
-  LayoutPanelTop,
   Layers,
-  Lightbulb,
   RotateCcw,
-  Settings,
-  Terminal,
   Usb,
 } from "lucide-react";
 import type {
@@ -49,6 +40,18 @@ import {
   studioLayerRenames,
 } from "./data/m2rLayout";
 import { M2rIcon } from "./components/M2rIcon";
+import {
+  BatteryIcon,
+  EncoderIcon,
+  FirmwareIcon,
+  KeymapIcon,
+  LedIcon,
+  MacroIcon,
+  MenuBarIcon,
+  SettingsIcon,
+  TaskbarIcon,
+  TrackballIcon,
+} from "./components/NavIcons";
 import { BatteryView } from "./views/BatteryView";
 import { LinkStatus } from "./components/LinkStatus";
 import { TrackballView } from "./views/TrackballView";
@@ -1204,15 +1207,15 @@ export function App() {
     }
   };
 
-  const navItems: { id: NavTab; label: string; icon: typeof Keyboard }[] = [
-    { id: "keymap", label: "キーマップ", icon: Keyboard },
-    { id: "macro", label: "マクロ", icon: Terminal },
-    { id: "battery", label: "バッテリー & 接続", icon: BatteryCharging },
-    { id: "trackball", label: "トラックボール", icon: Disc },
-    { id: "encoder", label: "エンコーダー", icon: ArrowUpDown },
-    { id: "led", label: "LED インジケータ", icon: Lightbulb },
-    { id: "widget", label: IS_MAC ? "メニューバー" : "タスクバー", icon: LayoutPanelTop },
-    { id: "firmware", label: "ビルド & 書込", icon: Cpu },
+  const navItems: { id: NavTab; label: string; icon: typeof KeymapIcon }[] = [
+    { id: "keymap", label: "キーマップ", icon: KeymapIcon },
+    { id: "macro", label: "マクロ", icon: MacroIcon },
+    { id: "battery", label: "バッテリー & 接続", icon: BatteryIcon },
+    { id: "trackball", label: "トラックボール", icon: TrackballIcon },
+    { id: "encoder", label: "エンコーダー", icon: EncoderIcon },
+    { id: "led", label: "LED インジケータ", icon: LedIcon },
+    { id: "widget", label: IS_MAC ? "メニューバー" : "タスクバー", icon: IS_MAC ? MenuBarIcon : TaskbarIcon },
+    { id: "firmware", label: "ビルド & 書込", icon: FirmwareIcon },
   ];
 
   const meta = TAB_META[tab];
@@ -1280,7 +1283,7 @@ export function App() {
                 aria-current={tab === item.id ? "page" : undefined}
                 onClick={() => setTab(item.id)}
               >
-                <Icon size={16} strokeWidth={1.5} />
+                <Icon size={16} />
                 {item.label}
               </button>
             );
@@ -1305,7 +1308,7 @@ export function App() {
             aria-current={tab === "settings" ? "page" : undefined}
             onClick={() => setTab("settings")}
           >
-            <Settings size={16} strokeWidth={1.5} />
+            <SettingsIcon size={16} />
             一般設定
           </button>
         </div>

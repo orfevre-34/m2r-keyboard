@@ -1,13 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useRef, useState } from "react";
 import {
-  Cpu,
   FolderOpen,
   Hammer,
   RefreshCw,
   Save,
   Usb,
 } from "lucide-react";
+import { FirmwareIcon } from "../components/NavIcons";
 import { WirelessUpdate, type WirelessUpdateState } from "../components/WirelessUpdate";
 import type { AppSettings, KeyboardStatus, Uf2Artifact, Uf2DriveInfo } from "../types";
 
@@ -225,7 +225,7 @@ export function FirmwareView({
                         disabled={flashing}
                         onClick={() => requestFlash(a.name, d.driveRoot)}
                       >
-                        <Cpu size={14} strokeWidth={1.5} /> {a.name} を書込
+                        <FirmwareIcon size={16} /> {a.name} を書込
                       </button>
                     ))}
                 </div>

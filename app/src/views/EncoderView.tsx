@@ -3,10 +3,10 @@ import {
   ArrowDown,
   ArrowUp,
   Download,
-  Keyboard,
   RotateCcw,
   Save,
 } from "lucide-react";
+import { KeymapIcon } from "../components/NavIcons";
 import {
   ENCODER_CUSTOM_KEY_PRESETS,
   ENCODER_MODE_DEFS,
@@ -412,7 +412,7 @@ export function EncoderView({
                     className="btn btn-sm"
                     onClick={() => onJumpToPushKey(safeIdx)}
                   >
-                    <Keyboard size={14} strokeWidth={1.5} /> 編集
+                    <KeymapIcon size={16} /> 編集
                   </button>
                 </div>
 
