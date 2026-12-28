@@ -1454,10 +1454,6 @@ button.status-chip:hover {
   gap: 12px;
 }
 
-.gesture-card .layer-chip:not(.active) {
-  background: var(--surface-subtle);
-}
-
 .gesture-dir-top > :first-child {
   flex-shrink: 0;
   white-space: nowrap;
@@ -1541,6 +1537,104 @@ button.status-chip:hover {
 .gesture-os-row .input {
   flex: 1;
   min-width: 0;
+}
+
+/* トラックボール画面: 話題ごとの節を 1 列に並べる */
+.tb-page {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.tb-section > h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  font-feature-settings: "palt";
+}
+
+.tb-section > p {
+  margin: -6px 0 10px;
+}
+
+/* 層の選択欄は直前の行の続きなので、間に線を引かない */
+.tb-section .section-row:has(+ .layer-chip-grid) {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.tb-section .layer-chip-grid {
+  padding-bottom: 12px;
+}
+
+.tb-section .stage .layer-chip-grid {
+  border-bottom: 1px solid var(--border);
+}
+
+.tb-axis {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 236px;
+  gap: 28px;
+  align-items: center;
+}
+
+.tb-axis-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.tb-axis-preview svg {
+  width: 116px;
+}
+
+.tb-axis-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tb-axis-legend .badge {
+  background: none;
+}
+
+.gesture-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+}
+
+.gesture-list .gesture-card {
+  padding: 16px 20px;
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+}
+
+.gesture-list .layer-chip:not(.active) {
+  background: var(--surface);
+}
+
+/* 未保存の変更がある間は、保存ボタンを画面の下端に出し続ける */
+.tb-save {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.tb-save p {
+  margin: 0;
+}
+
+.tb-save.dirty {
+  position: sticky;
+  bottom: -24px;
+  margin: 0 -24px -24px;
+  padding: 12px 24px;
+  background: var(--canvas);
+  border-top: 1px solid var(--border);
 }
 
 /* ---------- マクロエディタ ---------- */

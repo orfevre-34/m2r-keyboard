@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowRight, Save } from "lucide-react";
+import { Save } from "lucide-react";
 import {
   buildOsKpBinding,
   formatBindingSummary,
@@ -48,7 +48,6 @@ interface TrackballViewProps {
   hostOsBusy: boolean;
   onChange: (next: TrackballConfig) => void;
   onSaveConfig: () => void;
-  onOpenEncoder: () => void;
   onSetMacInvertScroll: (enabled: boolean) => void;
   dirty: boolean;
 }
@@ -144,7 +143,6 @@ export function TrackballView({
   hostOsBusy,
   onChange,
   onSaveConfig,
-  onOpenEncoder,
   onSetMacInvertScroll,
   dirty,
 }: TrackballViewProps) {
@@ -243,30 +241,10 @@ export function TrackballView({
         }`;
 
   return (
-    <div className="stage-col" style={{ gap: 16 }}>
-      {/* 上段: センサー感度・軸向き・オートマウス + 2D プレビュー */}
-      <div className="two-col">
-        <div className="stage stage-col">
-          <div>
-            <div className="section-row">
-              <div className="row-label">
-                <span className="row-title">水平・垂直の感度を個別に設定</span>
-                <span className="row-desc">
-                  {live
-                    ? "横・縦の実効 CPI を別々に調整します"
-                    : "ZMK 標準スケーラー（端数保持）で横・縦の実効 CPI を別々に調整します"}
-                </span>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={splitAxis}
-                aria-label="水平と垂直の感度を個別に設定"
-                className="toggle"
-                onClick={handleToggleSplit}
-              />
-            </div>
-
+    <div className="tb-page">
+      <section className="tb-section" aria-labelledby="tb-cursor">
+        <h3 id="tb-cursor">カーソル</h3>
+        <div className="stage">
             {!splitAxis ? (
               <div className="section-row wrap-row">
                 <div className="row-label">
@@ -353,12 +331,57 @@ export function TrackballView({
               </>
             )}
 
+            <div className="section-row">
+              <div className="row-label">
+                <span className="row-title">水平・垂直の感度を個別に設定</span>
+                <span className="row-desc">
+                  {live
+                    ? "横・縦の実効 CPI を別々に調整します"
+                    : "ZMK 標準スケーラー（端数保持）で横・縦の実効 CPI を別々に調整します"}
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={splitAxis}
+                aria-label="水平と垂直の感度を個別に設定"
+                className="toggle"
+                onClick={handleToggleSplit}
+              />
+            </div>
+
+            <div className="section-row wrap-row">
+              <div className="row-label">
+                <span className="row-title">動き出しの速さ</span>
+                <span className="row-desc">
+                  {precision
+                    ? "しばらく触れていないときのボールの動き出しを速くします。速くするほど待機中の電池の消費が増えます"
+                    : unavailableText}
+                </span>
+              </div>
+              <div className="segment" role="group" aria-label="動き出しの速さ">
+                {IDLE_CAP_MS.map((ms, code) => (
+                  <button
+                    key={ms}
+                    type="button"
+                    className={`segment-btn${precision?.idleCode === code ? " active" : ""}`}
+                    aria-pressed={precision?.idleCode === code}
+                    disabled={precisionOff}
+                    title={`待機中の確認間隔の上限 ${ms} ms${code === 0 ? "（省電力・標準）" : ""}`}
+                    onClick={() => live?.onPrecisionChange({ idleCode: code })}
+                  >
+                    {code === 0 ? "標準 (省電力)" : `${ms} ms`}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {live && (
               <div className="section-row wrap-row">
                 <div className="row-label">
-                  <span className="row-title">本体の感度設定</span>
+                  <span className="row-title">本体の設定を既定値に戻す</span>
                   <span className="row-desc">
-                    スライダーの変更は本体に即時反映・保存します。「既定値に戻す」は精密モードと動き出しの速さも解除します
+                    感度・精密モード・動き出しの速さを戻します。スライダーの変更は本体に即時反映・保存されます
                   </span>
                 </div>
                 <button
@@ -372,9 +395,15 @@ export function TrackballView({
               </div>
             )}
 
+        </div>
+      </section>
+
+      <section className="tb-section" aria-labelledby="tb-precision">
+        <h3 id="tb-precision">精密モード</h3>
+        <div className="stage">
             <div className="section-row wrap-row">
               <div className="row-label">
-                <span className="row-title">精密モード</span>
+                <span className="row-title">有効にするレイヤー</span>
                 <span className="row-desc">
                   {precision
                     ? "選択したレイヤーが有効な間だけ、カーソルの速度を下げます（複数選択可。本体に即時反映・保存します）"
@@ -415,7 +444,7 @@ export function TrackballView({
             <div className="section-row wrap-row">
               <div className="row-label">
                 <label htmlFor="tb-precision-percent" className="row-title">
-                  精密モードの速度
+                  速度
                 </label>
                 <span className="row-desc">通常の速度に対する割合です</span>
               </div>
@@ -442,32 +471,14 @@ export function TrackballView({
               </div>
             </div>
 
-            <div className="section-row wrap-row">
-              <div className="row-label">
-                <span className="row-title">動き出しの速さ</span>
-                <span className="row-desc">
-                  {precision
-                    ? "しばらく触れていないときのボールの動き出しを速くします。速くするほど待機中の電池の消費が増えます"
-                    : unavailableText}
-                </span>
-              </div>
-              <div className="segment" role="group" aria-label="動き出しの速さ">
-                {IDLE_CAP_MS.map((ms, code) => (
-                  <button
-                    key={ms}
-                    type="button"
-                    className={`segment-btn${precision?.idleCode === code ? " active" : ""}`}
-                    aria-pressed={precision?.idleCode === code}
-                    disabled={precisionOff}
-                    title={`待機中の確認間隔の上限 ${ms} ms${code === 0 ? "（省電力・標準）" : ""}`}
-                    onClick={() => live?.onPrecisionChange({ idleCode: code })}
-                  >
-                    {code === 0 ? "標準 (省電力)" : `${ms} ms`}
-                  </button>
-                ))}
-              </div>
-            </div>
+        </div>
+      </section>
 
+      <section className="tb-section" aria-labelledby="tb-axis">
+        <h3 id="tb-axis">ボールの向き</h3>
+        <div className="stage">
+          <div className="tb-axis">
+          <div>
             <div className="section-row">
               <div className="row-label">
                 <span className="row-title">X / Y 軸を入れ替え (swap-xy)</span>
@@ -513,9 +524,61 @@ export function TrackballView({
               />
             </div>
 
+          </div>
+          <div className="tb-axis-preview">
+          <svg viewBox="40 25 140 140" aria-hidden="true">
+            <circle
+              cx="110"
+              cy="95"
+              r="68"
+              fill="var(--surface-subtle)"
+              stroke="var(--border-strong)"
+              strokeWidth="1.5"
+            />
+            <circle cx="110" cy="95" r="24" fill="var(--surface)" stroke="var(--border)" />
+            <line
+              x1="110"
+              y1="95"
+              x2={110 + upDx}
+              y2={95 + upDy}
+              stroke="var(--accent)"
+              strokeWidth="3"
+              strokeLinecap="round"
+            />
+            <circle cx={110 + upDx} cy={95 + upDy} r="4.5" fill="var(--accent)" />
+            <line
+              x1="110"
+              y1="95"
+              x2={110 + rightDx}
+              y2={95 + rightDy}
+              stroke="var(--status-green)"
+              strokeWidth="3"
+              strokeLinecap="round"
+            />
+            <circle cx={110 + rightDx} cy={95 + rightDy} r="4.5" fill="var(--status-green)" />
+          </svg>
+
+          <div className="tb-axis-legend">
+            <div className="badge">
+              <span className="status-dot accent" aria-hidden="true" />
+              上転がし → {dirLabel(upX, upY)} ({upEffCpi})
+            </div>
+            <div className="badge">
+              <span className="status-dot online" aria-hidden="true" />
+              右転がし → {dirLabel(rightX, rightY)} ({rightEffCpi})
+            </div>
+          </div>
+          </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="tb-section" aria-labelledby="tb-automouse">
+        <h3 id="tb-automouse">オートマウス</h3>
+        <div className="stage">
             <div className="section-row">
               <div className="row-label">
-                <span className="row-title">オートマウスレイヤー</span>
+                <span className="row-title">オートマウスを使う</span>
                 <span className="row-desc">{onLiveMouse ? "オン・オフは本体に即時保存します" : "ボール操作中だけ指定レイヤーを一時有効化"}</span>
               </div>
               <button
@@ -568,74 +631,15 @@ export function TrackballView({
                 />
               </div>
             </div>
-          </div>
         </div>
+      </section>
 
-        {/* 2D 軸向き・感度比ライブプレビュー */}
-        <div className="stage stage-col">
-          <div className="row-label" style={{ flex: "none" }}>
-            <span className="row-title">軸マッピング ライブプレビュー</span>
-            <span className="row-desc">{scalerSummary}</span>
-          </div>
-
-          <svg viewBox="0 0 220 190" style={{ width: "100%", maxWidth: 220, margin: "auto" }}>
-            <circle
-              cx="110"
-              cy="95"
-              r="68"
-              fill="var(--surface-subtle)"
-              stroke="var(--border-strong)"
-              strokeWidth="1.5"
-            />
-            <circle cx="110" cy="95" r="24" fill="var(--surface)" stroke="var(--border)" />
-            <line
-              x1="110"
-              y1="95"
-              x2={110 + upDx}
-              y2={95 + upDy}
-              stroke="var(--accent)"
-              strokeWidth="3"
-              strokeLinecap="round"
-            />
-            <circle cx={110 + upDx} cy={95 + upDy} r="4.5" fill="var(--accent)" />
-            <line
-              x1="110"
-              y1="95"
-              x2={110 + rightDx}
-              y2={95 + rightDy}
-              stroke="var(--status-green)"
-              strokeWidth="3"
-              strokeLinecap="round"
-            />
-            <circle cx={110 + rightDx} cy={95 + rightDy} r="4.5" fill="var(--status-green)" />
-          </svg>
-
-          <div className="stat-pair" style={{ gap: 8 }}>
-            <div className="badge" style={{ justifyContent: "center" }}>
-              <span className="status-dot accent" aria-hidden="true" />
-              上転がし → {dirLabel(upX, upY)} ({upEffCpi})
-            </div>
-            <div className="badge" style={{ justifyContent: "center" }}>
-              <span className="status-dot online" aria-hidden="true" />
-              右転がし → {dirLabel(rightX, rightY)} ({rightEffCpi})
-            </div>
-          </div>
-          <p className="row-desc" style={{ margin: 0 }}>
-            {live
-              ? "軸の向きなど、感度以外の設定は保存後、「ビルド & 書込」で再ビルドすると実機へ反映されます"
-              : "保存後、「ビルド & 書込」で再ビルドすると実機へ反映されます"}
-          </p>
-        </div>
-      </div>
-
-      {/* 下段: ボールスクロール + トラックボールジェスチャ */}
-      <div className="two-col">
-        {/* スクロール */}
-        <div className="stage stage-col">
-          <div>
+      <section className="tb-section" aria-labelledby="tb-scroll">
+        <h3 id="tb-scroll">スクロール</h3>
+        <div className="stage">
             <div className="section-row wrap-row">
               <div className="row-label">
-                <span className="row-title">ボール・スクロール発動レイヤー</span>
+                <span className="row-title">有効にするレイヤー</span>
                 <span className="row-desc">
                   選択したレイヤーが有効な間、トラックボール操作が上下左右スクロールになります（複数選択可）
                 </span>
@@ -665,7 +669,7 @@ export function TrackballView({
             <div className="section-row wrap-row">
               <div className="row-label">
                 <label htmlFor="tb-scroll-speed" className="row-title">
-                  ボール・スクロール感度
+                  スクロール感度
                 </label>
                 <span className="row-desc">
                   {live ? "" : "zip_scroll_scaler "}
@@ -695,7 +699,7 @@ export function TrackballView({
 
             <div className="section-row">
               <div className="row-label">
-                <span className="row-title">ボール・スクロール上下を反転</span>
+                <span className="row-title">上下を反転</span>
                 <span className="row-desc">
                   縦スクロール方向を逆にします（INPUT_TRANSFORM_Y_INVERT）
                 </span>
@@ -712,7 +716,7 @@ export function TrackballView({
 
             <div className="section-row">
               <div className="row-label">
-                <span className="row-title">ボール・スクロール左右を反転</span>
+                <span className="row-title">左右を反転</span>
                 <span className="row-desc">
                   横スクロール方向を逆にします（INPUT_TRANSFORM_X_INVERT）
                 </span>
@@ -747,35 +751,18 @@ export function TrackballView({
               </div>
             )}
 
-            <div className="section-row wrap-row">
-              <div className="row-label">
-                <span className="row-title">左ロータリーエンコーダー設定</span>
-                <span className="row-desc">
-                  ウィンドウスイッチャーやレイヤー別回転動作・スクロール速度・ライブ切替は専用タブへ移動しました
-                </span>
-              </div>
-              <button type="button" className="btn btn-sm" onClick={onOpenEncoder}>
-                エンコーダー設定を開く <ArrowRight size={14} strokeWidth={1.5} />
-              </button>
-            </div>
-          </div>
         </div>
+      </section>
 
-        {/* トラックボール・ジェスチャ */}
-        <div className="stage stage-col">
-          <div className="row-label" style={{ flex: "none" }}>
-            <span className="row-title">トラックボール・4方向ジェスチャ</span>
-            <span className="row-desc">
-              指定レイヤーでボールを上下左右に素早く弾いたときのショートカットを設定します
-            </span>
-          </div>
-
+      <section className="tb-section" aria-labelledby="tb-gesture">
+        <h3 id="tb-gesture">4 方向ジェスチャ</h3>
+        <p className="row-desc">指定レイヤーでボールを上下左右に素早く弾いたときのショートカットを設定します</p>
           {config.gestures.length === 0 ? (
             <p className="row-desc" style={{ margin: 0 }}>
               m2r_right.overlay にジェスチャ定義（zip_gesture_*）が見つかりませんでした。
             </p>
           ) : (
-            <div className="stage-col" style={{ gap: 12 }}>
+            <div className="gesture-list">
               {config.gestures.map((g, gIdx) => (
                 <div key={g.id} className="gesture-card">
                   <div className="gesture-card-head">
@@ -945,7 +932,14 @@ export function TrackballView({
             </div>
           )}
 
-          <div className="stage-footer-actions">
+      </section>
+
+      <div className={`tb-save${dirty ? " dirty" : ""}`}>
+          <p className="row-desc">
+            {live
+              ? "軸の向きなど、感度以外の設定は保存後、「ビルド & 書込」で再ビルドすると実機へ反映されます"
+              : "保存後、「ビルド & 書込」で再ビルドすると実機へ反映されます"}
+          </p>
             <button
               type="button"
               className={`btn btn-sm${dirty ? " btn-primary" : ""}`}
@@ -953,8 +947,6 @@ export function TrackballView({
             >
               <Save size={14} strokeWidth={1.5} /> overlay / keymap へ保存
             </button>
-          </div>
-        </div>
       </div>
     </div>
   );

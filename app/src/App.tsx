@@ -167,7 +167,7 @@ const TAB_META: Record<NavTab, { title: string; sub: string }> = {
   },
   trackball: {
     title: "トラックボール",
-    sub: "PMW3610 感度・軸向き・スクロール・4方向ジェスチャ",
+    sub: "カーソル・スクロール・4 方向ジェスチャの動作",
   },
   encoder: {
     title: "ロータリーエンコーダー",
@@ -1523,7 +1523,6 @@ export function App() {
                 setDirty(true);
               }}
               onSaveConfig={handleSaveConfig}
-              onOpenEncoder={() => setTab("encoder")}
               onSetMacInvertScroll={handleSetMacInvertScroll}
             />
           )}
