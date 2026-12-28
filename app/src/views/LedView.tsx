@@ -46,13 +46,10 @@ export function LedView({ config, onChange, onSaveConfig, dirty }: LedViewProps)
   );
 
   return (
-    <div className="two-col">
-      <div className="stage stage-col">
-        <div>
+    <div className="stage">
           <div className="section-row">
             <div className="row-label">
-              <span className="row-title">起動時バッテリー LED インジケータ</span>
-              <span className="row-desc">XIAO nRF52840 オンボード RGB LED (zmk-rgbled-widget)</span>
+              <span className="row-title">起動時に電池残量を LED で表示</span>
             </div>
             <button
               type="button"
@@ -68,7 +65,7 @@ export function LedView({ config, onChange, onSaveConfig, dirty }: LedViewProps)
             <div className="led-threshold-cell">
               <div className="led-threshold-head">
                 <label htmlFor="led-high" className="row-title">
-                  高残量しきい値
+                  「多い」とみなす残量
                 </label>
                 <span className="slider-val">{config.levelHigh}% 以上</span>
               </div>
@@ -86,7 +83,7 @@ export function LedView({ config, onChange, onSaveConfig, dirty }: LedViewProps)
             <div className="led-threshold-cell">
               <div className="led-threshold-head">
                 <label htmlFor="led-low" className="row-title">
-                  低残量しきい値
+                  「少ない」とみなす残量
                 </label>
                 <span className="slider-val">{config.levelLow}% 未満</span>
               </div>
@@ -103,17 +100,17 @@ export function LedView({ config, onChange, onSaveConfig, dirty }: LedViewProps)
           </div>
 
           {renderSwatchRow(
-            `高残量カラー (${config.levelHigh}%〜100%)`,
+            `${config.levelHigh}% 以上の色`,
             config.colorHigh,
             (id) => onChange({ ...config, colorHigh: id })
           )}
           {renderSwatchRow(
-            `中残量カラー (${config.levelLow}%〜${config.levelHigh - 1}%)`,
+            `${config.levelLow}〜${config.levelHigh - 1}% の色`,
             config.colorMedium,
             (id) => onChange({ ...config, colorMedium: id })
           )}
           {renderSwatchRow(
-            `低残量カラー (${config.levelLow}% 未満)`,
+            `${config.levelLow}% 未満の色`,
             config.colorLow,
             (id) => onChange({ ...config, colorLow: id })
           )}
@@ -121,9 +118,8 @@ export function LedView({ config, onChange, onSaveConfig, dirty }: LedViewProps)
           <div className="section-row">
             <div className="row-label">
               <label htmlFor="led-blink" className="row-title">
-                残量点灯時間 (ms)
+                点灯時間 (ms)
               </label>
-              <span className="row-desc">起動時の残量カラー点灯時間（既定 2000ms）</span>
             </div>
             <input
               id="led-blink"
@@ -137,70 +133,37 @@ export function LedView({ config, onChange, onSaveConfig, dirty }: LedViewProps)
               onChange={(e) => onChange({ ...config, blinkMs: Number(e.target.value) || 2000 })}
             />
           </div>
-        </div>
-
-        <div className="stage-footer-actions">
-          <button
-            type="button"
-            className={`btn btn-sm${dirty ? " btn-primary" : ""}`}
-            onClick={onSaveConfig}
-          >
-            <Save size={14} strokeWidth={1.5} /> 左右の .conf へ保存
-          </button>
-        </div>
-      </div>
-
-      {/* XIAO オンボード RGB LED ライブシミュレーター */}
-      <div className="stage stage-col">
-        <div className="row-label" style={{ flex: "none" }}>
-          <span className="row-title">XIAO オンボード LED シミュレーター</span>
-          <span className="row-desc">スライダーを動かして残量ごとの点灯色を確認できます</span>
-        </div>
-
-        <div className="xiao-board">
-          <div>
-            <div style={{ color: "#ededed", fontWeight: 500 }}>XIAO</div>
-            <div>nRF52840</div>
-            <div>Plus</div>
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
-            <div
-              className="led-bulb"
-              style={{
-                background: preview.id === 0 ? "#27272a" : preview.hex,
-                boxShadow: preview.id === 0 ? "none" : `0 0 18px 4px ${preview.glow}`,
-              }}
-            />
-            <span>RGB LED</span>
-          </div>
-        </div>
-
-        <div className="led-threshold-cell">
-          <div className="led-threshold-head">
+          <div className="section-row wrap-row">
             <label htmlFor="sim-pct" className="row-title">
-              テスト残量
+              点灯色の確認
             </label>
-            <span className="mono" style={{ fontWeight: 500, fontSize: 12 }}>
-              {simPct}% → {preview.name}
-            </span>
+            <div className="slider-control">
+              <span className="led-preview" aria-live="polite">
+                <span className="swatch-dot" style={{ background: preview.hex }} />
+                {preview.name}
+              </span>
+              <input
+                id="sim-pct"
+                type="range"
+                min={0}
+                max={100}
+                value={simPct}
+                onChange={(e) => setSimPct(Number(e.target.value))}
+              />
+              <span className="slider-val">{simPct}%</span>
+            </div>
           </div>
-          <input
-            id="sim-pct"
-            type="range"
-            min={0}
-            max={100}
-            value={simPct}
-            onChange={(e) => setSimPct(Number(e.target.value))}
-          />
-        </div>
 
-        <p className="row-desc" style={{ margin: 0 }}>
-          黄色は赤+緑の混色のため、裸 LED では青・シアン等の単色系が明瞭です
-        </p>
-        <p className="row-desc" style={{ margin: "auto 0 0" }}>
-          変更は左右のファームウェア再ビルド・書き込み後に実機へ反映されます
-        </p>
-      </div>
+          <div className="section-row wrap-row">
+            <span className="row-desc">変更は、保存して「ビルド & 書込」で左右に書き込むと反映されます</span>
+            <button
+              type="button"
+              className={`btn btn-sm${dirty ? " btn-primary" : ""}`}
+              onClick={onSaveConfig}
+            >
+              <Save size={14} strokeWidth={1.5} /> ファイルに保存
+            </button>
+          </div>
     </div>
   );
 }

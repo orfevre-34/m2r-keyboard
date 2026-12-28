@@ -271,8 +271,8 @@ export function KeymapView({
       }}>
         <strong>{layer?.displayName} を移動</strong>
         <p>右側のレイヤーほど優先されます。</p>
-        <button className="btn btn-sm" disabled={safeIdx <= 1} onClick={() => move(safeIdx, safeIdx - 1)}>← 左へ</button>
-        <button className="btn btn-sm" disabled={safeIdx >= layers.length - 1} onClick={() => move(safeIdx, safeIdx + 1)}>右へ →</button>
+        <button className="btn btn-sm" disabled={safeIdx <= 1} onClick={() => move(safeIdx, safeIdx - 1)}>左へ</button>
+        <button className="btn btn-sm" disabled={safeIdx >= layers.length - 1} onClick={() => move(safeIdx, safeIdx + 1)}>右へ</button>
         <button className="btn btn-sm" onClick={() => menu.current?.close()}>閉じる</button>
       </dialog>
       <dialog ref={removal} className="layer-dialog">
@@ -421,7 +421,7 @@ export function KeymapView({
                   title="ZMK Studio (BLE) は BLE 出力モード時のみ応答します"
                 >
                   <Bluetooth size={14} strokeWidth={1.5} />
-                  BLE へ切替
+                  Bluetooth へ切替
                 </button>
               )}
               <button
@@ -441,7 +441,7 @@ export function KeymapView({
             className={`btn btn-sm${dirty ? " btn-primary" : ""}`}
             onClick={onSaveConfig}
           >
-            <Save size={14} strokeWidth={1.5} /> 保存
+            <Save size={14} strokeWidth={1.5} /> ファイルに保存
           </button>}
         </div>
       </div>
@@ -466,7 +466,7 @@ export function KeymapView({
           <div className="picker-head">
             <div className="picker-head-meta">
               <span className="keycap keycap-accent">
-                {keyMeta.side}·R{keyMeta.row}C{keyMeta.col}
+                {keyMeta.side} R{keyMeta.row}C{keyMeta.col}
                 {keyMeta.isEncoder ? " ENC" : ""}
               </span>
               <span className="picker-binding-readout" title={currentBinding}>
@@ -646,7 +646,7 @@ export function KeymapView({
                           }
                         }}
                       >
-                        Layer({idx}){existing ? ` · ${existing.displayName}` : " (新規)"}
+                        Layer({idx}){existing ? ` ${existing.displayName}` : " (新規)"}
                       </button>
                     );
                   })}

@@ -81,26 +81,7 @@ export function WidgetView({ settings, status, onUpdateSettings }: WidgetViewPro
     <>
       {/* タスクバー / macOS メニューバー ライブプレビュー */}
       <div className="stage stage-col">
-        <div className="section-row wrap-row">
-          <div className="row-label">
-            <span className="row-title">
-              {IS_MAC ? "メニューバー ライブプレビュー" : "タスクバー ウィジェット ライブプレビュー"}
-            </span>
-            <span className="row-desc">
-              {IS_MAC
-                ? "macOS メニューバーに M2R アイコンと左右バッテリー残量を常時表示します"
-                : "通常時はタスクバーに透過して溶け込み、ホバー時のみ極薄の面が浮かびます"}
-            </span>
-          </div>
-          <span className="status-chip">
-            <span
-              className={`status-dot${settings.widgetEnabled ? " online" : ""}`}
-              aria-hidden="true"
-            />
-            {settings.widgetEnabled ? (IS_MAC ? "メニューバー表示中" : "タスクバー表示中") : "非表示"}
-          </span>
-        </div>
-
+        <span className="row-title">プレビュー</span>
         <div className="taskbar-preview-shell">
           <div className={`taskbar-strip ${previewDark ? "tb-dark" : "tb-light"}`}>
             {IS_MAC ? (
@@ -232,19 +213,15 @@ export function WidgetView({ settings, status, onUpdateSettings }: WidgetViewPro
         <div className="section-row">
           <div className="row-label">
             <span className="row-title">
-              {IS_MAC ? "メニューバーにバッテリー残量を表示" : "タスクバーウィジェットを表示"}
+              {IS_MAC ? "メニューバーに残量を表示" : "タスクバーに残量を表示"}
             </span>
-            <span className="row-desc">
-              {IS_MAC
-                ? "オフにするとメニューバーはアイコンのみ表示になります"
-                : "有効時は常駐中も WebView を使わず Rust + Win32 のみでタスクバーを描画します"}
-            </span>
+            {IS_MAC && <span className="row-desc">オフにするとアイコンだけを表示します</span>}
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={settings.widgetEnabled}
-            aria-label={IS_MAC ? "メニューバーにバッテリー残量を表示" : "タスクバーウィジェットを表示"}
+            aria-label={IS_MAC ? "メニューバーに残量を表示" : "タスクバーに残量を表示"}
             className="toggle"
             onClick={() => onUpdateSettings({ widgetEnabled: !settings.widgetEnabled })}
           />
@@ -253,11 +230,6 @@ export function WidgetView({ settings, status, onUpdateSettings }: WidgetViewPro
         <div className="section-row wrap-row">
           <div className="row-label">
             <span className="row-title">表示スタイル</span>
-            <span className="row-desc">
-              {IS_MAC
-                ? "メニューバーでの左右バッテリー表記を選びます"
-                : "タスクバーでの左右バッテリーの見せ方を選びます"}
-            </span>
           </div>
           <div className="segment segment-fixed">
             {(
@@ -283,8 +255,7 @@ export function WidgetView({ settings, status, onUpdateSettings }: WidgetViewPro
           <>
             <div className="section-row wrap-row">
               <div className="row-label">
-                <span className="row-title">ウィジェット配色</span>
-                <span className="row-desc">「自動」は Windows タスクバーのライト/ダークに追従します</span>
+                <span className="row-title">配色</span>
               </div>
               <div className="segment segment-fixed">
                 {(
@@ -309,11 +280,9 @@ export function WidgetView({ settings, status, onUpdateSettings }: WidgetViewPro
             <div className="section-row wrap-row">
               <div className="row-label">
                 <label htmlFor="w-offset" className="row-title">
-                  システムトレイからの横オフセット
+                  通知領域からの距離
                 </label>
-                <span className="row-desc">
-                  BatteryHub 等と併用する場合は値を増やして重ならない位置へ調整できます
-                </span>
+                <span className="row-desc">ほかのウィジェットと重なるときに広げます</span>
               </div>
               <div className="slider-control">
                 <input
@@ -332,9 +301,8 @@ export function WidgetView({ settings, status, onUpdateSettings }: WidgetViewPro
             <div className="section-row wrap-row">
               <div className="row-label">
                 <label htmlFor="w-scale" className="row-title">
-                  表示サイズ倍率
+                  表示サイズ
                 </label>
-                <span className="row-desc">高 DPI 環境での微調整用</span>
               </div>
               <div className="slider-control">
                 <input

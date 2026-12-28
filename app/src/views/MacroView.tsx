@@ -136,11 +136,8 @@ export function MacroView({
         <div className="section-row" style={{ paddingTop: 0 }}>
           <div className="row-label">
             <span className="row-title">本体マクロ ({macros.length}/8)</span>
-            <span className="row-desc">
-              作成したマクロはキーマップ画面の「マクロ」カテゴリから任意のキーに割り当てられます
-            </span>
           </div>
-          <button type="button" className="btn btn-sm btn-primary" disabled={macros.length >= 8} onClick={() => createMacro()}>
+          <button type="button" className="btn btn-sm" disabled={macros.length >= 8} onClick={() => createMacro()}>
             <Plus size={14} strokeWidth={1.5} /> 新規作成
           </button>
         </div>
@@ -201,7 +198,6 @@ export function MacroView({
                   <div className="macro-item-main">
                     <div className="macro-item-head">
                       <span className="row-title">{m.displayName || m.id}</span>
-                      <span className="keycap">&amp;{m.id}</span>
                     </div>
                     <span className="macro-item-preview">{macroPreview(m)}</span>
                   </div>
@@ -209,7 +205,7 @@ export function MacroView({
                     type="button"
                     className="btn btn-sm btn-ghost btn-icon"
                     aria-label={`${m.displayName || m.id} を削除`}
-                    title="マクロを削除"
+                    title="マクロを削除（空いた番号を再利用すると、割り当て済みのキーは新しいマクロを実行します）"
                     onClick={(e) => {
                       e.stopPropagation();
                       deleteMacro(m.id);
@@ -235,9 +231,6 @@ export function MacroView({
         {!selected ? (
           <div className="macro-empty">
             <span className="row-title">マクロを選択または新規作成してください</span>
-            <span className="row-desc">
-              左の「新規作成」から文字列の自動入力やショートカット列を追加できます。
-            </span>
           </div>
         ) : (
           <>
@@ -314,10 +307,8 @@ export function MacroView({
 
                 <div className="section-row">
                   <div className="row-label">
-                    <span className="row-title">先頭に「英数 (LANG2)」を挟む</span>
-                    <span className="row-desc">
-                      日本語入力（IME ON）の状態でも確実に半角で入力します
-                    </span>
+                    <span className="row-title">先頭で英数キーを押す</span>
+                    <span className="row-desc">日本語入力がオンでも半角で入力します</span>
                   </div>
                   <button
                     type="button"
@@ -332,7 +323,6 @@ export function MacroView({
                 <div className="section-row">
                   <div className="row-label">
                     <span className="row-title">末尾に Enter を押す</span>
-                    <span className="row-desc">コマンド実行やフォーム送信を同時に行います</span>
                   </div>
                   <button
                     type="button"
@@ -348,9 +338,6 @@ export function MacroView({
               <div className="stage-col" style={{ gap: 10 }}>
                 <div className="row-label" style={{ flex: "none" }}>
                   <span className="row-title">実行ステップ ({selected.bindings.length})</span>
-                  <span className="row-desc">
-                    下のボタンから追加し、チップの × で削除できます
-                  </span>
                 </div>
 
                 <div className="macro-steps">
@@ -422,7 +409,7 @@ export function MacroView({
             {/* 送信タイミング & 生成コード確認 */}
             <div className="gesture-params-row">
               <label className="inline-field">
-                <span className="row-desc">キー間隔 wait-ms</span>
+                <span className="row-desc">キーの間隔 (ms)</span>
                 <input
                   type="number"
                   className="input input-sm mono"
@@ -434,7 +421,7 @@ export function MacroView({
                 />
               </label>
               <label className="inline-field">
-                <span className="row-desc">押下時間 tap-ms</span>
+                <span className="row-desc">キーを押す長さ (ms)</span>
                 <input
                   type="number"
                   className="input input-sm mono"
@@ -452,7 +439,7 @@ export function MacroView({
             </div>
 
             <p className="row-desc" style={{ margin: 0 }}>
-              本体保存後は再ビルド不要です。&amp;kp のみ、各100ステップまで。名前を含む全体で512バイト。削除後のスロット再利用時はキー割り当てを確認してください。
+              使えるのは &amp;kp だけです。1 つにつき 100 ステップ、名前を含む全体で 512 バイトまで保存できます
             </p>
           </>
         )}

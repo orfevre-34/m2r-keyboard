@@ -117,7 +117,6 @@ body,
     .dual-bat,
     .notice-inline,
     .log-box,
-    .xiao-board,
     dialog.m2r-dialog
   ) {
   box-sizing: border-box;
@@ -256,18 +255,6 @@ input[type="number"]::-webkit-inner-spin-button {
 .link-status-detail {
   font-size: 12px;
   color: var(--ink-muted);
-}
-
-.link-now {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.link-now-label {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ink);
 }
 
 /* 接続モードと左右の残量をまとめる */
@@ -491,27 +478,11 @@ input[type="number"]::-webkit-inner-spin-button {
   text-overflow: ellipsis;
 }
 
-.page-sub {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.3;
-  color: var(--ink-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .topbar-actions {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
-}
-
-.topbar-status-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .content {
@@ -790,11 +761,6 @@ button.status-chip:hover {
   color: var(--ink-secondary);
 }
 
-.badge-ok {
-  color: var(--ink);
-  background: var(--surface-subtle);
-}
-
 .badge-warn {
   color: var(--status-amber);
   background: light-dark(rgba(180, 83, 9, 0.06), rgba(229, 169, 60, 0.1));
@@ -836,8 +802,17 @@ button.status-chip:hover {
   padding-bottom: 0;
 }
 
-.section-row:not(:last-child) {
+.section-row:has(+ dialog:last-child) {
+  padding-bottom: 0;
+}
+
+.section-row:not(:last-child, :has(+ dialog:last-child)) {
   border-bottom: 1px solid var(--border);
+}
+
+/* 縦並びの枠の中でも、行の間隔をほかの画面とそろえる */
+.stage-col > .section-row + .section-row {
+  margin-top: -12px;
 }
 
 .section-row.wrap-row {
@@ -1818,12 +1793,12 @@ button.status-chip:hover {
 }
 
 .taskbar-strip.tb-light {
-  background: linear-gradient(180deg, #e7edf5 0%, #dde5f0 100%);
+  background: #e2e9f2;
   color: #141416;
 }
 
 .taskbar-strip.tb-dark {
-  background: linear-gradient(180deg, #1d1e22 0%, #141417 100%);
+  background: #18191c;
   color: #ededed;
 }
 
@@ -1871,37 +1846,24 @@ button.status-chip:hover {
   gap: 8px;
 }
 
-.xiao-board {
-  position: relative;
-  width: 184px;
-  height: 112px;
-  border-radius: var(--radius-md);
-  background: #141518;
-  border: 1px solid light-dark(rgba(20, 20, 22, 0.24), rgba(237, 237, 237, 0.16));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  margin: 8px auto;
-  display: flex;
+.led-preview {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 16px;
-  color: #a1a1a6;
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
-.led-bulb {
-  width: 20px;
-  height: 20px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  transition: background-color var(--dur-med) var(--ease-out),
-    box-shadow var(--dur-med) var(--ease-out);
+  gap: 6px;
+  min-width: 76px;
+  font-size: 13px;
 }
 
 .swatch-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 6px;
+}
+
+@media (max-width: 1020px) {
+  .swatch-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .swatch-btn {
@@ -1941,19 +1903,6 @@ button.status-chip:hover {
 }
 
 /* ---------- ファームウェアビルドログ ---------- */
-
-.artifact-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.artifact-row {
-  display: flex;
-  justify-content: space-between;
-  font-size: 12px;
-  color: var(--ink-secondary);
-}
 
 .log-header {
   display: flex;
@@ -2481,36 +2430,6 @@ body.hud-root #root {
   text-overflow: ellipsis;
 }
 
-.enc-layer-sub {
-  font-size: 12px;
-  color: var(--ink-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.enc-tag-accent,
-.enc-tag-live {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 400;
-  padding: 1px 6px;
-  border-radius: var(--radius-xs);
-  flex-shrink: 0;
-}
-
-.enc-tag-accent {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-}
-
-.enc-tag-live {
-  color: var(--ink-secondary);
-  background: var(--surface);
-  border: 1px solid var(--border);
-}
-
 .enc-layer-controls {
   display: flex;
   align-items: center;
@@ -2519,7 +2438,7 @@ body.hud-root #root {
 }
 
 .enc-mode-select {
-  width: 224px;
+  width: 264px;
 }
 
 .enc-detail-head {
@@ -2603,15 +2522,6 @@ body.hud-root #root {
   font-weight: 500;
   color: var(--ink);
   word-break: break-word;
-}
-
-.enc-switcher-guide {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px;
-  border-radius: var(--radius-md);
-  background: var(--surface);
 }
 
 .enc-custom-box {
@@ -2861,7 +2771,6 @@ body.osd-root #root {
   .macro-item,
   .macro-step-del,
   .swatch-btn,
-  .led-bulb,
   .toggle,
   .toggle::after,
   .hud-key,

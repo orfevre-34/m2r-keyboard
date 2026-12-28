@@ -74,25 +74,9 @@ const GESTURE_TITLES: Record<string, string> = {
   gesture_desk: "仮想デスクトップジェスチャ",
 };
 
-function gcd(a: number, b: number): number {
-  let x = Math.abs(Math.round(a));
-  let y = Math.abs(Math.round(b));
-  while (y !== 0) {
-    const t = x % y;
-    x = y;
-    y = t;
-  }
-  return Math.max(1, x);
-}
-
-/** 目標の水平/垂直 CPI からセンサー実 CPI (200 刻み) と各軸スケーラー分数を計算 */
-function computeSensorAndScalers(cpiX: number, cpiY: number) {
-  const x = Math.min(3200, Math.max(200, Math.round(cpiX)));
-  const y = Math.min(3200, Math.max(200, Math.round(cpiY)));
-  const hwCpi = Math.min(3200, Math.max(200, Math.ceil(Math.max(x, y) / 200) * 200));
-  const scaleX = x !== hwCpi ? ([x / gcd(x, hwCpi), hwCpi / gcd(x, hwCpi)] as const) : null;
-  const scaleY = y !== hwCpi ? ([y / gcd(y, hwCpi), hwCpi / gcd(y, hwCpi)] as const) : null;
-  return { hwCpi, scaleX, scaleY };
+/** 目標の水平/垂直 CPI から、センサー本体に設定する CPI (200 刻み) を計算 */
+function sensorCpiFor(cpiX: number, cpiY: number) {
+  return Math.min(3200, Math.max(200, Math.ceil(Math.max(cpiX, cpiY) / 200) * 200));
 }
 
 /** 物理ボールを「上(-Y)」と「右(+X)」へ転がしたときのカーソル移動方向を計算 */
@@ -154,7 +138,6 @@ export function TrackballView({
     }
   }, [config.cpiX, config.cpiY]);
 
-  const { hwCpi, scaleX, scaleY } = computeSensorAndScalers(config.cpiX, config.cpiY);
   const maxCpi = Math.max(config.cpiX, config.cpiY, 1);
 
   const [upX, upY] = mapVector(0, -1, config);
@@ -169,8 +152,6 @@ export function TrackballView({
   const [upDx, upDy] = axisLen(upX, upY);
   const [rightDx, rightDy] = axisLen(rightX, rightY);
 
-  const upEffCpi = upX !== 0 ? config.cpiX : config.cpiY;
-  const rightEffCpi = rightX !== 0 ? config.cpiX : config.cpiY;
 
   const updateCpi = (nextX: number, nextY: number) => {
     if (live) {
@@ -183,7 +164,7 @@ export function TrackballView({
       });
       return;
     }
-    const { hwCpi: nextHw } = computeSensorAndScalers(nextX, nextY);
+    const nextHw = sensorCpiFor(nextX, nextY);
     onChange({ ...config, cpi: nextHw, cpiX: nextX, cpiY: nextY });
   };
 
@@ -232,14 +213,6 @@ export function TrackballView({
     onChange({ ...config, gestures: next });
   };
 
-  const scalerSummary = live
-    ? `センサー ${live.sensorCpi} CPI`
-    : !scaleX && !scaleY
-      ? `センサー ${hwCpi} CPI（スケーラーなし）`
-      : `センサー ${hwCpi} CPI / 水平 ${scaleX ? `×${scaleX[0]}/${scaleX[1]}` : "等倍"}・垂直 ${
-          scaleY ? `×${scaleY[0]}/${scaleY[1]}` : "等倍"
-        }`;
-
   return (
     <div className="tb-page">
       <section className="tb-section" aria-labelledby="tb-cursor">
@@ -249,9 +222,8 @@ export function TrackballView({
               <div className="section-row wrap-row">
                 <div className="row-label">
                   <label htmlFor="tb-cpi" className="row-title">
-                    センサー感度 (CPI)
+                    感度 (CPI)
                   </label>
-                  <span className="row-desc">{scalerSummary}</span>
                 </div>
                 <div className="slider-control">
                   <input
@@ -278,11 +250,8 @@ export function TrackballView({
                 <div className="section-row wrap-row">
                   <div className="row-label">
                     <label htmlFor="tb-cpi-x" className="row-title">
-                      水平感度 (X / CPI)
+                      水平感度 (CPI)
                     </label>
-                    <span className="row-desc">
-                      横方向の実効 CPI{live ? "" : `（${scaleX ? `zip_x_scaler ${scaleX[0]}/${scaleX[1]}` : "等倍"}）`}
-                    </span>
                   </div>
                   <div className="slider-control">
                     <input
@@ -305,11 +274,8 @@ export function TrackballView({
                 <div className="section-row wrap-row">
                   <div className="row-label">
                     <label htmlFor="tb-cpi-y" className="row-title">
-                      垂直感度 (Y / CPI)
+                      垂直感度 (CPI)
                     </label>
-                    <span className="row-desc">
-                      縦方向の実効 CPI{live ? "" : `（${scaleY ? `zip_y_scaler ${scaleY[0]}/${scaleY[1]}` : "等倍"}）`}
-                    </span>
                   </div>
                   <div className="slider-control">
                     <input
@@ -334,11 +300,6 @@ export function TrackballView({
             <div className="section-row">
               <div className="row-label">
                 <span className="row-title">水平・垂直の感度を個別に設定</span>
-                <span className="row-desc">
-                  {live
-                    ? "横・縦の実効 CPI を別々に調整します"
-                    : "ZMK 標準スケーラー（端数保持）で横・縦の実効 CPI を別々に調整します"}
-                </span>
               </div>
               <button
                 type="button"
@@ -355,7 +316,7 @@ export function TrackballView({
                 <span className="row-title">動き出しの速さ</span>
                 <span className="row-desc">
                   {precision
-                    ? "しばらく触れていないときのボールの動き出しを速くします。速くするほど待機中の電池の消費が増えます"
+                    ? "短くすると待機後の動き出しが速くなり、電池の消費が増えます"
                     : unavailableText}
                 </span>
               </div>
@@ -380,9 +341,7 @@ export function TrackballView({
               <div className="section-row wrap-row">
                 <div className="row-label">
                   <span className="row-title">本体の設定を既定値に戻す</span>
-                  <span className="row-desc">
-                    感度・精密モード・動き出しの速さを戻します。スライダーの変更は本体に即時反映・保存されます
-                  </span>
+                  <span className="row-desc">感度・精密モード・動き出しの速さが対象です</span>
                 </div>
                 <button
                   type="button"
@@ -406,7 +365,7 @@ export function TrackballView({
                 <span className="row-title">有効にするレイヤー</span>
                 <span className="row-desc">
                   {precision
-                    ? "選択したレイヤーが有効な間だけ、カーソルの速度を下げます（複数選択可。本体に即時反映・保存します）"
+                    ? "選んだレイヤーを使っている間、カーソルを遅くします"
                     : unavailableText}
                 </span>
               </div>
@@ -444,9 +403,8 @@ export function TrackballView({
             <div className="section-row wrap-row">
               <div className="row-label">
                 <label htmlFor="tb-precision-percent" className="row-title">
-                  速度
+                  通常に対する速度
                 </label>
-                <span className="row-desc">通常の速度に対する割合です</span>
               </div>
               <div className="slider-control">
                 <input
@@ -481,8 +439,8 @@ export function TrackballView({
           <div>
             <div className="section-row">
               <div className="row-label">
-                <span className="row-title">X / Y 軸を入れ替え (swap-xy)</span>
-                <span className="row-desc">ブレイクアウト基板を 90° 回転実装した場合に有効化</span>
+                <span className="row-title">縦と横を入れ替え</span>
+                <span className="row-desc">センサー基板を 90° 回して取り付けた場合に使います</span>
               </div>
               <button
                 type="button"
@@ -496,8 +454,7 @@ export function TrackballView({
 
             <div className="section-row">
               <div className="row-label">
-                <span className="row-title">左右を反転 (invert-x)</span>
-                <span className="row-desc">水平方向のカーソル移動を反転します</span>
+                <span className="row-title">左右を反転</span>
               </div>
               <button
                 type="button"
@@ -511,8 +468,7 @@ export function TrackballView({
 
             <div className="section-row">
               <div className="row-label">
-                <span className="row-title">上下を反転 (invert-y)</span>
-                <span className="row-desc">垂直方向のカーソル移動を反転します</span>
+                <span className="row-title">上下を反転</span>
               </div>
               <button
                 type="button"
@@ -561,11 +517,11 @@ export function TrackballView({
           <div className="tb-axis-legend">
             <div className="badge">
               <span className="status-dot accent" aria-hidden="true" />
-              上転がし → {dirLabel(upX, upY)} ({upEffCpi})
+              上に転がすと {dirLabel(upX, upY)}
             </div>
             <div className="badge">
               <span className="status-dot online" aria-hidden="true" />
-              右転がし → {dirLabel(rightX, rightY)} ({rightEffCpi})
+              右に転がすと {dirLabel(rightX, rightY)}
             </div>
           </div>
           </div>
@@ -579,7 +535,7 @@ export function TrackballView({
             <div className="section-row">
               <div className="row-label">
                 <span className="row-title">オートマウスを使う</span>
-                <span className="row-desc">{onLiveMouse ? "オン・オフは本体に即時保存します" : "ボール操作中だけ指定レイヤーを一時有効化"}</span>
+                <span className="row-desc">ボールを動かしている間だけ、選んだレイヤーに切り替えます</span>
               </div>
               <button
                 type="button"
@@ -594,8 +550,7 @@ export function TrackballView({
             {/* 無効時も高さを維持して縦方向のレイアウトシフトを防ぐ */}
             <div className={`section-row wrap-row${config.automouseEnabled ? "" : " disabled-row"}`}>
               <div className="row-label">
-                <span className="row-title">対象レイヤー / 自動解除時間</span>
-                <span className="row-desc">操作が止まってから元に戻るまでの時間 (ms)</span>
+                <span className="row-title">切り替え先と、元に戻るまでの時間 (ms)</span>
               </div>
               <div className="row-control">
                 <select
@@ -640,9 +595,7 @@ export function TrackballView({
             <div className="section-row wrap-row">
               <div className="row-label">
                 <span className="row-title">有効にするレイヤー</span>
-                <span className="row-desc">
-                  選択したレイヤーが有効な間、トラックボール操作が上下左右スクロールになります（複数選択可）
-                </span>
+                <span className="row-desc">選んだレイヤーを使っている間、ボールでスクロールします</span>
               </div>
             </div>
             <div className="layer-chip-grid" role="group" aria-label="スクロール発動レイヤー">
@@ -669,12 +622,8 @@ export function TrackballView({
             <div className="section-row wrap-row">
               <div className="row-label">
                 <label htmlFor="tb-scroll-speed" className="row-title">
-                  スクロール感度
+                  速度
                 </label>
-                <span className="row-desc">
-                  {live ? "" : "zip_scroll_scaler "}
-                  {config.scrollScaleMul}/{config.scrollScaleDiv}（標準比 ×{scrollRelSpeed}）
-                </span>
               </div>
               <div className="slider-control">
                 <input
@@ -685,14 +634,14 @@ export function TrackballView({
                   step={1}
                   value={scrollStepIdx}
                   disabled={live?.busy}
-                  aria-valuetext={`スクロール倍率 ${config.scrollScaleMul}/${config.scrollScaleDiv}`}
+                  aria-valuetext={`標準の ${scrollRelSpeed} 倍`}
                   onChange={(e) => {
                     const [mul, div] = SCROLL_SPEED_STEPS[Number(e.target.value)] ?? [1, 12];
                     updateScroll(mul, div);
                   }}
                 />
                 <output htmlFor="tb-scroll-speed" className="slider-val">
-                  {config.scrollScaleMul}/{config.scrollScaleDiv}
+                  ×{scrollRelSpeed}
                 </output>
               </div>
             </div>
@@ -700,9 +649,6 @@ export function TrackballView({
             <div className="section-row">
               <div className="row-label">
                 <span className="row-title">上下を反転</span>
-                <span className="row-desc">
-                  縦スクロール方向を逆にします（INPUT_TRANSFORM_Y_INVERT）
-                </span>
               </div>
               <button
                 type="button"
@@ -717,9 +663,6 @@ export function TrackballView({
             <div className="section-row">
               <div className="row-label">
                 <span className="row-title">左右を反転</span>
-                <span className="row-desc">
-                  横スクロール方向を逆にします（INPUT_TRANSFORM_X_INVERT）
-                </span>
               </div>
               <button
                 type="button"
@@ -734,16 +677,14 @@ export function TrackballView({
             {hostOs.available && (
               <div className="section-row">
                 <div className="row-label">
-                  <span className="row-title">macOS 時はスクロール方向を自動反転（本体ライブ設定）</span>
-                  <span className="row-desc">
-                    macOS モード接続時のみ上下左右スクロールを自動で逆にします（エンコーダーと連動・再ビルド不要）
-                  </span>
+                  <span className="row-title">macOS ではスクロールの向きを逆にする</span>
+                  <span className="row-desc">エンコーダーにも適用されます</span>
                 </div>
                 <button
                   type="button"
                   role="switch"
                   aria-checked={hostOs.macInvertScroll}
-                  aria-label="macOS 時はスクロール方向を自動反転"
+                  aria-label="macOS ではスクロールの向きを逆にする"
                   className="toggle"
                   disabled={hostOsBusy}
                   onClick={() => onSetMacInvertScroll(!hostOs.macInvertScroll)}
@@ -756,7 +697,7 @@ export function TrackballView({
 
       <section className="tb-section" aria-labelledby="tb-gesture">
         <h3 id="tb-gesture">4 方向ジェスチャ</h3>
-        <p className="row-desc">指定レイヤーでボールを上下左右に素早く弾いたときのショートカットを設定します</p>
+        <p className="row-desc">選んだレイヤーで、ボールを上下左右に素早く弾いて実行します</p>
           {config.gestures.length === 0 ? (
             <p className="row-desc" style={{ margin: 0 }}>
               m2r_right.overlay にジェスチャ定義（zip_gesture_*）が見つかりませんでした。
@@ -769,7 +710,6 @@ export function TrackballView({
                     <span className="row-title">
                       {GESTURE_TITLES[g.id] ?? g.id}
                     </span>
-                    <span className="keycap">{g.processorId}</span>
                   </div>
 
                   <div className="layer-chip-grid" role="group" aria-label={`${g.id} の発動レイヤー`}>
@@ -801,7 +741,7 @@ export function TrackballView({
 
                   <div className="gesture-params-row">
                     <label className="inline-field">
-                      <span className="row-desc">ストローク</span>
+                      <span className="row-desc">弾く距離</span>
                       <input
                         type="number"
                         className="input input-sm mono"
@@ -815,7 +755,7 @@ export function TrackballView({
                       />
                     </label>
                     <label className="inline-field">
-                      <span className="row-desc">クールダウン (ms)</span>
+                      <span className="row-desc">次の操作までの間隔 (ms)</span>
                       <input
                         type="number"
                         className="input input-sm mono"
@@ -937,15 +877,15 @@ export function TrackballView({
       <div className={`tb-save${dirty ? " dirty" : ""}`}>
           <p className="row-desc">
             {live
-              ? "軸の向きなど、感度以外の設定は保存後、「ビルド & 書込」で再ビルドすると実機へ反映されます"
-              : "保存後、「ビルド & 書込」で再ビルドすると実機へ反映されます"}
+              ? "ボールの向き・レイヤー・ジェスチャの変更は、保存して「ビルド & 書込」を行うと反映されます"
+              : "変更は、保存して「ビルド & 書込」を行うと反映されます"}
           </p>
             <button
               type="button"
               className={`btn btn-sm${dirty ? " btn-primary" : ""}`}
               onClick={onSaveConfig}
             >
-              <Save size={14} strokeWidth={1.5} /> overlay / keymap へ保存
+              <Save size={14} strokeWidth={1.5} /> ファイルに保存
             </button>
       </div>
     </div>

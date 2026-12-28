@@ -139,7 +139,7 @@ export function OsdView() {
 
           <span className={`osd-state-chip tone-${notice.stateKind}`}>
             <span className="osd-state-dot" aria-hidden="true" />
-            {isDongle ? "ドングル" : notice.selectedTransport === "usb" ? "USB" : "BLE"} · {notice.stateLabel}
+            {isDongle ? "ドングル" : notice.selectedTransport === "usb" ? "USB" : "Bluetooth"} {notice.stateLabel}
           </span>
         </div>
       </div>

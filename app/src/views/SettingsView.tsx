@@ -14,9 +14,9 @@ interface SettingsViewProps {
 }
 
 const startupOptions = [
-  ["autoStart", "ログイン時に自動起動する", "このアカウントでログインすると M2R Console が起動します。"],
-  ["startHidden", "起動時にウィンドウを非表示にする", "手動で起動した場合も非表示になります。ウィジェットやトレイ、メニューバーから開けます。"],
-  ["closeToTray", "ウィンドウを閉じた後も常駐する", "ウィンドウを閉じてもバッテリーの監視を続けます。"],
+  ["autoStart", "ログイン時に自動起動する", ""],
+  ["startHidden", "起動時にウィンドウを非表示にする", "手動で起動した場合も非表示になります。トレイやメニューバーから開けます"],
+  ["closeToTray", "ウィンドウを閉じた後も常駐する", ""],
 ] as const;
 
 export function SettingsView({
@@ -37,7 +37,7 @@ export function SettingsView({
           <div className="section-row" key={key}>
             <div className="row-label">
               <span className="row-title">{title}</span>
-              <span className="row-desc">{description}</span>
+              {description && <span className="row-desc">{description}</span>}
             </div>
             <button
               type="button"
@@ -84,11 +84,7 @@ export function SettingsView({
                 v{appVersion}
               </span>
             </span>
-            <span className="row-desc">
-              {updateInfo
-                ? updateInfo.statusMessage
-                : "GitHub Releases (orfevre-34/m2r-keyboard) から最新版を確認して上書き更新します"}
-            </span>
+            {updateInfo && <span className="row-desc">{updateInfo.statusMessage}</span>}
           </div>
           <div className="row-control">
             <button
@@ -106,7 +102,7 @@ export function SettingsView({
                 className="btn btn-sm"
                 onClick={() => onOpenReleasePage(updateInfo.releaseUrl!)}
               >
-                <ExternalLink size={14} strokeWidth={1.5} /> Release
+                <ExternalLink size={14} strokeWidth={1.5} /> リリースノートを開く
               </button>
             )}
             {updateInfo?.hasUpdate && (

@@ -1,5 +1,4 @@
-import { Bluetooth, Laptop, RefreshCw, Trash2, Usb } from "lucide-react";
-import { linkInfo } from "../components/LinkStatus";
+import { Bluetooth, RefreshCw, Trash2, Usb } from "lucide-react";
 import type {
   AppSettings,
   BatteryHistoryPoint,
@@ -26,7 +25,6 @@ interface BatteryViewProps {
   onSetBtProfileHostOs: (slot: number, os: HostOsSlotValue) => void;
   onSetUsbHostOs: (os: HostOsSlotValue) => void;
   onSetDongleHostOs: (os: HostOsSlotValue) => void;
-  onSetMacInvertScroll: (enabled: boolean) => void;
 }
 
 function barColor(pct: number | null): string {
@@ -52,7 +50,7 @@ function formatBatteryDelta(
   const diff = last.val - first.val;
   const elapsedMin = Math.max(1, Math.round((last.ts - first.ts) / 60));
   const span =
-    elapsedMin >= 60 ? `${Math.round(elapsedMin / 60)}時間前比` : `${elapsedMin}分前比`;
+    elapsedMin >= 60 ? `${Math.round(elapsedMin / 60)}時間前から` : `${elapsedMin}分前から`;
   if (diff === 0) return `${span} 変化なし`;
   return `${span} ${diff > 0 ? `+${diff}%` : `${diff}%`}`;
 }
@@ -90,9 +88,7 @@ export function BatteryView({
   onSetBtProfileHostOs,
   onSetUsbHostOs,
   onSetDongleHostOs,
-  onSetMacInvertScroll,
 }: BatteryViewProps) {
-  const link = linkInfo(status);
   const onDongle = status.linkMode === "dongle";
   const updatedStr =
     status.updatedAt > 0
@@ -101,29 +97,17 @@ export function BatteryView({
   const tb = status.transportBt;
   const ho = status.hostOs;
   const pairedCount = tb.profiles.filter((p) => p.paired).length;
-  const outputLabel =
-    tb.selectedTransport === "usb"
-      ? "USB 出力モード"
-      : tb.selectedTransport === "ble"
-      ? `Bluetooth 出力モード (BT #${tb.activeProfile})`
-      : tb.selectedTransport === "none"
-      ? "出力先未接続"
-      : "未取得";
-
   const dongleOs = ho.available && ho.dongle ? dongleOsInfo(ho.dongle) : null;
   const autoSyncRow = (
     <div className="section-row">
       <div className="row-label">
-        <span className="row-title">接続 PC の OS を自動で本体へ伝える</span>
-        <span className="row-desc">
-          ドングル接続ではこの PC の OS（Windows / macOS）を通知し、Bluetooth では未設定のスロットへ保存します
-        </span>
+        <span className="row-title">この PC の OS を自動で本体へ伝える</span>
       </div>
       <button
         type="button"
         role="switch"
         aria-checked={settings.autoSyncHostOs}
-        aria-label="接続 PC の OS を自動で本体へ伝える"
+        aria-label="この PC の OS を自動で本体へ伝える"
         className="toggle"
         onClick={() => onUpdateSettings({ autoSyncHostOs: !settings.autoSyncHostOs })}
       />
@@ -142,36 +126,11 @@ export function BatteryView({
 
   return (
     <>
-      {/* いまの接続モード */}
-      <div className="stage">
-        <div className="section-row wrap-row">
-          <div className="link-now">
-            <link.Icon size={24} strokeWidth={1.5} aria-hidden="true" />
-            <div className="row-label">
-              <span className="link-now-label">{link.label}</span>
-              <span className="row-desc">{link.detail}</span>
-            </div>
-          </div>
-          {status.dongle && (status.dongle.left || status.dongle.right) && (
-            <div className="row-control" aria-label="ドングルとの接続">
-              <span className="status-chip">
-                <span className={`status-dot${status.dongle.left ? " online" : ""}`} aria-hidden="true" />
-                左 {status.dongle.left ? "ドングル接続中" : "ドングル未接続"}
-              </span>
-              <span className="status-chip">
-                <span className={`status-dot${status.dongle.right ? " online" : ""}`} aria-hidden="true" />
-                右 {status.dongle.right ? "ドングル接続中" : "ドングル未接続"}
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
-
       <div className="stat-pair">
         {/* 左ハーフ */}
         <div className="stage">
           <div className="bat-stat-head">
-            <span className="row-title">左 · Peripheral / エンコーダ</span>
+            <span className="row-title">左</span>
             <span className="bat-stat-pct">
               {status.leftBattery !== null ? `${status.leftBattery}%` : "--"}
             </span>
@@ -186,15 +145,14 @@ export function BatteryView({
             />
           </div>
           <div className="bat-stat-meta">
-            <span className="mono">{formatBatteryDelta(history, (p) => p.left)}</span>
-            <span className="mono">更新 {updatedStr}</span>
+            <span>{formatBatteryDelta(history, (p) => p.left)}</span>
           </div>
         </div>
 
         {/* 右ハーフ */}
         <div className="stage">
           <div className="bat-stat-head">
-            <span className="row-title">右 · Central / トラックボール</span>
+            <span className="row-title">右</span>
             <span className="bat-stat-pct">
               {status.rightBattery !== null ? `${status.rightBattery}%` : "--"}
             </span>
@@ -209,8 +167,7 @@ export function BatteryView({
             />
           </div>
           <div className="bat-stat-meta">
-            <span className="mono">{formatBatteryDelta(history, (p) => p.right)}</span>
-            <span className="mono">更新 {updatedStr}</span>
+            <span>{formatBatteryDelta(history, (p) => p.right)}</span>
           </div>
         </div>
       </div>
@@ -219,25 +176,17 @@ export function BatteryView({
       <div className="stage">
         <div className="section-row wrap-row">
           <div className="row-label">
-            <span className="row-title">出力モード (USB / Bluetooth)</span>
-            <span className="row-desc">
-              {onDongle && !tb.available
-                ? "ドングル接続中は Bluetooth が止まっています"
-                : tb.available
-                ? `現在: ${outputLabel}。選んだ出力先は本体に保存され、無線がつながっていない間だけ自動で USB を使います`
-                : "出力モードと BT スロット管理を使うには最新の右ファームウェアを書き込んでください"}
-            </span>
+            <span className="row-title">キー入力の送り先</span>
+            <span className="row-desc">{tb.available
+                ? "無線がつながっていない間は、自動で USB を使います"
+                : onDongle
+                ? "Bluetooth に切り替えるか、右手側を USB でつないで「USB 接続へ」を押すと変更できます"
+                : "右手側のファームウェアが古いため変更できません。「ビルド & 書込」で更新してください"}</span>
           </div>
           <div className="row-control">
             {tb.available && (
               <>
-                {ho.available && (
-                  <span className="status-chip">
-                    <Laptop size={14} strokeWidth={1.5} />
-                    {ho.activeOs === "macos" ? "macOS" : "Windows"}
-                  </span>
-                )}
-                <div className="segment" role="group" aria-label="出力モード切替">
+                <div className="segment" role="group" aria-label="キー入力の送り先">
                   <button
                     type="button"
                     className={`segment-btn${tb.preferredTransport === "usb" ? " active" : ""}`}
@@ -252,7 +201,7 @@ export function BatteryView({
                     disabled={btBusy}
                     onClick={() => onSetOutputTransport("ble")}
                   >
-                    <Bluetooth size={14} strokeWidth={1.5} /> BLE
+                    <Bluetooth size={14} strokeWidth={1.5} /> Bluetooth
                   </button>
                 </div>
               </>
@@ -263,14 +212,11 @@ export function BatteryView({
         {ho.dongle && dongleOs && (
           <div className="section-row wrap-row">
             <div className="row-label">
-              <span className="row-title">ドングル接続時のホスト OS</span>
-              <span className="row-desc">
-                {ho.dongle.active ? "現在" : "次のドングル接続の開始時"}: {dongleOs.label}（{dongleOs.reason}
-                ）。Bluetooth スロットの OS 設定は使いません
-              </span>
+              <span className="row-title">ドングル接続時の OS</span>
+              <span className="row-desc">{ho.dongle.active ? "現在" : "次の接続時"}: {dongleOs.label}（{dongleOs.reason}）</span>
             </div>
             <div className="row-control">
-              <div className="segment" role="group" aria-label="ドングル接続時のホスト OS">
+              <div className="segment" role="group" aria-label="ドングル接続時の OS">
                 {DONGLE_OS_OPTIONS.map((o) => (
                   <button
                     key={o.value}
@@ -289,26 +235,17 @@ export function BatteryView({
         )}
         {ho.dongle && !tb.available && autoSyncRow}
 
-        {!tb.available ? (
-          <div className="notice-inline" style={{ marginTop: 10 }}>
-            {onDongle
-              ? "Bluetooth の接続先と出力の設定は、キーボードの切り替えキーで Bluetooth に戻すか、右手を USB でつないで「USB 接続へ」を押すと変更できます。"
-              : "カスタム GATT 状態サービス (7d2e0002) が見つかりません。ビルド & 書込タブから右ファームウェアを再ビルド・書き込み後、再接続すると出力モードと BT 登録スロット 0〜4 が表示されます。"}
-          </div>
-        ) : (
+        {tb.available && (
           <>
             {ho.available && (
               <>
                 <div className="section-row wrap-row">
                   <div className="row-label">
-                    <span className="row-title">USB 接続時のホスト OS</span>
-                    <span className="row-desc">
-                      USB 出力モード時に使うエンコーダー・ボールジェスチャーの OS 動作（本体 NVS へ保存）
-                    </span>
+                    <span className="row-title">USB 接続時の OS</span>
                   </div>
                   <div className="row-control">
-                    {ho.usbOs === "auto" && <span className="badge">未設定 (既定 Win)</span>}
-                    <div className="segment" role="group" aria-label="USB 接続時のホスト OS">
+                    {ho.usbOs === "auto" && <span className="row-desc">未設定（Windows として動作）</span>}
+                    <div className="segment" role="group" aria-label="USB 接続時の OS">
                       <button
                         type="button"
                         className={`segment-btn${ho.usbOs === "windows" ? " active" : ""}`}
@@ -329,36 +266,13 @@ export function BatteryView({
                   </div>
                 </div>
 
-                <div className="section-row">
-                  <div className="row-label">
-                    <span className="row-title">macOS 時はスクロール方向を自動反転</span>
-                    <span className="row-desc">
-                      macOS モード時にエンコーダーとトラックボールのスクロール向きを自動で逆にします（ナチュラルスクロール補正・即時反映）
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={ho.macInvertScroll}
-                    aria-label="macOS 時はスクロール方向を自動反転"
-                    className="toggle"
-                    disabled={btBusy}
-                    onClick={() => onSetMacInvertScroll(!ho.macInvertScroll)}
-                  />
-                </div>
-
                 {autoSyncRow}
               </>
             )}
 
             <div className="section-row wrap-row">
               <div className="row-label">
-                <span className="row-title">
-                  Bluetooth 登録スロット ({pairedCount} / {tb.profiles.length})
-                </span>
-                <span className="row-desc">
-                  Bluetooth 接続では、スロットごとの OS 設定に応じてエンコーダーやジェスチャーが自動で切り替わります
-                </span>
+                <span className="row-title">Bluetooth の接続先</span>
               </div>
               <div className="row-control">
                 <button
@@ -375,7 +289,7 @@ export function BatteryView({
                     }
                   }}
                 >
-                  <Trash2 size={14} strokeWidth={1.5} /> 全削除
+                  <Trash2 size={14} strokeWidth={1.5} /> すべて削除
                 </button>
               </div>
             </div>
@@ -390,18 +304,17 @@ export function BatteryView({
                       <span className={`keycap${slot.active ? " keycap-accent" : ""}`}>
                         BT #{slot.index}
                       </span>
-                      <span className="status-chip" style={{ height: 22, padding: "0 4px" }}>
-                        <span
-                          className={`status-dot${
-                            slot.connected ? " online" : slot.active ? " accent" : ""
-                          }`}
-                          aria-hidden="true"
-                        />
-                        {slot.connected ? "接続中" : slot.paired ? "登録済" : "空き"}
-                      </span>
-                      <span className="row-desc mono">
-                        {slot.paired ? slot.address : "未ペアリング"}
-                      </span>
+                      {slot.connected && (
+                        <span className="status-chip" style={{ height: 22, padding: "0 4px" }}>
+                          <span className="status-dot online" aria-hidden="true" />
+                          接続中
+                        </span>
+                      )}
+                      {slot.paired ? (
+                        <span className="row-desc mono">{slot.address}</span>
+                      ) : (
+                        <span className="row-desc">空き</span>
+                      )}
                     </div>
                   </div>
                   <div className="row-control">
@@ -468,23 +381,14 @@ export function BatteryView({
       <div className="stage">
         <div className="section-row wrap-row">
           <div className="row-label">
-            <span className="row-title">BLE デバイス接続状態</span>
-            <span className="row-desc mono">
-              {onDongle && !tb.available
+            <span className="row-title">Bluetooth 接続</span>
+            <span className="row-desc">{onDongle
                 ? "ドングル接続中は停止しています"
-                : status.found
-                ? `${status.deviceName} (${status.bluetoothAddress}) / 最終更新 ${updatedStr}`
-                : status.lastError ?? "未検出"}
-            </span>
+                : status.connected
+                ? `接続中（${updatedStr} 更新）`
+                : status.lastError ?? "未接続"}</span>
           </div>
           <div className="row-control">
-            <span className="status-chip">
-              <span
-                className={`status-dot${status.connected && !onDongle ? " online" : ""}`}
-                aria-hidden="true"
-              />
-              {onDongle ? "停止中" : status.connected ? "接続中" : "未接続"}
-            </span>
             <button type="button" className="btn btn-sm" onClick={onRefresh} disabled={refreshing}>
               <RefreshCw size={14} strokeWidth={1.5} /> 今すぐ更新
             </button>
@@ -493,19 +397,18 @@ export function BatteryView({
 
         <div className="section-row wrap-row">
           <div className="row-label">
-            <span className="row-title">監視対象デバイス名フィルタ</span>
-            <span className="row-desc">ペアリング済み BLE デバイスから名前一致で自動取得します</span>
+            <span className="row-title">残量を読み取るデバイス名</span>
           </div>
           <div className="row-control">
             <input
               className="input input-sm"
               style={{ width: 152 }}
-              aria-label="デバイス名フィルタ"
+              aria-label="残量を読み取るデバイス名"
               value={settings.deviceNameFilter}
               onChange={(e) => onUpdateSettings({ deviceNameFilter: e.target.value })}
             />
             <button type="button" className="btn btn-sm" onClick={onScanDevices}>
-              ペアリング一覧
+              一覧から選ぶ
             </button>
           </div>
         </div>
@@ -513,8 +416,7 @@ export function BatteryView({
         {devices.length > 0 && (
           <div className="section-row wrap-row">
             <div className="row-label">
-              <span className="row-title">検出済みペアリング BLE デバイス</span>
-              <span className="row-desc">クリックすると監視対象にセットします</span>
+              <span className="row-title">ペアリング済みのデバイス</span>
             </div>
             <div className="row-control" style={{ justifyContent: "flex-end" }}>
               {devices.map((d) => (
@@ -532,27 +434,6 @@ export function BatteryView({
           </div>
         )}
 
-        <div className="section-row wrap-row">
-          <div className="row-label">
-            <span className="row-title">
-              検出された GATT Battery Service ({status.channels.length} 系統)
-            </span>
-            <span className="row-desc">
-              ZMK の BATTERY_LEVEL_PROXY により右 (0) と左 (1) が別チャンネルで配信されます
-            </span>
-          </div>
-          <div className="row-control">
-            {status.channels.length === 0 ? (
-              <span className="row-desc">未検出</span>
-            ) : (
-              status.channels.map((ch) => (
-                <span key={ch.index} className="badge mono">
-                  #{ch.index} {ch.label}: {ch.percent}%
-                </span>
-              ))
-            )}
-          </div>
-        </div>
       </div>
     </>
   );

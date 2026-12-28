@@ -83,44 +83,13 @@ export function FirmwareView({
   return (
     <>
       <WirelessUpdate update={wirelessUpdate} status={status} artifacts={artifacts} busy={building || flashing} onBusy={onBusy} />
-      <div className="stage stage-col">
-        <div className="section-row">
-          <div className="row-label">
-            <span className="row-title">USB シリアル DFU</span>
-            <span className="row-desc">
-              USB ストレージを使えない PC 向けです。USB でつなぎ、XIAO のリセットを 2 回押してから検索してください。
-              uv が必要です。左右は自動で判別されません。
-            </span>
-          </div>
-          <div className="row-control">
-            <button type="button" className="btn btn-sm" disabled={scanning || flashing} onClick={scan}>
-              {scanning ? "検索中…" : "更新先を検索"}
-            </button>
-          </div>
-        </div>
-        <div role="status">{message}</div>
-        {targets.map(target => <div className="section-row" key={target}>
-          <span className="mono">{target}</span>
-          <div className="row-control">
-            {["left", "right"].map(side => {
-              const file = "m2r_" + side + ".uf2";
-              return <button key={side} type="button" className="btn btn-sm btn-primary"
-                disabled={building || flashing || !artifacts.some(a => a.name === file)}
-                onClick={() => requestFlash(file, target, true)}>
-                {side === "left" ? "左" : "右"}を書き込む
-              </button>;
-            })}
-          </div>
-        </div>)}
-      </div>
       <div className="two-col">
         {/* ビルド操作 */}
         <div className="stage stage-col">
           <div>
             <div className="section-row">
               <div className="row-label">
-                <span className="row-title">ZMK Studio リアルタイム編集を有効化</span>
-                <span className="row-desc">右側へ CONFIG_ZMK_STUDIO=y を組み込みます</span>
+                <span className="row-title">ZMK Studio での編集を有効にする</span>
               </div>
               <button
                 type="button"
@@ -134,8 +103,8 @@ export function FirmwareView({
 
             <div className="section-row">
               <div className="row-label">
-                <span className="row-title">ディープスリープ (CONFIG_ZMK_SLEEP)</span>
-                <span className="row-desc">待機電流を抑えるため通常は ON を推奨</span>
+                <span className="row-title">ディープスリープ</span>
+                <span className="row-desc">オフにすると待機中の電池の消費が増えます</span>
               </div>
               <button
                 type="button"
@@ -150,13 +119,8 @@ export function FirmwareView({
             <div className="section-row wrap-row">
               <div className="row-label">
                 <label htmlFor="zmk-path" className="row-title">
-                  zmk-config パス
+                  zmk-config の場所
                 </label>
-                <span className="row-desc">
-                  {typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent)
-                    ? "既定: ~/Library/Application Support/m2r-console/zmk-config（iCloud / Dropbox 等で別 PC 同期可）"
-                    : "既定: %APPDATA%\\m2r-console\\zmk-config（OneDrive 等で別 PC 同期可）"}
-                </span>
               </div>
               <div className="inline-field" style={{ flex: "1 1 220px", maxWidth: 260 }}>
                 <FolderOpen size={14} strokeWidth={1.5} style={{ color: "var(--ink-muted)", flexShrink: 0 }} />
@@ -170,16 +134,15 @@ export function FirmwareView({
             </div>
           </div>
 
-          <div className="row-desc">左右とも、Bluetooth と 2.4GHz ドングルの両方に対応したファームウェアを作ります。</div>
           <div className="stage-footer-actions" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
             <div className="row-control">
               <button
                 type="button"
-                className="btn btn-sm btn-primary"
+                className={`btn btn-sm${dirty ? "" : " btn-primary"}`}
                 disabled={building || flashing}
                 onClick={() => onBuild(["m2r_left", "m2r_right"])}
               >
-                <Hammer size={14} strokeWidth={1.5} /> 左右ビルド
+                <Hammer size={14} strokeWidth={1.5} /> 左右をビルド
               </button>
               <button
                 type="button"
@@ -203,13 +166,13 @@ export function FirmwareView({
                 disabled={building || flashing}
                 onClick={() => onBuild(["settings_reset"])}
               >
-                初期化 UF2
+                設定初期化用
               </button>
             </div>
 
             {dirty && (
               <button type="button" className="btn btn-sm btn-primary" onClick={onSaveConfig}>
-                <Save size={14} strokeWidth={1.5} /> 設定を保存
+                <Save size={14} strokeWidth={1.5} /> ファイルに保存
               </button>
             )}
           </div>
@@ -220,7 +183,7 @@ export function FirmwareView({
           <div className="section-row">
             <div className="row-label">
               <span className="row-title">USB で書き込む (UF2)</span>
-              <span className="row-desc">初回と、無線で更新できないときの復旧に使います。リセット 2 回押しで認識された XIAO-BOOT へ転送</span>
+              <span className="row-desc">XIAO のリセットを 2 回押してから再検出してください</span>
             </div>
             <button type="button" className="btn btn-sm" onClick={onRefreshDrives}>
               <RefreshCw size={14} strokeWidth={1.5} /> 再検出
@@ -230,7 +193,7 @@ export function FirmwareView({
           {drives.length === 0 ? (
             <div className="notice-inline">
               <Usb size={14} strokeWidth={1.5} style={{ flexShrink: 0 }} />
-              <span>ブートローダードライブ未検出（XIAO のリセットを 2 回押してください）</span>
+              <span>書き込み先が見つかりません</span>
             </div>
           ) : (
             drives.map((d) => (
@@ -243,7 +206,6 @@ export function FirmwareView({
                   padding: 10,
                   borderRadius: 8,
                   background: "var(--surface-subtle)",
-                  border: "1px solid var(--border)",
                 }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -259,7 +221,7 @@ export function FirmwareView({
                       <button
                         key={a.name}
                         type="button"
-                        className="btn btn-sm btn-primary"
+                        className="btn btn-sm"
                         disabled={flashing}
                         onClick={() => requestFlash(a.name, d.driveRoot)}
                       >
@@ -271,38 +233,53 @@ export function FirmwareView({
             ))
           )}
 
-          <div className="artifact-list">
-            <span className="row-desc">out/ の生成済み UF2 ({artifacts.length})</span>
-            {artifacts.slice(0, 5).map((a) => (
-              <div key={a.name} className="artifact-row">
-                <span className="mono">{a.name}</span>
-                <span className="mono">{Math.round(a.sizeBytes / 1024)} KB</span>
-              </div>
-            ))}
-          </div>
         </div>
       </div>
 
-      {/* ビルドログ出力 */}
       <div className="stage stage-col">
+        <div className="section-row">
+          <div className="row-label">
+            <span className="row-title">USB シリアルで書き込む (DFU)</span>
+            <span className="row-desc">
+              USB ストレージを使えない PC 向けです。XIAO のリセットを 2 回押してから検索してください。uv が必要です
+            </span>
+            <span className="row-desc" role="status">{message}</span>
+          </div>
+          <div className="row-control">
+            <button type="button" className="btn btn-sm" disabled={scanning || flashing} onClick={scan}>
+              {scanning ? "検索中…" : "更新先を検索"}
+            </button>
+          </div>
+        </div>
+        {targets.map(target => <div className="section-row" key={target}>
+          <span className="mono">{target}</span>
+          <div className="row-control">
+            {["left", "right"].map(side => {
+              const file = "m2r_" + side + ".uf2";
+              return <button key={side} type="button" className="btn btn-sm"
+                disabled={building || flashing || !artifacts.some(a => a.name === file)}
+                onClick={() => requestFlash(file, target, true)}>
+                {side === "left" ? "左" : "右"}を書き込む
+              </button>;
+            })}
+          </div>
+        </div>)}
+      </div>
+
+      {/* ビルドログ出力 */}
+      {(building || buildLogs.length > 0) && <div className="stage stage-col">
         <div className="log-header">
           <span className="row-title">ビルドログ</span>
-          {building ? (
-            <span className="badge badge-accent">Docker ビルド実行中</span>
-          ) : (
-            <span className="row-desc">待機中</span>
-          )}
+          {building && <span className="row-desc">ビルド中</span>}
         </div>
         <div className="log-box" role="log" aria-live="polite">
-          {buildLogs.length === 0
-            ? "ビルドを開始すると Docker / west の出力がここにリアルタイム表示されます。"
-            : buildLogs.map((l, i) => (
-                <div key={i} style={{ color: l.isError ? "#fca5a5" : undefined }}>
-                  {l.line}
-                </div>
-              ))}
+          {buildLogs.map((l, i) => (
+            <div key={i} style={{ color: l.isError ? "#fca5a5" : undefined }}>
+              {l.line}
+            </div>
+          ))}
         </div>
-      </div>
+      </div>}
 
       {/* ネイティブ <dialog> による書き込み確認モーダル */}
       <dialog

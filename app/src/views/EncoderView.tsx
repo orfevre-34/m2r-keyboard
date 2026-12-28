@@ -2,11 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
-  ArrowUpDown,
   Download,
   Keyboard,
-  Laptop,
-  Radio,
   RotateCcw,
   Save,
 } from "lucide-react";
@@ -162,28 +159,15 @@ export function EncoderView({
     scheduleSpeedPush(nextNormal, nextFast);
   };
 
-  const liveLayerInfo = liveState?.layers[layer?.studioId ?? safeIdx];
-  const hasLiveOverride = liveLayerInfo !== undefined && liveLayerInfo.mode !== 0;
-
   return (
     <div className="stage-col" style={{ gap: 16 }}>
       {/* 上部ツールバー: ライブ制御ステータス & 保存アクション */}
       <div className="km-toolbar">
         <div className="row-control" style={{ gap: 8 }}>
-          {liveAvailable ? (
+          {liveAvailable && (
             <>
-              <span className="status-chip">
-                <span className="status-dot online" aria-hidden="true" />
-                ライブ有効
-              </span>
-              {hostOs.available && (
-                <span className="status-chip">
-                  <Laptop size={14} strokeWidth={1.5} />
-                  {activeOs === "macos" ? "macOS" : "Windows"}
-                </span>
-              )}
               {liveState?.dirty && (
-                <span className="badge badge-warn">本体未保存 (RAM)</span>
+                <span className="badge badge-warn">本体に未保存</span>
               )}
               <label className="enc-live-toggle">
                 <input
@@ -194,11 +178,6 @@ export function EncoderView({
                 <span>操作時に即反映</span>
               </label>
             </>
-          ) : (
-            <span className="status-chip">
-              <Radio size={14} strokeWidth={1.5} />
-              オフライン編集
-            </span>
           )}
         </div>
 
@@ -239,7 +218,7 @@ export function EncoderView({
             className={`btn btn-sm${dirty && !liveAvailable ? " btn-primary" : ""}`}
             onClick={onSaveConfig}
           >
-            <Save size={14} strokeWidth={1.5} /> keymap へ保存
+            <Save size={14} strokeWidth={1.5} /> ファイルに保存
           </button>
         </div>
       </div>
@@ -247,7 +226,7 @@ export function EncoderView({
       {!liveAvailable && (
         <div className="notice-inline" style={{ justifyContent: "space-between" }}>
           <span>
-            {unavailable.text}ここでの編集は m2r.keymap へ保存できます。
+            {unavailable.text}編集内容はファイルに保存できます。
           </span>
           {unavailable.outdated && (
             <button type="button" className="btn btn-sm" onClick={onJumpToFirmware}>
@@ -262,19 +241,13 @@ export function EncoderView({
         {/* 左: 全レイヤー一覧 */}
         <div className="stage stage-col">
           <div className="row-label" style={{ flex: "none" }}>
-            <span className="row-title">レイヤー別・ホイール動作 (CKW12)</span>
-            <span className="row-desc">
-              各レイヤーで左の水平エンコーダーホイールを上下に転がしたときの動作を設定します
-            </span>
+            <span className="row-title">レイヤーごとの回転の動作</span>
           </div>
 
           <div className="enc-layer-table" role="listbox" aria-label="レイヤー別エンコーダー設定">
             {layers.map((l, idx) => {
               const lp = parseSensorBinding(l.sensorBindings);
-              const ld = describeSensorBinding(l.sensorBindings, activeOs);
               const isSelected = idx === safeIdx;
-              const rowLive = liveState?.layers[l.studioId ?? idx];
-              const isLiveOverridden = rowLive !== undefined && rowLive.mode !== 0;
 
               return (
                 <div
@@ -296,16 +269,6 @@ export function EncoderView({
                     <div className="enc-layer-text">
                       <span className="enc-layer-title">
                         <span>{l.displayName}</span>
-                        {isLiveOverridden && (
-                          <span
-                            className="status-dot online"
-                            title="本体ライブ上書き中"
-                            aria-label="本体ライブ上書き中"
-                          />
-                        )}
-                      </span>
-                      <span className="enc-layer-sub">
-                        ↑ {ld.cwLabel} / ↓ {ld.ccwLabel}
                       </span>
                     </div>
                   </div>
@@ -329,20 +292,6 @@ export function EncoderView({
                         </option>
                       ))}
                     </select>
-                    <button
-                      type="button"
-                      className={`btn btn-sm btn-icon${lp.invert ? " btn-accent" : ""}`}
-                      disabled={lp.mode === 12}
-                      title="上下方向を反転 (↑ ↔ ↓)"
-                      aria-label={`Layer ${idx} の回転方向を反転`}
-                      aria-pressed={lp.invert}
-                      onClick={() => {
-                        setSelectedLayer(idx);
-                        handleToggleInvert(idx);
-                      }}
-                    >
-                      <ArrowUpDown size={14} strokeWidth={1.5} />
-                    </button>
                   </div>
                 </div>
               );
@@ -358,14 +307,10 @@ export function EncoderView({
                 <span className="row-title">
                   Layer {safeIdx}: {layer.displayName}
                 </span>
-                <span className="row-desc">{modeDef?.desc ?? "カスタム ZMK バインディング"}</span>
-              </div>
-              {hasLiveOverride && (
-                <span className="status-chip" style={{ height: 24 }}>
-                  <span className="status-dot online" aria-hidden="true" />
-                  ライブ反映中
+                <span className="row-desc">{modeDef?.desc ?? "カスタムの ZMK の式"}
+                  {parsed.mode === 3 && safeIdx === 0 && "。Base では回転を止めて 1.2 秒後に確定します"}
                 </span>
-              )}
+              </div>
             </div>
 
             {/* CKW12 水平ロータリーホイール SVG プレビュー（1U ハウジング + 縦ローラー + プッシュ） */}
@@ -480,33 +425,11 @@ export function EncoderView({
               </div>
             </div>
 
-            {/* ウィンドウスイッチャー専用ガイド */}
-            {parsed.mode === 3 && (
-              <div className="enc-switcher-guide">
-                <span className="row-title">
-                  {activeOs === "macos"
-                    ? "Cmd 保持型アプリスイッチャー動作（macOS モード）"
-                    : "Alt 保持型ウィンドウスイッチャー動作（Windows / macOS 自動切替）"}
-                </span>
-                <p className="row-desc" style={{ margin: 0 }}>
-                  Layer {safeIdx}（{layer.displayName}）を押したままホイールを上下に回すと、Windows
-                  では <strong>Alt</strong>、macOS では <strong>Cmd</strong>{" "}
-                  を押下状態に保ったまま <strong>Tab / Shift+Tab</strong>{" "}
-                  でウィンドウを巡回し、レイヤーキーを離した瞬間に確定します。ホイールを回さずに記号キーだけ打った場合は修飾キーは押されません。
-                  {safeIdx === 0 &&
-                    "（Base レイヤー設定時は回転停止 1.2 秒後に自動で解放します）"}
-                </p>
-              </div>
-            )}
-
             {/* 方向反転トグル */}
             {parsed.mode !== 12 && (
               <div className="section-row">
                 <div className="row-label">
-                  <span className="row-title">回転方向を反転（上 ↔ 下）</span>
-                  <span className="row-desc">
-                    上回し（奥へ）と下回し（手前へ）の割り当てを入れ替えます
-                  </span>
+                  <span className="row-title">回転方向を反転</span>
                 </div>
                 <button
                   type="button"
@@ -586,10 +509,7 @@ export function EncoderView({
             {/* 生 ZMK sensor-bindings 式 */}
             <div className="section-row stack-row">
               <label htmlFor="enc-raw-binding" className="row-label">
-                <span className="row-title">ZMK sensor-bindings 式</span>
-                <span className="row-desc">
-                  m2r.keymap の Layer {safeIdx} に書き込まれる式（直接編集可）
-                </span>
+                <span className="row-title">ZMK の式 (sensor-bindings)</span>
               </label>
               <input
                 id="enc-raw-binding"
@@ -611,9 +531,6 @@ export function EncoderView({
               <label htmlFor="enc-view-scroll-normal" className="row-title">
                 通常スクロール速度
               </label>
-              <span className="row-desc">
-                通常スクロール時の 1 ノッチ移動量（ZMK_POINTING_DEFAULT_SCRL_VAL）
-              </span>
             </div>
             <div className="slider-control">
               <input
@@ -637,10 +554,6 @@ export function EncoderView({
               <label htmlFor="enc-view-scroll-fast" className="row-title">
                 高速スクロール速度
               </label>
-              <span className="row-desc">
-                高速スクロール時の移動量（通常比 ×
-                {(encoder.scrollFast / Math.max(1, encoder.scrollNormal)).toFixed(1)}）
-              </span>
             </div>
             <div className="slider-control">
               <input
@@ -663,16 +576,14 @@ export function EncoderView({
         {hostOs.available && (
           <div className="section-row" style={{ marginTop: 14, paddingBottom: 0, borderBottom: "none" }}>
             <div className="row-label">
-              <span className="row-title">macOS 時はスクロール方向を自動反転（本体ライブ設定）</span>
-              <span className="row-desc">
-                macOS 接続時のみエンコーダーとトラックボール両方のスクロール方向を自動で逆にします
-              </span>
+              <span className="row-title">macOS ではスクロールの向きを逆にする</span>
+              <span className="row-desc">トラックボールにも適用されます</span>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={hostOs.macInvertScroll}
-              aria-label="macOS 時はスクロール方向を自動反転"
+              aria-label="macOS ではスクロールの向きを逆にする"
               className="toggle"
               disabled={hostOsBusy}
               onClick={() => onSetMacInvertScroll(!hostOs.macInvertScroll)}

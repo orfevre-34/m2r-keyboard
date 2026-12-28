@@ -8,8 +8,8 @@ interface HoldTimingProps {
 
 const defaults = { modMs: 160, layerMs: 200, preferHold: false };
 const ranges = [
-  ["modMs", "Ctrl / Shift", "&mt"],
-  ["layerMs", "レイヤー", "&lt"],
+  ["modMs", "Ctrl / Shift"],
+  ["layerMs", "レイヤー"],
 ] as const;
 
 function CtrlTest({ disabled }: { disabled: boolean }) {
@@ -34,7 +34,7 @@ function CtrlTest({ disabled }: { disabled: boolean }) {
     <div className="section-row wrap-row">
       <div className="row-label">
         <span className="row-title">Ctrl+C テスト</span>
-        <span className="row-desc">テスト欄を選び、A（Ctrl）を押しながら C を押してください。</span>
+        <span className="row-desc">テスト欄を選び、A（Ctrl）を押しながら C を押してください</span>
       </div>
       <button
         type="button"
@@ -78,20 +78,18 @@ export function HoldTiming({ value, busy, onApply }: HoldTimingProps) {
       <div className="section-row wrap-row">
         <div className="row-label">
           <span className="row-title">長押し判定</span>
-          <span className="row-desc">
-            {available
-              ? "時間を短くすると、長押しが早く確定します。"
-              : "キーボードの接続を確認し、対応ファームウェアに更新してください。"}
-          </span>
+          {!available && (
+            <span className="row-desc">キーボードの接続を確認し、対応ファームウェアに更新してください</span>
+          )}
         </div>
         <button type="button" className="btn btn-sm" disabled={disabled} onClick={() => setDraft(defaults)}>
           初期値に戻す
         </button>
       </div>
-      {ranges.map(([key, title, behavior]) => (
+      {ranges.map(([key, title]) => (
         <div className="section-row wrap-row" key={key}>
           <label className="row-title" htmlFor={`hold-${key}`}>
-            {title} <span className="row-desc mono">{behavior}</span>
+            {title}
           </label>
           <div className="slider-control">
             <input
@@ -113,7 +111,7 @@ export function HoldTiming({ value, busy, onApply }: HoldTimingProps) {
         <div className="row-label">
           <span className="row-title" id="hold-priority">同時押しで修飾キーを優先</span>
           <span className="row-desc" id="hold-priority-desc">
-            Ctrl+C が「ac」になるときはオンにします。A を押したまま C を押すとすぐ Ctrl+C になります。Shift などにも適用され、速い文字入力が同時押しになることがあります。
+            Ctrl+C が「ac」になるときに使います。Shift などにも適用され、速く打つと文字が同時押しになることがあります
           </span>
         </div>
         <button
@@ -129,15 +127,15 @@ export function HoldTiming({ value, busy, onApply }: HoldTimingProps) {
       </div>
       <div className="section-row wrap-row">
         <div className="row-label">
-          {value?.dirty && <span className="row-title">本体で試用中・未保存</span>}
-          <span className="row-desc">「試す」で一時的に反映します。再起動後も使うには「本体に保存」を押してください。</span>
+          {value?.dirty && <span className="row-title">本体に未保存</span>}
+          <span className="row-desc">「試す」の変更は、キーボードを再起動すると元に戻ります</span>
           {available && failed && <span role="alert" className="row-desc">設定を反映できませんでした。</span>}
         </div>
         <div className="row-control">
           <button type="button" className="btn btn-sm" disabled={disabled} onClick={() => apply(false)}>
             試す
           </button>
-          <button type="button" className="btn btn-sm btn-accent" disabled={disabled} onClick={() => apply(true)}>
+          <button type="button" className="btn btn-sm btn-primary" disabled={disabled} onClick={() => apply(true)}>
             本体に保存
           </button>
         </div>

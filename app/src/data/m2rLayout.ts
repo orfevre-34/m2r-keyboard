@@ -1488,7 +1488,7 @@ export const ENCODER_MODE_DEFS: EncoderModeDef[] = [
     id: 3,
     label: "ウィンドウスイッチャー (Alt/Cmd+Tab)",
     shortLabel: "ウィンドウスイッチャー",
-    desc: "レイヤー保持中は Win=Alt / Mac=Cmd を押し続け、回転で Tab / Shift+Tab 巡回、離して確定",
+    desc: "レイヤーキーを押したまま回してウィンドウを選び、キーを離すと確定します",
     cwLabel: "次のウィンドウ (Tab)",
     ccwLabel: "前のウィンドウ (⇧Tab)",
     normalCode: "&win_switcher",

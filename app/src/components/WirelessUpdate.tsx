@@ -138,19 +138,17 @@ export function WirelessUpdate({ update, status, artifacts, busy, onBusy }: {
       ? "キーボードは Bluetooth で動いています。2.4GHz で更新するには、接続をドングルに切り替えてください（BT レイヤーの J でも切り替わります）。"
       : !dongle.right || !dongle.left
         ? `${!dongle.right ? "右" : "左"}がドングルにつながっていません。キーを押して接続を確かめてください。`
-        : "左右ともドングルにつながっています。更新中もキーとカーソルを使えます。";
+        : null;
 
   return (
     <div className="stage stage-col">
       <div className="section-row">
         <div className="row-label">
           <span className="row-title">無線で更新</span>
-          <span className="row-desc">
-            ふだんは 2.4GHz、使えないときは Bluetooth で更新します。対応前のファームウェアからは、USB で 1 回書き込んでください。
-          </span>
+          <span className="row-desc">初めて使う前に、USB で 1 回書き込んでください</span>
         </div>
       </div>
-      <div className="notice-inline">
+      {guide && <div className="notice-inline">
         <RadioReceiver size={14} strokeWidth={1.5} style={{ flexShrink: 0 }} />
         <span>{guide}</span>
         {dongle && !dongle.right && status.connected && (
@@ -158,7 +156,7 @@ export function WirelessUpdate({ update, status, artifacts, busy, onBusy }: {
             {switching ? "切り替え中…" : "ドングルへ切り替える"}
           </button>
         )}
-      </div>
+      </div>}
       {(["left", "right"] as const).map(side => {
         const name = `m2r_${side}.uf2`;
         const file = files[side];
@@ -180,7 +178,7 @@ export function WirelessUpdate({ update, status, artifacts, busy, onBusy }: {
                     e.target.value = "";
                   }} />
               </label>
-              <button type="button" className="btn btn-sm btn-primary"
+              <button type="button" className="btn btn-sm"
                 disabled={blocked || !ready || !dongle?.[side]}
                 onClick={() => start(side, "rf")}>
                 <RadioReceiver size={14} strokeWidth={1.5} /> 2.4GHz で更新

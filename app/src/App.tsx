@@ -152,44 +152,33 @@ function batFillColor(pct: number | null): string {
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent);
 
-const TAB_META: Record<NavTab, { title: string; sub: string }> = {
+const TAB_META: Record<NavTab, { title: string }> = {
   keymap: {
     title: "キーマップ",
-    sub: "43 キー配列・ZMK Studio ライブ反映と zmk-config 同期",
   },
   macro: {
     title: "マクロ",
-    sub: "定型文字列と連続ショートカットの作成・管理",
   },
   battery: {
     title: "バッテリー & 接続",
-    sub: "左右バッテリー残量・出力切替と Bluetooth スロット管理",
   },
   trackball: {
     title: "トラックボール",
-    sub: "カーソル・スクロール・4 方向ジェスチャの動作",
   },
   encoder: {
-    title: "ロータリーエンコーダー",
-    sub: "CKW12 水平ホイールのレイヤー別動作と ライブ制御",
+    title: "エンコーダー",
   },
   led: {
     title: "LED インジケータ",
-    sub: "XIAO nRF52840 起動時バッテリー LED カラー設定",
   },
   widget: {
-    title: IS_MAC ? "メニューバー" : "タスクバーウィジェット",
-    sub: IS_MAC
-      ? "メニューバーの表示スタイル"
-      : "タスクバーの表示スタイルと位置",
+    title: IS_MAC ? "メニューバー" : "タスクバー",
   },
   settings: {
     title: "一般設定",
-    sub: "起動と常駐・テーマ・アプリの更新",
   },
   firmware: {
     title: "ビルド & 書込",
-    sub: "ファームウェアのビルド・UF2 書込",
   },
 };
 
@@ -1326,7 +1315,6 @@ export function App() {
         <header className="topbar">
           <div className="topbar-left">
             <h2 className="page-title">{meta.title}</h2>
-            <p className="page-sub">{meta.sub}</p>
           </div>
           <div className="topbar-actions">
             {(dirty || studioDirty) && (
@@ -1356,7 +1344,7 @@ export function App() {
               disabled={studioBusy || studioDirty || flashing || btBusy}
               title={usbLive ? "ライブ更新をドングルまたは Bluetooth 接続に戻します" : "右手側を USB で接続してライブ更新します"}>
               {usbLive ? <Bluetooth size={14} /> : <Usb size={14} />}
-              {usbLive ? (status.dongle?.right ? "ドングル接続へ" : "BLE 接続へ") : "USB 接続へ"}
+              {usbLive ? (status.dongle?.right ? "ドングル接続へ" : "Bluetooth 接続へ") : "USB 接続へ"}
             </button>
             {status.connected && status.gameMode && (
               <span className="badge badge-accent" title="左エンコーダーを素早く2回押すと通常モードに戻ります">ゲームモード</span>
@@ -1471,7 +1459,6 @@ export function App() {
               onSetBtProfileHostOs={handleSetBtProfileHostOs}
               onSetUsbHostOs={handleSetUsbHostOs}
               onSetDongleHostOs={handleSetDongleHostOs}
-              onSetMacInvertScroll={handleSetMacInvertScroll}
             />
           )}
 
