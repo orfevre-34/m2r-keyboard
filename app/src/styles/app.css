@@ -88,7 +88,51 @@
   --dur-med: 180ms;
 
   accent-color: var(--accent);
-  scrollbar-color: light-dark(rgba(20, 20, 22, 0.22), rgba(237, 237, 237, 0.2)) transparent;
+
+  /* スクロールバーが占める幅。macOS は OS のスクロールバーを使うので 0 */
+  --scrollbar-size: 0px;
+}
+
+/* ---------- スクロールバー (macOS 以外) ----------
+   ふだんは細く薄く、つまみに乗せると太く濃くする。
+   scrollbar-color を指定すると ::-webkit-scrollbar が無視されるので、併用しない。
+   セレクターの前に :root:not(...) を付けると、つまみの :hover が適用されない (Chromium)。
+   そのため macOS (WebKit) は、WebKit だけが対応する書体の指定で見分ける。 */
+@supports not (font: -apple-system-body) {
+  :root {
+    --scrollbar-size: 12px;
+  }
+
+  ::-webkit-scrollbar {
+    width: var(--scrollbar-size);
+    height: var(--scrollbar-size);
+  }
+
+  ::-webkit-scrollbar-button {
+    display: none;
+  }
+
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-track {
+    margin: 4px 0;
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    min-height: 40px;
+    border: 4px solid transparent;
+    border-radius: 999px;
+    background: light-dark(rgba(20, 20, 22, 0.2), rgba(237, 237, 237, 0.2)) content-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover,
+  ::-webkit-scrollbar-thumb:active {
+    border-width: 2px;
+    background-color: light-dark(rgba(20, 20, 22, 0.45), rgba(237, 237, 237, 0.45));
+  }
 }
 
 html,
@@ -463,7 +507,6 @@ input[type="number"]::-webkit-inner-spin-button {
   background: var(--canvas);
   border-top: 1px solid var(--border);
   border-left: 1px solid var(--border);
-  border-top-left-radius: var(--radius-lg);
 }
 
 .topbar {
@@ -506,7 +549,8 @@ input[type="number"]::-webkit-inner-spin-button {
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  padding: 12px 24px 24px;
+  /* スクロールバーの幅を含めて、左右の余白を 24px にそろえる */
+  padding: 12px calc(24px - var(--scrollbar-size)) 24px 24px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -1589,8 +1633,8 @@ button.status-chip:hover {
 .tb-save.dirty {
   position: sticky;
   bottom: -24px;
-  margin: 0 -24px -24px;
-  padding: 12px 24px;
+  margin: 0 calc(var(--scrollbar-size) - 24px) -24px -24px;
+  padding: 12px calc(24px - var(--scrollbar-size)) 12px 24px;
   background: var(--canvas);
   border-top: 1px solid var(--border);
 }
@@ -1855,6 +1899,7 @@ button.status-chip:hover {
 }
 
 .log-box {
+  color-scheme: dark;
   background: light-dark(#141416, #0d0d0f);
   color: #d4d4d8;
   font-family: var(--font-mono);
