@@ -1,4 +1,6 @@
-/* M2R Console — Graphite & Cobalt Hardware Console Design System (4px grid) */
+/* M2R Console のスタイル (4px グリッド)
+   面は 3 段: 外枠 (--sidebar-bg、Windows のタイトルバーと同色) → シート (--canvas) → まとまり (--panel)。
+   面の区別は塗りで行い、枠線は入力欄とボタンだけに使う。 */
 
 :root {
   color-scheme: light dark;
@@ -11,27 +13,29 @@
   }
 
   /* グラファイト・ニュートラルランプ（ライト既定・ダーク対応） */
-  --sidebar-bg: light-dark(#f3f3f5, #0f0f10);
-  --canvas: light-dark(#f7f7f8, #141415);
-  --surface: light-dark(#ffffff, #19191b);
-  --surface-raised: light-dark(#ffffff, #232325);
-  --surface-subtle: light-dark(#f1f1f3, #1e1e21);
-  --surface-hover: light-dark(#e8e8ec, #28282c);
+  --sidebar-bg: light-dark(#f3f3f3, #202020);
+  --canvas: light-dark(#ffffff, #18181a);
+  --panel: light-dark(#f5f5f7, #222225);
+  --keycap: light-dark(#f1f1f4, #2a2a2e);
+  --keycap-hover: light-dark(#e6e6eb, #36363b);
+  --surface: light-dark(#ffffff, #2c2c30);
+  --surface-raised: light-dark(#ffffff, #3a3a3f);
+  --surface-subtle: light-dark(rgba(20, 20, 30, 0.05), rgba(237, 237, 245, 0.07));
+  --surface-hover: light-dark(rgba(20, 20, 30, 0.08), rgba(237, 237, 245, 0.11));
 
   /* 3段階テキストロール */
   --ink: light-dark(#141416, #ededed);
-  --ink-secondary: light-dark(#52525b, #a1a1a6);
-  --ink-muted: light-dark(#71717a, #85858b);
+  --ink-secondary: light-dark(#4a4a52, #b4b4ba);
+  --ink-muted: light-dark(#686870, #96969d);
 
   /* ヘアライン境界（テキスト色 8% / 16%） */
   --border: light-dark(rgba(20, 20, 22, 0.08), rgba(237, 237, 237, 0.08));
   --border-strong: light-dark(rgba(20, 20, 22, 0.16), rgba(237, 237, 237, 0.16));
-  --top-highlight: light-dark(rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0.08));
 
   /* 1点アクセント：落ち着いたコバルト／インク青 */
-  --accent: light-dark(#2c5cc5, #6b9eff);
-  --accent-hover: light-dark(#234aa3, #85b0ff);
-  --accent-soft: light-dark(rgba(44, 92, 197, 0.09), rgba(107, 158, 255, 0.13));
+  --accent: light-dark(#2558d9, #79a6ff);
+  --accent-hover: light-dark(#1d48b8, #94b8ff);
+  --accent-soft: light-dark(#e6edfd, #293652);
   --accent-border: light-dark(rgba(44, 92, 197, 0.28), rgba(107, 158, 255, 0.34));
   --accent-ink: light-dark(#ffffff, #0f1420);
 
@@ -46,28 +50,20 @@
   --status-red: light-dark(#dc2626, #e5484d);
 
   /* 奥行き（ライトは極薄ニュートラル影、ダークは段差とヘアライン中心） */
-  --shadow-xs: light-dark(0 1px 2px rgba(20, 20, 22, 0.05), none);
-  --shadow-key: light-dark(
-    0 2px 0 rgba(20, 20, 22, 0.12),
-    0 2px 0 rgba(0, 0, 0, 0.55)
-  );
-  --shadow-key-pressed: light-dark(
-    0 0 0 rgba(20, 20, 22, 0.12),
-    0 0 0 rgba(0, 0, 0, 0.55)
-  );
-  --shadow-modal: light-dark(
-    0 12px 32px rgba(20, 20, 22, 0.12),
-    0 16px 40px rgba(0, 0, 0, 0.55)
-  );
+  --shadow-xs: 0 1px 2px light-dark(rgba(20, 20, 22, 0.1), rgba(0, 0, 0, 0.3));
+  --shadow-modal: 0 16px 40px light-dark(rgba(20, 20, 22, 0.16), rgba(0, 0, 0, 0.55));
 
-  --font-sans: "Segoe UI Variable Text", "Inter", "Yu Gothic UI", system-ui, -apple-system, sans-serif;
-  --font-mono: "Cascadia Mono", "JetBrains Mono", ui-monospace, Consolas, monospace;
+  /* 和文は字形とウェイトがそろう Noto Sans JP (Windows 11 に同梱) を優先し、無ければ游ゴシック UI を使う */
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", -apple-system, "Hiragino Sans", "Noto Sans JP",
+    "Yu Gothic UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "JetBrains Mono", ui-monospace, Consolas, "Hiragino Sans", "Noto Sans JP",
+    monospace;
 
   /* 入れ子角丸スケール */
   --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  --radius-sm: 7px;
+  --radius-md: 9px;
+  --radius-lg: 14px;
   --radius-xl: 16px;
 
   /* 統一モーション曲線・デュレーション */
@@ -89,8 +85,10 @@ body,
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.5;
+  /* 文字はグレースケールで描く。Windows 側の指定は tauri.conf.json の additionalBrowserArgs (--disable-lcd-text) */
   -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
   user-select: none;
 }
 
@@ -137,6 +135,20 @@ select {
   outline-offset: 2px;
 }
 
+/* 短い見出しと操作部品だけカナを詰める。文章に使うと句読点まで詰まって読みにくい */
+:is(.page-title, .row-title, .nav-item, .link-status-label, .btn, .tab-btn, .segment-btn, .picker-chip) {
+  font-feature-settings: "palt";
+}
+
+/* 狭い数値欄で増減ボタンが数字を隠すため表示しない (矢印キーとホイールは使える) */
+input[type="number"] {
+  appearance: textfield;
+}
+
+input[type="number"]::-webkit-inner-spin-button {
+  display: none;
+}
+
 /* ---------- アプリシェル ---------- */
 
 .shell {
@@ -144,6 +156,7 @@ select {
   grid-template-columns: 240px minmax(0, 1fr);
   height: 100%;
   overflow: hidden;
+  background: var(--sidebar-bg);
 }
 
 @media (max-width: 980px) {
@@ -156,9 +169,8 @@ select {
   display: flex;
   flex-direction: column;
   background: var(--sidebar-bg);
-  border-right: 1px solid var(--border);
-  padding: 16px 12px 12px;
-  gap: 12px;
+  padding: 12px 12px 12px;
+  gap: 16px;
   min-width: 0;
 }
 
@@ -174,8 +186,8 @@ select {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-weight: 500;
-  font-size: 15px;
+  font-weight: 600;
+  font-size: 14px;
   line-height: 1;
   margin: 0;
   white-space: nowrap;
@@ -214,13 +226,14 @@ select {
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 48px;
-  padding: 8px 12px;
+  min-height: 44px;
+  padding: 6px 8px;
   border-radius: var(--radius-md);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: transparent;
+  border: none;
   text-align: left;
   cursor: pointer;
+  box-sizing: border-box;
 }
 
 .link-status:hover {
@@ -241,7 +254,7 @@ select {
 }
 
 .link-status-detail {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-muted);
 }
 
@@ -257,15 +270,20 @@ select {
   color: var(--ink);
 }
 
+/* 接続モードと左右の残量をまとめる */
+.device-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 /* サイドバー左右分割バッテリーストリップ */
 .dual-bat {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  padding: 10px 12px;
+  gap: 16px;
+  padding: 4px 8px 0;
   border-radius: var(--radius-md);
-  background: var(--surface);
-  border: 1px solid var(--border);
 }
 
 .dual-bat-cell {
@@ -279,15 +297,14 @@ select {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-muted);
 }
 
 .dual-bat-val {
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--ink);
 }
 
@@ -325,8 +342,8 @@ select {
   align-items: center;
   gap: 10px;
   height: 36px;
-  padding: 0 12px;
-  border: 1px solid transparent;
+  padding: 0 10px;
+  border: none;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--ink-secondary);
@@ -356,34 +373,19 @@ select {
 }
 
 .nav-item.active {
-  background: var(--surface-raised);
+  background: var(--surface-hover);
   color: var(--ink);
-  border-color: var(--border);
-  box-shadow: var(--shadow-xs), inset 0 1px 0 var(--top-highlight);
-  font-weight: 500;
-}
-
-.nav-item.active::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 8px;
-  bottom: 8px;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--accent);
+  font-weight: 600;
 }
 
 .nav-item.active svg {
-  color: var(--ink);
+  color: var(--accent);
 }
 
 .sidebar-footer {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
 }
 
 /* セグメントコントロール */
@@ -391,10 +393,9 @@ select {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
-  padding: 2px;
+  padding: 3px;
   border-radius: var(--radius-md);
   background: var(--surface-subtle);
-  border: 1px solid var(--border);
   gap: 2px;
   flex-shrink: 0;
 }
@@ -440,8 +441,8 @@ select {
 .segment-btn.active {
   background: var(--surface-raised);
   color: var(--ink);
-  box-shadow: var(--shadow-xs), inset 0 1px 0 var(--top-highlight);
-  font-weight: 500;
+  box-shadow: var(--shadow-xs);
+  font-weight: 600;
 }
 
 .segment-btn.active svg {
@@ -456,6 +457,10 @@ select {
   min-width: 0;
   height: 100%;
   overflow: hidden;
+  background: var(--canvas);
+  border-top: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+  border-top-left-radius: var(--radius-lg);
 }
 
 .topbar {
@@ -463,10 +468,8 @@ select {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  height: 56px;
-  padding: 0 24px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
+  height: 68px;
+  padding: 8px 24px 0;
   flex-shrink: 0;
 }
 
@@ -480,9 +483,9 @@ select {
 
 .page-title {
   margin: 0;
-  font-size: 15px;
-  font-weight: 500;
-  line-height: 1.25;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -509,8 +512,6 @@ select {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding-left: 8px;
-  border-left: 1px solid var(--border);
 }
 
 .content {
@@ -518,7 +519,7 @@ select {
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  padding: 20px 24px 24px;
+  padding: 12px 24px 24px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -527,7 +528,7 @@ select {
 .content.fit-viewport {
   overflow: hidden;
   scrollbar-gutter: auto;
-  padding: 12px 24px 16px;
+  padding: 8px 24px 16px;
   gap: 12px;
 }
 
@@ -549,7 +550,6 @@ select {
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
-  box-shadow: var(--shadow-xs);
   transition: background-color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out),
@@ -562,7 +562,7 @@ select {
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--surface-subtle);
+  background: var(--surface-hover);
 }
 
 .btn:active:not(:disabled) {
@@ -578,7 +578,6 @@ select {
   background: var(--btn-primary-bg);
   border-color: var(--btn-primary-bg);
   color: var(--btn-primary-ink);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 .btn-primary svg {
@@ -594,7 +593,6 @@ select {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .btn-accent svg {
@@ -636,9 +634,9 @@ select {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 999px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink-secondary);
@@ -658,22 +656,21 @@ select {
 }
 
 .tab-btn.active {
-  background: var(--surface-raised);
-  border-color: var(--border-strong);
-  color: var(--ink);
-  font-weight: 500;
-  box-shadow: var(--shadow-xs), inset 0 1px 0 var(--top-highlight);
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--canvas);
+  font-weight: 600;
 }
 
 .tab-btn .tab-idx {
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-muted);
 }
 
 .tab-btn.active .tab-idx {
-  color: var(--accent);
+  color: inherit;
+  opacity: 0.65;
 }
 
 .input,
@@ -682,11 +679,22 @@ select {
   padding: 0 10px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
-  background: var(--surface);
+  background-color: var(--surface);
   color: var(--ink);
   font-size: 13px;
   min-width: 0;
   transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+/* 選択欄: OS 標準の矢印の代わりに細い山形を描く */
+.select {
+  appearance: none;
+  padding-right: 28px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink-secondary) 50%, var(--ink-secondary) calc(50% + 1.5px), transparent calc(50% + 1.5px)),
+    linear-gradient(-45deg, transparent 50%, var(--ink-secondary) 50%, var(--ink-secondary) calc(50% + 1.5px), transparent calc(50% + 1.5px));
+  background-position: right 14px center, right 10px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
 }
 
 .input:hover:not(:disabled),
@@ -717,13 +725,12 @@ select {
   height: 24px;
   padding: 0 8px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  box-shadow: 0 1px 0 var(--border-strong);
+  border: none;
+  background: var(--surface-subtle);
   color: var(--ink);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -731,9 +738,7 @@ select {
 }
 
 .keycap-accent {
-  border-color: var(--accent-border);
   background: var(--accent-soft);
-  box-shadow: 0 1px 0 var(--accent-border);
   color: var(--accent);
 }
 
@@ -748,7 +753,6 @@ select {
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink-secondary);
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: 12px;
   font-weight: 400;
@@ -781,37 +785,32 @@ button.status-chip:hover {
   font-weight: 400;
   white-space: nowrap;
   flex-shrink: 0;
-  border: 1px solid var(--border);
+  border: none;
   background: var(--surface-subtle);
   color: var(--ink-secondary);
 }
 
 .badge-ok {
   color: var(--ink);
-  border-color: var(--border);
   background: var(--surface-subtle);
 }
 
 .badge-warn {
   color: var(--status-amber);
-  border-color: light-dark(rgba(180, 83, 9, 0.24), rgba(229, 169, 60, 0.28));
   background: light-dark(rgba(180, 83, 9, 0.06), rgba(229, 169, 60, 0.1));
 }
 
 .badge-accent {
   color: var(--accent);
-  border-color: var(--accent-border);
   background: var(--accent-soft);
 }
 
 /* ---------- 構造パネル ---------- */
 
 .stage {
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--panel);
   border-radius: var(--radius-lg);
-  padding: 16px 20px;
-  box-shadow: var(--shadow-xs);
+  padding: 18px 20px;
   min-width: 0;
 }
 
@@ -870,7 +869,7 @@ button.status-chip:hover {
 }
 
 .row-title {
-  font-weight: 500;
+  font-weight: 600;
   font-size: 13px;
   line-height: 1.4;
   color: var(--ink);
@@ -904,10 +903,9 @@ button.status-chip:hover {
 .slider-val {
   min-width: 52px;
   text-align: right;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--ink);
 }
 
@@ -943,9 +941,8 @@ button.status-chip:hover {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 10px 14px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
   background: var(--surface-subtle);
   color: var(--ink-secondary);
   font-size: 12px;
@@ -981,6 +978,11 @@ button.status-chip:hover {
   flex-shrink: 0;
 }
 
+/* 高さを固定しない画面では、入りきらないボタンを次の行へ送る */
+.content:not(.fit-viewport) .km-toolbar {
+  flex-wrap: wrap;
+}
+
 .layer-dialog {
   max-width: 360px;
   padding: 20px;
@@ -998,7 +1000,7 @@ button.status-chip:hover {
 .km-layer-strip {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   overflow-x: auto;
   min-width: 0;
   flex: 1;
@@ -1020,9 +1022,8 @@ button.status-chip:hover {
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  padding: 12px 16px;
-  background: light-dark(#f2f2f4, #161618);
-  border-color: var(--border);
+  padding: 4px 0;
+  background: none;
   container-type: inline-size;
 }
 
@@ -1041,7 +1042,7 @@ button.status-chip:hover {
   container-type: inline-size;
 }
 
-/* PBT マットキーキャップの質感 */
+/* 平らなキーキャップ。選択中だけアクセント色で塗る */
 .kb-key {
   position: absolute;
   display: flex;
@@ -1049,15 +1050,12 @@ button.status-chip:hover {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  border-radius: var(--radius-sm);
-  border: 1px solid light-dark(rgba(20, 20, 22, 0.14), rgba(237, 237, 237, 0.12));
-  background: light-dark(
-    linear-gradient(180deg, #ffffff 0%, #f6f6f8 100%),
-    linear-gradient(180deg, #252528 0%, #1d1d20 100%)
-  );
-  box-shadow: var(--shadow-key), inset 0 1px 0 var(--top-highlight);
+  border-radius: clamp(7px, 1.1cqw, 12px);
+  border: none;
+  background: var(--keycap);
+  box-shadow: inset 0 -2px 0 light-dark(rgba(20, 20, 30, 0.06), rgba(0, 0, 0, 0.28));
   cursor: pointer;
-  padding: 2px;
+  padding: 1px;
   transition: border-color var(--dur-fast) var(--ease-out),
     background-color var(--dur-fast) var(--ease-out),
     box-shadow var(--dur-fast) var(--ease-out),
@@ -1065,56 +1063,31 @@ button.status-chip:hover {
 }
 
 .kb-key:hover {
-  border-color: light-dark(rgba(20, 20, 22, 0.3), rgba(237, 237, 237, 0.28));
-  background: light-dark(
-    linear-gradient(180deg, #ffffff 0%, #efeff2 100%),
-    linear-gradient(180deg, #2b2b2f 0%, #232327 100%)
-  );
+  background: var(--keycap-hover);
 }
 
 .kb-key:active {
   translate: 0 1px;
-  box-shadow: var(--shadow-key-pressed);
+  box-shadow: none;
 }
 
 .kb-key.selected {
-  border-color: var(--accent);
-  background: light-dark(
-    linear-gradient(180deg, #f3f7ff 0%, #e7effd 100%),
-    linear-gradient(180deg, #212b40 0%, #1a2234 100%)
-  );
-  box-shadow: inset 0 0 0 1px var(--accent), var(--shadow-key);
+  background: var(--accent);
+}
+
+.kb-key.selected :is(.kb-key-main, .kb-key-hold, .kb-key-sub) {
+  color: var(--accent-ink);
 }
 
 /* CKW12 ロータリーエンコーダープッシュキーのローレット表現 */
-.kb-key.encoder {
-  border-radius: var(--radius-md);
-  background: light-dark(
-    repeating-linear-gradient(
-      180deg,
-      rgba(20, 20, 22, 0.03) 0px,
-      rgba(20, 20, 22, 0.03) 2px,
-      transparent 2px,
-      transparent 6px
-    ),
-    repeating-linear-gradient(
-      180deg,
-      rgba(237, 237, 237, 0.04) 0px,
-      rgba(237, 237, 237, 0.04) 2px,
-      transparent 2px,
-      transparent 6px
-    )
-  ),
-    var(--surface);
-}
-
-.kb-key.encoder.selected {
-  background: var(--accent-soft);
+.kb-key.encoder:not(.selected) {
+  --knurl: light-dark(rgba(20, 20, 30, 0.05), rgba(237, 237, 245, 0.05));
+  background: repeating-linear-gradient(180deg, var(--knurl) 0 2px, transparent 2px 6px), var(--keycap);
 }
 
 .kb-key-main {
-  font-size: clamp(9.5px, 1.42cqw, 12px);
-  font-weight: 500;
+  font-size: clamp(9.5px, 1.5cqw, 14px);
+  font-weight: 600;
   line-height: 1.1;
   color: var(--ink);
   text-align: center;
@@ -1125,16 +1098,15 @@ button.status-chip:hover {
 }
 
 .kb-key-main.single {
-  font-size: clamp(10.5px, 1.6cqw, 13.5px);
+  font-size: clamp(12px, 1.75cqw, 16px);
 }
 
 .kb-key-main.single-solo {
-  font-size: clamp(11.5px, 1.85cqw, 15.5px);
+  font-size: clamp(13px, 1.95cqw, 18px);
 }
 
 .kb-key-sub {
-  font-family: var(--font-mono);
-  font-size: clamp(7.5px, 0.92cqw, 9.5px);
+  font-size: clamp(7.5px, 1.2cqw, 11.5px);
   color: var(--ink-muted);
   line-height: 1;
   max-width: 96%;
@@ -1144,12 +1116,11 @@ button.status-chip:hover {
 }
 
 .kb-key-hold {
-  font-family: var(--font-mono);
-  font-size: clamp(7.5px, 0.9cqw, 9.5px);
+  font-size: clamp(7.5px, 1.2cqw, 11.5px);
   font-weight: 500;
   color: var(--accent);
-  line-height: 1.05;
-  max-width: 96%;
+  line-height: 1.15;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1157,33 +1128,27 @@ button.status-chip:hover {
 
 /* 25mm トラックボールのソケットと球体陰影 */
 .kb-trackball {
-  --tb-ring: light-dark(rgba(20, 20, 22, 0.05), rgba(0, 0, 0, 0.42));
-  --tb-spec: light-dark(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.14));
-  --tb-drop: light-dark(rgba(20, 20, 22, 0.14), rgba(0, 0, 0, 0.5));
   position: absolute;
   border-radius: 999px;
   background: radial-gradient(
     circle at 34% 28%,
-    light-dark(#f2f3f6, #43444b) 0%,
-    light-dark(#cfd2da, #27282e) 52%,
-    light-dark(#a4a9b5, #15161a) 100%
+    light-dark(#fafafc, #4a4b53) 0%,
+    light-dark(#dddfe6, #303138) 55%,
+    light-dark(#c3c7d1, #212227) 100%
   );
-  border: 1px solid light-dark(rgba(20, 20, 22, 0.16), rgba(237, 237, 237, 0.14));
-  box-shadow: 0 0 0 4px var(--tb-ring), inset 0 2px 4px var(--tb-spec), 0 2px 6px var(--tb-drop);
+  box-shadow: 0 0 0 5px var(--keycap);
   display: grid;
   place-items: center;
-  color: light-dark(rgba(20, 20, 22, 0.48), rgba(237, 237, 237, 0.45));
-  font-family: var(--font-mono);
-  font-size: clamp(8.5px, 1cqw, 10px);
-  font-weight: 500;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
   pointer-events: none;
 }
 
 /* ---------- 伸縮キーインスペクタドック（ウィンドウ拡大時に優先して広がる） ---------- */
 
 .picker-dock {
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--panel);
   border-radius: var(--radius-lg);
   padding: 12px 16px;
   flex: 1 1 256px;
@@ -1192,7 +1157,6 @@ button.status-chip:hover {
   flex-direction: column;
   gap: 8px;
   overflow: hidden;
-  box-shadow: var(--shadow-xs);
 }
 
 .picker-head {
@@ -1211,8 +1175,8 @@ button.status-chip:hover {
 }
 
 .picker-binding-readout {
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 15px;
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1278,8 +1242,8 @@ button.status-chip:hover {
   min-width: 32px;
   padding: 0 8px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
+  border: 1px solid transparent;
+  background: var(--surface);
   color: var(--ink);
   font-size: 12px;
   font-weight: 400;
@@ -1309,7 +1273,7 @@ button.status-chip:hover {
 
 .picker-foot {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr);
   gap: 12px;
   padding-top: 8px;
   border-top: 1px solid var(--border);
@@ -1331,6 +1295,10 @@ button.status-chip:hover {
 .inline-field input {
   flex: 1;
   min-width: 0;
+}
+
+.picker-foot .select {
+  flex: 1 1 0;
 }
 
 /* ホールド / タップ 2スロットエディタ */
@@ -1361,7 +1329,7 @@ button.status-chip:hover {
 }
 
 .slot-label {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--ink-secondary);
 }
@@ -1422,15 +1390,15 @@ button.status-chip:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding-bottom: 8px;
+  padding: 8px 0;
 }
 
 .layer-chip {
   height: 28px;
   padding: 0 10px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
+  border: 1px solid transparent;
+  background: var(--surface);
   color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 400;
@@ -1453,7 +1421,7 @@ button.status-chip:hover {
 
 .layer-chip-note {
   margin-left: 2px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-muted);
 }
 
@@ -1470,8 +1438,7 @@ button.status-chip:hover {
   gap: 8px;
   padding: 12px;
   border-radius: var(--radius-md);
-  background: var(--surface-subtle);
-  border: 1px solid var(--border);
+  background: var(--surface);
 }
 
 .gesture-card-head {
@@ -1485,6 +1452,25 @@ button.status-chip:hover {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+
+.gesture-card .layer-chip:not(.active) {
+  background: var(--surface-subtle);
+}
+
+.gesture-dir-top > :first-child {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.gesture-params-row .inline-field {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.gesture-params-row .inline-field input {
+  flex: none;
 }
 
 .gesture-dir-grid {
@@ -1508,7 +1494,7 @@ button.status-chip:hover {
 }
 
 .gesture-dir-preview {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--accent);
   white-space: nowrap;
@@ -1521,7 +1507,7 @@ button.status-chip:hover {
   background: var(--surface);
   color: var(--ink-secondary);
   border-radius: var(--radius-xs);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   padding: 2px 6px;
   cursor: pointer;
@@ -1545,7 +1531,7 @@ button.status-chip:hover {
 }
 
 .gesture-os-tag {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--ink-secondary);
   width: 28px;
@@ -1572,8 +1558,8 @@ button.status-chip:hover {
   gap: 8px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
+  border: 1px solid transparent;
+  background: var(--surface);
   cursor: pointer;
   transition: border-color var(--dur-fast) var(--ease-out),
     background-color var(--dur-fast) var(--ease-out);
@@ -1641,7 +1627,6 @@ button.status-chip:hover {
   gap: 6px;
   padding: 8px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
   background: var(--surface-subtle);
   min-height: 40px;
   align-items: center;
@@ -1684,10 +1669,9 @@ button.status-chip:hover {
 .macro-code-preview {
   padding: 8px 12px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
   background: var(--surface-subtle);
   color: var(--ink-secondary);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   word-break: break-all;
   max-height: 72px;
@@ -1705,12 +1689,12 @@ button.status-chip:hover {
 }
 
 .bat-stat-pct {
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 28px;
-  font-weight: 500;
+  font-size: 32px;
+  font-weight: 600;
   line-height: 1;
   color: var(--ink);
+  letter-spacing: -0.02em;
 }
 
 .bat-stat-meta {
@@ -1808,7 +1792,7 @@ button.status-chip:hover {
   padding: 16px;
   color: #a1a1a6;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .led-bulb {
@@ -1834,7 +1818,7 @@ button.status-chip:hover {
   height: 28px;
   padding: 0 8px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   background: var(--surface);
   font-size: 12px;
   white-space: nowrap;
@@ -1962,11 +1946,11 @@ dialog.m2r-dialog p {
 
 .toggle {
   position: relative;
-  width: 36px;
-  height: 20px;
+  width: 38px;
+  height: 22px;
   border-radius: 999px;
-  border: 1px solid var(--border-strong);
-  background: var(--surface-subtle);
+  border: none;
+  background: light-dark(#cfcfd6, #55555c);
   cursor: pointer;
   padding: 0;
   flex-shrink: 0;
@@ -1979,10 +1963,10 @@ dialog.m2r-dialog p {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   border-radius: 999px;
-  background: var(--surface);
+  background: #fff;
   box-shadow: var(--shadow-xs);
   transition: transform var(--dur-fast) var(--ease-out);
 }
@@ -2043,8 +2027,7 @@ body.hud-root #root {
   border-radius: var(--radius-xs);
   background: var(--ink);
   color: var(--surface);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -2068,7 +2051,7 @@ body.hud-root #root {
   height: 24px;
   padding: 0 8px;
   border-radius: var(--radius-sm);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   color: var(--ink-secondary);
   background: var(--surface-subtle);
@@ -2118,7 +2101,7 @@ body.hud-root #root {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-secondary);
 }
 
@@ -2251,8 +2234,7 @@ body.hud-root #root {
 }
 
 .hud-gesture-cell span {
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--accent);
 }
 
@@ -2296,7 +2278,7 @@ body.hud-root #root {
   height: 24px;
   padding: 0 8px;
   border-radius: var(--radius-sm);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   color: var(--ink-secondary);
   background: light-dark(rgba(255, 255, 255, 0.72), rgba(30, 30, 34, 0.72));
@@ -2340,8 +2322,8 @@ body.hud-root #root {
   gap: 12px;
   padding: 8px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
+  border: 1px solid transparent;
+  background: var(--surface);
   cursor: pointer;
   transition: border-color var(--dur-fast) var(--ease-out),
     background-color var(--dur-fast) var(--ease-out);
@@ -2371,11 +2353,10 @@ body.hud-root #root {
   border-radius: var(--radius-sm);
   display: grid;
   place-items: center;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  box-shadow: 0 1px 0 var(--border-strong);
+  background: var(--surface-subtle);
+  border: none;
   color: var(--ink);
   flex-shrink: 0;
 }
@@ -2407,7 +2388,7 @@ body.hud-root #root {
 }
 
 .enc-layer-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -2417,7 +2398,7 @@ body.hud-root #root {
 .enc-tag-accent,
 .enc-tag-live {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   padding: 1px 6px;
   border-radius: var(--radius-xs);
@@ -2461,8 +2442,7 @@ body.hud-root #root {
   gap: 16px;
   padding: 12px 16px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
+  background: var(--surface);
 }
 
 .enc-wheel-visual {
@@ -2488,8 +2468,7 @@ body.hud-root #root {
   gap: 2px;
   padding: 8px 12px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--surface-subtle);
   min-width: 0;
 }
 
@@ -2511,7 +2490,7 @@ body.hud-root #root {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--ink-muted);
   white-space: nowrap;
@@ -2538,8 +2517,7 @@ body.hud-root #root {
   gap: 4px;
   padding: 12px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
+  background: var(--surface);
 }
 
 .enc-custom-box {
@@ -2548,8 +2526,7 @@ body.hud-root #root {
   gap: 10px;
   padding: 12px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
+  background: var(--surface);
 }
 
 .enc-custom-slots {
@@ -2601,10 +2578,7 @@ body.osd-root #root {
   background: light-dark(rgba(255, 255, 255, 0.94), rgba(22, 22, 25, 0.92));
   backdrop-filter: blur(20px) saturate(130%);
   border: 1px solid light-dark(rgba(20, 20, 22, 0.14), rgba(237, 237, 237, 0.14));
-  box-shadow: light-dark(
-    0 8px 24px rgba(20, 20, 22, 0.12),
-    0 12px 32px rgba(0, 0, 0, 0.5)
-  );
+  box-shadow: 0 8px 24px light-dark(rgba(20, 20, 22, 0.12), rgba(0, 0, 0, 0.5));
   animation: osd-enter var(--dur-med) var(--ease-out) both;
   transition: opacity var(--dur-med) var(--ease-out),
     transform var(--dur-med) var(--ease-out);
@@ -2676,8 +2650,7 @@ body.osd-root #root {
   flex-shrink: 0;
   padding: 2px 6px;
   border-radius: var(--radius-xs);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--ink-secondary);
   background: var(--surface-subtle);
@@ -2713,8 +2686,7 @@ body.osd-root #root {
   border-radius: var(--radius-xs);
   display: grid;
   place-items: center;
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--ink-muted);
   background: transparent;
@@ -2749,8 +2721,7 @@ body.osd-root #root {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--ink-secondary);
   white-space: nowrap;

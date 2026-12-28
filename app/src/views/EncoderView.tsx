@@ -292,7 +292,7 @@ export function EncoderView({
                   }}
                 >
                   <div className="enc-layer-meta">
-                    <span className="enc-layer-badge mono">{idx}</span>
+                    <span className="enc-layer-badge tabular">{idx}</span>
                     <div className="enc-layer-text">
                       <span className="enc-layer-title">
                         <span>{l.displayName}</span>

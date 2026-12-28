@@ -5,6 +5,7 @@
   "windows": ["main", "hud", "osd"],
   "permissions": [
     "core:default",
+    "core:window:allow-set-theme",
     "core:window:allow-start-dragging"
   ]
 }

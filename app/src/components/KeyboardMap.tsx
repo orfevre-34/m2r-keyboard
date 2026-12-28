@@ -67,9 +67,7 @@ export function KeyboardMap({ bindings, macros, selectedIndex, onSelect }: Keybo
           width: `${(188 / CANVAS_W) * 100}%`,
           height: `${(188 / CANVAS_H) * 100}%`,
         }}
-      >
-        TB
-      </div>
+      />
     </div>
   );
 }

@@ -28,7 +28,11 @@ export function linkInfo(status: KeyboardStatus) {
 
 /** サイドバーに常に出す接続モード */
 export function LinkStatus({ status, onOpen }: { status: KeyboardStatus; onOpen: () => void }) {
-  const { Icon, label, detail, tone } = linkInfo(status);
+  const { Icon, label, detail: linkDetail, tone } = linkInfo(status);
+  const os = status.connected && status.hostOs.available && (status.linkMode !== "dongle" || status.hostOs.dongle)
+    ? status.hostOs.activeOs === "macos" ? "Mac" : "Windows"
+    : null;
+  const detail = os && tone === "online" ? `${os} に接続中` : linkDetail;
   return (
     <button
       type="button"

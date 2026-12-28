@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   ArrowUpDown,
   BatteryCharging,
@@ -13,7 +14,6 @@ import {
   Layers,
   Lightbulb,
   RotateCcw,
-  RadioReceiver,
   Settings,
   Terminal,
   Usb,
@@ -139,6 +139,8 @@ function applyDocumentTheme(theme: ThemeMode) {
   } catch {
     // storage 利用不可時も表示切替は継続
   }
+  // タイトルバーの色もテーマに合わせる。macOS ではメニューバーの表示色まで変わるため行わない
+  if (!IS_MAC) getCurrentWindow().setTheme(theme === "system" ? null : theme).catch(() => {});
 }
 
 function batFillColor(pct: number | null): string {
@@ -1234,48 +1236,46 @@ export function App() {
             <M2rIcon className="brand-mark-img" width={24} height={24} />
             M2R Console
           </h1>
-          <span
-            className={`status-dot${status.connected ? " online" : ""}`}
-            aria-label={status.connected ? "接続中" : "未接続"}
-          />
         </div>
 
-        <LinkStatus status={status} onOpen={() => setTab("battery")} />
+        <div className="device-block">
+          <LinkStatus status={status} onOpen={() => setTab("battery")} />
 
-        {/* 左右分割デュアルバッテリーストリップ */}
-        <div className="dual-bat" aria-label="左右バッテリー残量">
-          <div className="dual-bat-cell">
-            <div className="dual-bat-top">
-              <span>L 左</span>
-              <span className="dual-bat-val">
-                {status.leftBattery !== null ? `${status.leftBattery}%` : "--"}
-              </span>
+          {/* 左右分割デュアルバッテリーストリップ */}
+          <div className="dual-bat" aria-label="左右バッテリー残量">
+            <div className="dual-bat-cell">
+              <div className="dual-bat-top">
+                <span>左</span>
+                <span className="dual-bat-val">
+                  {status.leftBattery !== null ? `${status.leftBattery}%` : "--"}
+                </span>
+              </div>
+              <div className="bat-bar-track">
+                <div
+                  className="bat-bar-fill"
+                  style={{
+                    transform: `scaleX(${(status.leftBattery ?? 0) / 100})`,
+                    background: batFillColor(status.leftBattery),
+                  }}
+                />
+              </div>
             </div>
-            <div className="bat-bar-track">
-              <div
-                className="bat-bar-fill"
-                style={{
-                  transform: `scaleX(${(status.leftBattery ?? 0) / 100})`,
-                  background: batFillColor(status.leftBattery),
-                }}
-              />
-            </div>
-          </div>
-          <div className="dual-bat-cell">
-            <div className="dual-bat-top">
-              <span>R 右</span>
-              <span className="dual-bat-val">
-                {status.rightBattery !== null ? `${status.rightBattery}%` : "--"}
-              </span>
-            </div>
-            <div className="bat-bar-track">
-              <div
-                className="bat-bar-fill"
-                style={{
-                  transform: `scaleX(${(status.rightBattery ?? 0) / 100})`,
-                  background: batFillColor(status.rightBattery),
-                }}
-              />
+            <div className="dual-bat-cell">
+              <div className="dual-bat-top">
+                <span>右</span>
+                <span className="dual-bat-val">
+                  {status.rightBattery !== null ? `${status.rightBattery}%` : "--"}
+                </span>
+              </div>
+              <div className="bat-bar-track">
+                <div
+                  className="bat-bar-fill"
+                  style={{
+                    transform: `scaleX(${(status.rightBattery ?? 0) / 100})`,
+                    background: batFillColor(status.rightBattery),
+                  }}
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -1347,77 +1347,20 @@ export function App() {
             )}
             <button
               type="button"
-              className="btn btn-sm"
+              className="btn btn-sm btn-ghost"
               onClick={() => invoke("toggle_hud").catch(() => {})}
             >
               <Layers size={14} strokeWidth={1.5} /> 透過 HUD
             </button>
-            <button className="btn btn-sm" type="button" onClick={switchLive}
+            <button className="btn btn-sm btn-ghost" type="button" onClick={switchLive}
               disabled={studioBusy || studioDirty || flashing || btBusy}
               title={usbLive ? "ライブ更新をドングルまたは Bluetooth 接続に戻します" : "右手側を USB で接続してライブ更新します"}>
               {usbLive ? <Bluetooth size={14} /> : <Usb size={14} />}
               {usbLive ? (status.dongle?.right ? "ドングル接続へ" : "BLE 接続へ") : "USB 接続へ"}
             </button>
-            <div className="topbar-status-group">
-              {status.connected && status.gameMode && (
-                <span className="badge" title="左エンコーダーを素早く2回押すと通常モードに戻ります">ゲームモード</span>
-              )}
-              {status.linkMode === "dongle" && (
-                <button
-                  type="button"
-                  className="status-chip"
-                  title="接続の詳細を開く"
-                  onClick={() => setTab("battery")}
-                >
-                  <RadioReceiver size={14} strokeWidth={1.5} />
-                  <span>
-                    ドングル
-                    {status.hostOs.available && status.hostOs.dongle
-                      ? ` · ${status.hostOs.activeOs === "macos" ? "Mac" : "Win"}`
-                      : ""}
-                  </span>
-                </button>
-              )}
-              {status.linkMode !== "dongle" && status.transportBt.available && (
-                <button
-                  type="button"
-                  className="status-chip"
-                  title="出力モードと Bluetooth 登録一覧を開く"
-                  onClick={() => setTab("battery")}
-                >
-                  {status.transportBt.selectedTransport === "usb" ? (
-                    <>
-                      <Usb size={14} strokeWidth={1.5} />
-                      <span>
-                        USB
-                        {status.hostOs.available
-                          ? ` · ${status.hostOs.activeOs === "macos" ? "Mac" : "Win"}`
-                          : ""}
-                      </span>
-                    </>
-                  ) : status.transportBt.selectedTransport === "ble" ? (
-                    <>
-                      <Bluetooth size={14} strokeWidth={1.5} />
-                      <span>
-                        BLE #{status.transportBt.activeProfile}
-                        {status.hostOs.available
-                          ? ` · ${status.hostOs.activeOs === "macos" ? "Mac" : "Win"}`
-                          : ""}
-                      </span>
-                    </>
-                  ) : (
-                    <span>未出力</span>
-                  )}
-                </button>
-              )}
-              <span className="status-chip">
-                <span
-                  className={`status-dot${status.connected ? " online" : ""}`}
-                  aria-hidden="true"
-                />
-                {status.found ? status.deviceName : "未接続"}
-              </span>
-            </div>
+            {status.connected && status.gameMode && (
+              <span className="badge badge-accent" title="左エンコーダーを素早く2回押すと通常モードに戻ります">ゲームモード</span>
+            )}
           </div>
         </header>
 

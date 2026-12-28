@@ -70,7 +70,7 @@ export function useKeyboardLibrary(device: string, legacy: KeymapMacro[], labels
   }
   const controls = device && (
     <div className="section-row wrap-row">
-      <span className="row-desc">{library
+      <span className="row-desc" style={{ marginRight: "auto" }}>{library
         ? !library.revision ? "本体は未設定です。このPCのマクロ・接続先名を確認して保存してください。旧マクロのキーは本体版に再割り当てが必要です。"
           : draft?.modified ? "マクロ・接続先名に未保存の変更があります" : "マクロ・接続先名を本体から読み込み済み"
         : error || "本体から読み込み中…"}</span>
