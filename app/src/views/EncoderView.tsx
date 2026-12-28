@@ -6,7 +6,7 @@ import {
   RotateCcw,
   Save,
 } from "lucide-react";
-import { KeymapIcon } from "../components/NavIcons";
+import { KeymapIcon } from "../components/Icons";
 import {
   ENCODER_CUSTOM_KEY_PRESETS,
   ENCODER_MODE_DEFS,

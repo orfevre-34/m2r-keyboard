@@ -7,7 +7,7 @@ import {
   Save,
   Usb,
 } from "lucide-react";
-import { FirmwareIcon } from "../components/NavIcons";
+import { FirmwareIcon } from "../components/Icons";
 import { WirelessUpdate, type WirelessUpdateState } from "../components/WirelessUpdate";
 import type { AppSettings, KeyboardStatus, Uf2Artifact, Uf2DriveInfo } from "../types";
 

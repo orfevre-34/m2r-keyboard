@@ -1,5 +1,5 @@
 import { Bluetooth, Unplug, Usb } from "lucide-react";
-import { DongleIcon } from "./DongleIcon";
+import { DongleIcon } from "./Icons";
 import type { KeyboardStatus } from "../types";
 
 /** 接続モードの表示名と補足。サイドバー・上部・バッテリー画面で同じ文言を使う */

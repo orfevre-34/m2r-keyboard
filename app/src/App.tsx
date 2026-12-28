@@ -51,7 +51,7 @@ import {
   SettingsIcon,
   TaskbarIcon,
   TrackballIcon,
-} from "./components/NavIcons";
+} from "./components/Icons";
 import { BatteryView } from "./views/BatteryView";
 import { LinkStatus } from "./components/LinkStatus";
 import { TrackballView } from "./views/TrackballView";
@@ -1283,7 +1283,7 @@ export function App() {
                 aria-current={tab === item.id ? "page" : undefined}
                 onClick={() => setTab(item.id)}
               >
-                <Icon size={16} />
+                <Icon />
                 {item.label}
               </button>
             );
@@ -1308,7 +1308,7 @@ export function App() {
             aria-current={tab === "settings" ? "page" : undefined}
             onClick={() => setTab("settings")}
           >
-            <SettingsIcon size={16} />
+            <SettingsIcon />
             一般設定
           </button>
         </div>
