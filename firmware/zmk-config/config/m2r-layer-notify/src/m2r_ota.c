@@ -14,6 +14,9 @@
 #include <zephyr/kernel.h>
 #include <zmk/behavior.h>
 
+/* settings_reset には m2r_ota のノードがない */
+#if DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT)
+
 #define DFU_MAGIC_OTA_RESET 0xA8
 
 BUILD_ASSERT(sizeof(DT_NODE_FULL_NAME(DT_DRV_INST(0))) <= 9,
@@ -69,3 +72,5 @@ int m2r_ota_restart_left(void) {
     return zmk_split_central_invoke_behavior(ids[0], &b, ev, true);
 }
 #endif
+
+#endif /* DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT) */
