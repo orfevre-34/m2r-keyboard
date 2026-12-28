@@ -11,6 +11,7 @@
         LIVE_MACRO(7)
         LIVE_MACRO(8)
 #undef LIVE_MACRO
+        m2r_ota: m2r_ota { compatible = "m2r,behavior-ota"; CELLS = <2>; };
 #undef CELLS
     };
 };

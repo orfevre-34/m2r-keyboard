@@ -22,7 +22,8 @@
  * レポート 1〜3 は ZMK の右側(HKRO 6 キー、コンシューマー 6 個、ポインティング)と同じ形にする。
  * レポート 4 は診断用(tools/rf-stats.py が読む。読むたびに遅延の集計をやり直す)、
  * レポート 5 は接続と電池の状態(M2R Console が読む)、レポート 7 は PC の OS の推定の診断用
- * (tools/host-os.py が読む)で、どれも feature report。hidapi の Windows 版は最も長いレポートに
+ * (tools/host-os.py が読む)、レポート 8 は左右のファームウェアの更新(M2R Console が使う)で、
+ * どれも feature report。hidapi の Windows 版は最も長いレポートに
  * 合わせたバッファーを求めるので、STATS_LEN より長いレポートは加えない */
 
 enum { ID_KBD = 1, ID_CONSUMER, ID_MOUSE, ID_STATS, ID_STATUS };
@@ -30,6 +31,7 @@ enum { ID_KBD = 1, ID_CONSUMER, ID_MOUSE, ID_STATS, ID_STATUS };
 #define STATUS_LEN 8
 #define ID_LIVE 6
 #define ID_HOST 7
+#define ID_OTA 8
 #include <zephyr/sys/byteorder.h>
 
 static const uint8_t hid_desc[] = {
@@ -66,6 +68,7 @@ static const uint8_t hid_desc[] = {
     0x85, ID_STATUS, 0x09, 0x03, 0x95, STATUS_LEN, 0xB1, 0x02, /* 状態 */
     0x85, ID_LIVE, 0x09, 0x04, 0x95, STATS_LEN, 0xB1, 0x02,
     0x85, ID_HOST, 0x09, 0x05, 0x95, STATS_LEN, 0xB1, 0x02, /* PC の OS の推定 */
+    0x85, ID_OTA, 0x09, 0x06, 0x95, STATS_LEN, 0xB1, 0x02,  /* 左右のファームウェアの更新 */
     0xC0,
 };
 
@@ -229,6 +232,21 @@ static void prx_right_down(void *ctx) {
     out_push(RF_REC_MOUSE, zero, sizeof(struct rf_mouse), 0);
 }
 
+/* 左右のファームウェアの更新。内容は解釈せず、Console と左右の間で中継する(core/rf_ota.h) */
+static struct {
+    uint8_t station; /* 最後に送った相手。この相手からの状態だけを残す */
+    uint8_t count;   /* 状態を受け取った回数 */
+    uint8_t len, data[RF_REC_MAX];
+} ota;
+
+static void prx_ota(void *ctx, uint8_t station, const struct rf_rec *r) {
+    if (station == ota.station) {
+        ota.count++;
+        ota.len = r->len;
+        memcpy(ota.data, r->data, r->len);
+    }
+}
+
 static void on_in_ready(const struct device *dev) {
     if (writing_since) {
         lat_add(&lat_right, (uint32_t)((rf_now() - writing_since) / RF_AGE_UNIT_US));
@@ -327,6 +345,22 @@ static int on_get_report(const struct device *dev, struct usb_setup_packet *setu
         *len = sizeof(buf);
         return 0;
     }
+    if (setup->wValue == ((3 << 8) | ID_OTA)) {
+        /* [版数 = 1][bit0 左と接続、bit1 右と接続][相手][受け取った回数][長さ][最後の状態] */
+        unsigned int key = irq_lock();
+        memset(buf, 0, sizeof(buf));
+        buf[0] = ID_OTA;
+        buf[1] = 1;
+        buf[2] = prx.st[RF_LEFT].up | prx.st[RF_RIGHT].up << 1;
+        buf[3] = ota.station;
+        buf[4] = ota.count;
+        buf[5] = ota.len;
+        memcpy(buf + 6, ota.data, ota.len);
+        irq_unlock(key);
+        *data = buf;
+        *len = sizeof(buf);
+        return 0;
+    }
     if (setup->wValue != ((3 << 8) | ID_STATS)) { /* feature report だけ */
         return -ENOTSUP;
     }
@@ -359,8 +393,27 @@ static int on_get_report(const struct device *dev, struct usb_setup_packet *setu
     return 0;
 }
 
+/* [ID][相手][長さ][レコード]。送信待ちが多ければ -EBUSY(Console が送り直す) */
+static int send_ota(const uint8_t *d, int32_t len) {
+    if (len < 5 || d[1] < RF_LEFT || d[1] > RF_RIGHT || d[2] < 2 || d[2] > RF_REC_MAX ||
+        d[2] + 3 > len) {
+        return -EINVAL;
+    }
+    unsigned int key = irq_lock();
+    if (ota.station != d[1]) {
+        ota.station = d[1];
+        ota.len = 0;
+    }
+    bool ok = rf_prx_ota(&prx, rf_now(), d[1], d + 3, d[2]);
+    irq_unlock(key);
+    return ok ? 0 : -EBUSY;
+}
+
 static int on_set_report(const struct device *dev, struct usb_setup_packet *setup, int32_t *len,
                          uint8_t **data) {
+    if (setup->wValue == ((3 << 8) | ID_OTA) && *len > 0 && (*data)[0] == ID_OTA) {
+        return send_ota(*data, *len);
+    }
     if (setup->wValue != ((3 << 8) | ID_LIVE) || *len < 7 || (*data)[0] != ID_LIVE)
         return -ENOTSUP;
     uint8_t n = (*data)[1];
@@ -535,6 +588,7 @@ static const struct rf_prx_cb callbacks = {
     .right_down = prx_right_down,
     .pair_peer = prx_pair_peer,
     .pair_done = prx_pair_done,
+    .ota = prx_ota,
 };
 
 /* 50ms ごと: ボタンの 3 秒長押しでペアリングを受け付ける。LED は緑 = 右と接続、青の点滅 = 受付中 */

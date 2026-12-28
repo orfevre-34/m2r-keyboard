@@ -16,8 +16,8 @@
 - **ボード**:`xiao_ble//zmk`(Seeed XIAO nRF52840 / Plus)
 - **shield**:`m2r_left`(ペリフェラル、ロータリーエンコーダ)、`m2r_right`(セントラル、PMW3610 トラックボール)
 - **外部モジュール**:`zmk-pmw3610-driver`、`zmk-mouse-gesture`、`zmk-rgbled-widget`
-- **`m2r-layer-notify`**:独自の Zephyr モジュール。有効なレイヤーの通知、出力先と BT プロファイルの操作、Alt を押し続けるウィンドウ切り替え、ロータリーエンコーダのライブ設定を BLE GATT で提供する
-- **`m2r-rf`**:2.4GHz 通信のモジュール([RF.md](../firmware/zmk-config/RF.md))
+- **`m2r-layer-notify`**:独自の Zephyr モジュール。有効なレイヤーの通知、出力先と BT プロファイルの操作、Bluetooth での更新のための再起動、Alt を押し続けるウィンドウ切り替え、ロータリーエンコーダのライブ設定を BLE GATT で提供する
+- **`m2r-rf`**:2.4GHz 通信と、ドングル経由の更新のモジュール([RF.md](../firmware/zmk-config/RF.md))
 
 左の電池残量の中継には `CONFIG_ZMK_SPLIT_BLE_CENTRAL_BATTERY_LEVEL_PROXY`、BLE GATT 経由の Studio には `CONFIG_ZMK_STUDIO` を使います。
 
@@ -34,6 +34,12 @@ pwsh -File firmware\zmk-config\build.ps1 -Clean   # west のボリュームを�
 ```
 
 `firmware/zmk-config/out/` に出力されます。M2R Console からビルドした場合も、2.4GHz に対応します。接続方法を切り替えるキーは、BT レイヤーの J と L が空いているときだけ追加されます。
+
+2.4GHz の通信と更新の処理は、実機がなくても試せます。
+
+```powershell
+docker run --rm -v "${PWD}\firmware\zmk-config\m2r-rf:/m2r-rf:ro" zmkfirmware/zmk-build-arm:stable bash /m2r-rf/tests/run.sh
+```
 
 独自に変更したファームウェアでは、レイヤー数と入力プロセッサーはそのソースの設定に従います。
 
@@ -53,6 +59,13 @@ cd app
 pnpm install
 pnpm tauri dev      # 開発モード
 pnpm tauri build    # Windows:NSIS インストーラ / macOS:.app と .dmg
+```
+
+Bluetooth OTA の処理(`src-tauri/src/dfu.py`)は、模擬のブートローダーで試せます。
+
+```bash
+cd app/src-tauri
+uv run --no-project --with adafruit-nrfutil==0.5.3.post16 --with bleak==1.1.1 python tests/test_dfu.py
 ```
 
 ## 自動ビルドとリリース

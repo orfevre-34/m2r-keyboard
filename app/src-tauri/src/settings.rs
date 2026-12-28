@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 const ZMK_TEMPLATE_FILES: &[(&str, &str)] = &[
     ("build.ps1", include_str!("../../../firmware/zmk-config/build.ps1")),
     ("config/m2r-layer-notify/src/m2r_game.c", include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_game.c")),
-    ("config/m2r-layer-notify/src/m2r_dfu.c", include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_dfu.c")),
+    ("config/m2r-layer-notify/src/m2r_ota.c", include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_ota.c")),
+    ("config/m2r-layer-notify/src/m2r_ota.h", include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_ota.h")),
+    ("config/m2r-layer-notify/dts/bindings/behaviors/m2r,behavior-ota.yaml", include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/dts/bindings/behaviors/m2r,behavior-ota.yaml")),
     ("build.yaml", include_str!("../../../firmware/zmk-config/build.yaml")),
     ("config/west.yml", include_str!("../../../firmware/zmk-config/config/west.yml")),
     (
@@ -148,10 +150,14 @@ const ZMK_TEMPLATE_FILES: &[(&str, &str)] = &[
 const RF_MODULE_FILES: &[(&str, &str)] = &[
     ("CMakeLists.txt", include_str!("../../../firmware/zmk-config/m2r-rf/CMakeLists.txt")),
     ("Kconfig", include_str!("../../../firmware/zmk-config/m2r-rf/Kconfig")),
+    ("core/rf_boot.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_boot.c")),
+    ("core/rf_boot.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_boot.h")),
     ("core/rf_crypto.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_crypto.c")),
     ("core/rf_crypto.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_crypto.h")),
     ("core/rf_host.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_host.c")),
     ("core/rf_host.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_host.h")),
+    ("core/rf_ota.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_ota.c")),
+    ("core/rf_ota.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_ota.h")),
     ("core/rf_proto.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_proto.c")),
     ("core/rf_proto.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_proto.h")),
     ("core/rf_prx.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_prx.c")),
@@ -160,6 +166,7 @@ const RF_MODULE_FILES: &[(&str, &str)] = &[
     ("core/rf_ptx.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_ptx.h")),
     ("core/rf_queue.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_queue.c")),
     ("core/rf_queue.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_queue.h")),
+    ("core/rf_swap.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_swap.h")),
     ("dts/bindings/behaviors/m2r,behavior-rf.yaml", include_str!("../../../firmware/zmk-config/m2r-rf/dts/bindings/behaviors/m2r,behavior-rf.yaml")),
     ("m2r_rf.overlay", include_str!("../../../firmware/zmk-config/m2r-rf/m2r_rf.overlay")),
     ("src/m2r_rf.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf.c")),
@@ -168,7 +175,9 @@ const RF_MODULE_FILES: &[(&str, &str)] = &[
     ("src/m2r_rf_left.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf_left.c")),
     ("src/m2r_rf_live.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf_live.c")),
     ("src/m2r_rf_link.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf_link.c")),
+    ("src/m2r_rf_ota.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf_ota.c")),
     ("src/m2r_rf_right.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf_right.c")),
+    ("src/m2r_rf_swap.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/m2r_rf_swap.c")),
     ("src/rf_crypto_port.c", include_str!("../../../firmware/zmk-config/m2r-rf/src/rf_crypto_port.c")),
     ("src/rf_crypto_port.h", include_str!("../../../firmware/zmk-config/m2r-rf/src/rf_crypto_port.h")),
     ("src/rf_led_color.h", include_str!("../../../firmware/zmk-config/m2r-rf/src/rf_led_color.h")),
@@ -492,13 +501,15 @@ pub fn default_zmk_config_dir() -> PathBuf {
 
 /// 指定フォルダへ不足しているテンプレートファイルを展開する。
 /// ユーザー編集対象（keymap / overlay / conf）は上書きしないが、
-/// アプリ内蔵の Zephyr モジュール (config/m2r-layer-notify/) は常に最新版へ同期する。
+/// アプリ内蔵の Zephyr モジュール (config/m2r-layer-notify/) と m2r-live.dtsi は常に最新版へ同期する。
 pub fn ensure_zmk_config_template(dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dir)
         .map_err(|e| format!("zmk-config フォルダの作成に失敗しました: {e}"))?;
     for (rel, content) in ZMK_TEMPLATE_FILES {
         let dst = dir.join(rel);
-        let is_internal_module = rel.starts_with("config/m2r-layer-notify/");
+        // m2r-live.dtsi はモジュールが使うノードの定義なので、モジュールと同じ版にそろえる
+        let is_internal_module =
+            rel.starts_with("config/m2r-layer-notify/") || rel.ends_with("/m2r-live.dtsi");
         if dst.exists() && rel.ends_with("/m2r.dtsi") {
             let text = fs::read_to_string(&dst).map_err(|e| e.to_string())?;
             if !text.contains("#include \"m2r-live.dtsi\"") {
@@ -673,11 +684,15 @@ mod tests {
         fs::write(&km_path, "/* custom user keymap */").unwrap();
         let conf = tmp.join("config/boards/shields/m2r/m2r_right.conf");
         fs::write(&conf, "# custom").unwrap();
+        // 以前の版の m2r-live.dtsi (Bluetooth OTA のノードがない) は、モジュールと一緒に更新する
+        let live = tmp.join("config/boards/shields/m2r/m2r-live.dtsi");
+        fs::write(&live, "/ { };").unwrap();
         ensure_zmk_config_template(&tmp).expect("second extract ok");
         ensure_zmk_config_template(&tmp).unwrap();
         let migrated = fs::read_to_string(conf).unwrap();
         assert!(migrated.starts_with("# custom"));
         assert_eq!(migrated.matches("CONFIG_USB_CDC_ACM=y").count(), 1);
+        assert!(fs::read_to_string(live).unwrap().contains("m2r_ota"));
         assert_eq!(
             fs::read_to_string(&km_path).unwrap(),
             "/* custom user keymap */"

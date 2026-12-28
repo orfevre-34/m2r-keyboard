@@ -25,6 +25,8 @@ struct rf_prx_cb {
     void (*right_down)(void *ctx);
     void (*pair_peer)(void *ctx, const uint8_t pub[RF_PUB_LEN]);
     void (*pair_done)(void *ctx, const uint8_t net_key[RF_KEY_LEN]);
+    /* 左右からのファームウェア更新の状態。NULL なら読み飛ばす */
+    void (*ota)(void *ctx, uint8_t station, const struct rf_rec *r);
 };
 
 struct rf_prx_station {
@@ -48,6 +50,7 @@ struct rf_prx {
     int64_t avoid_until[RF_CHANNELS];
     uint8_t strikes[RF_CHANNELS];
     bool have_net, usb_ready, mode_pending;
+    bool left_fast; /* 左がファームウェアの更新中で、短い間隔で送っている */
     uint8_t left_keys[RF_LEFT_KEYS_MAX], left_keys_len, left_battery;
     uint8_t right_battery; /* right_battery_ok なら有効 */
     bool right_battery_ok;
@@ -68,6 +71,8 @@ void rf_prx_pair_open(struct rf_prx *p, const uint8_t pub[RF_PUB_LEN], int64_t u
 void rf_prx_pair_kek(struct rf_prx *p, const uint8_t kek[RF_KEY_LEN]);
 /* PC の OS の推定を右へ知らせる。右がいなければ、つながったときに送る */
 void rf_prx_host(struct rf_prx *p, int64_t now, uint16_t epoch, uint8_t os);
+/* ファームウェア更新のレコードを左右へ送る。相手がいないか、送信待ちが多ければ false */
+bool rf_prx_ota(struct rf_prx *p, int64_t now, uint8_t station, const uint8_t *data, uint8_t len);
 size_t rf_prx_frame(struct rf_prx *p, int64_t now, uint8_t station, const uint8_t *f,
                     uint8_t *reply);
 int64_t rf_prx_tick(struct rf_prx *p, int64_t now);

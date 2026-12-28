@@ -1,4 +1,4 @@
-target_sources(app PRIVATE src/m2r_dfu.c)
+target_sources(app PRIVATE src/m2r_ota.c)
 if(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
   target_sources(app PRIVATE src/m2r_host_os.c src/m2r_encoder.c src/m2r_trackball.c src/m2r_game.c
     src/m2r_output.c)

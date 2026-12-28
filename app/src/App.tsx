@@ -67,6 +67,7 @@ import { WidgetView } from "./views/WidgetView";
 import { SettingsView } from "./views/SettingsView";
 import { HoldTiming } from "./components/HoldTiming";
 import { FirmwareView } from "./views/FirmwareView";
+import { useWirelessUpdate } from "./components/WirelessUpdate";
 
 type NavTab =
   | "keymap"
@@ -233,6 +234,7 @@ export function App() {
   const [buildLogs, setBuildLogs] = useState<{ line: string; isError: boolean }[]>([]);
   const [building, setBuilding] = useState(false);
   const [flashing, setFlashing] = useState(false);
+  const wirelessUpdate = useWirelessUpdate();
   const [appVersion, setAppVersion] = useState("0.1.0");
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -1161,11 +1163,11 @@ export function App() {
     }
   };
 
-  const handleFlash = async (uf2Name: string, driveRoot: string, mode?: string) => {
+  const handleFlash = async (uf2Name: string, driveRoot: string, serial?: boolean) => {
     setFlashing(true);
     try {
-      if (mode) {
-        await invoke("dfu", { mode, target: driveRoot, name: uf2Name });
+      if (serial) {
+        await invoke("dfu", { target: driveRoot, name: uf2Name });
         notify("DFU 転送完了。再起動後に接続を確認してください");
       } else {
         notify(await invoke<string>("flash_uf2_file", { uf2Name, driveRoot }));
@@ -1677,6 +1679,8 @@ export function App() {
 
           {tab === "firmware" && (
             <FirmwareView
+              wirelessUpdate={wirelessUpdate}
+              status={status}
               settings={settings}
               studioEnabled={bundle?.studioEnabled ?? false}
               sleepEnabled={bundle?.sleepEnabled ?? true}
@@ -1701,6 +1705,7 @@ export function App() {
               onBuild={handleBuild}
               onRefreshDrives={refreshDrivesAndArtifacts}
               onFlash={handleFlash}
+              onBusy={setFlashing}
             />
           )}
         </div>

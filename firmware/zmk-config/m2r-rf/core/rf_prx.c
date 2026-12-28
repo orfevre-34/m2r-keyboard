@@ -1,4 +1,5 @@
 #include "rf_prx.h"
+#include "rf_ptx.h" /* RF_POLL_ACTIVE_US */
 
 #include <string.h>
 
@@ -158,6 +159,18 @@ void rf_prx_host(struct rf_prx *p, int64_t now, uint16_t epoch, uint8_t os) {
     send_host(p, now);
 }
 
+/* 送信待ちがこれより多ければ受け付けない。多く溜めると、右へ中継する左の打鍵がその分だけ遅れる */
+#define OTA_QUEUE 3
+
+bool rf_prx_ota(struct rf_prx *p, int64_t now, uint8_t st, const uint8_t *data, uint8_t len) {
+    if (st < RF_LEFT || st > RF_RIGHT || !p->st[st].up || len > RF_REC_MAX ||
+        p->st[st].arq.q.count >= OTA_QUEUE) {
+        return false;
+    }
+    rf_queue_push(&p->st[st].arq.q, RF_REC_OTA, data, len, now, 0);
+    return true;
+}
+
 static void station_down(struct rf_prx *p, uint8_t st, int64_t now) {
     struct rf_prx_station *s = &p->st[st];
     uint8_t zero = 0;
@@ -208,6 +221,12 @@ static void station_new_session(struct rf_prx *p, uint8_t st, bool resume, int64
 }
 
 static void deliver(struct rf_prx *p, uint8_t st, const struct rf_rec *r, int64_t now) {
+    if (r->type == RF_REC_OTA_STATE) {
+        if (p->cb->ota) {
+            p->cb->ota(p->ctx, st, r);
+        }
+        return;
+    }
     if (st == RF_LEFT) {
         switch (r->type) {
         case RF_REC_KEYS:
@@ -290,9 +309,13 @@ static size_t on_data(struct rf_prx *p, uint8_t st, const uint8_t *f, uint8_t *r
     if (st == RF_RIGHT || !p->st[RF_RIGHT].up) {
         p->hold_until = now + 2 * hint + 12000;
     }
+    if (st == RF_LEFT) {
+        p->left_fast = body[3] == RF_POLL_ACTIVE_US / RF_HINT_UNIT_US + 1;
+    }
     if (p->fresh & ST_BIT(st)) {
         p->fresh &= (uint8_t)~ST_BIT(st);
-    } else {
+    } else if (!(p->left_fast && p->st[RF_LEFT].up)) {
+        /* 左の更新中は、左も右と同じ間隔で送るので衝突が増える。チャネルを変えても減らないので数えない */
         int16_t add = st == RF_RIGHT                     ? (retries ? retries : -1)
                       : retries >= RF_SAME_CHAN_TRIES ? LEFT_RUN_WEIGHT
                                                          : -1;

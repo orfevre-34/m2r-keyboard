@@ -270,6 +270,20 @@ export interface Uf2Artifact {
   modifiedSec: number;
 }
 
+/** 無線更新の進み具合 (ota.rs の Progress) */
+export interface FirmwareProgress {
+  method: "rf" | "ota";
+  side: "left" | "right";
+  phase: string;
+  done: number;
+  total: number;
+  bytesPerSec: number | null;
+  etaSec: number | null;
+  cancellable: boolean;
+  retry: boolean;
+  message: string;
+}
+
 export interface BuildLogEvent {
   line: string;
   isError: boolean;

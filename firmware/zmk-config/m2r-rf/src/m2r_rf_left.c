@@ -133,8 +133,6 @@ void m2r_rf_on_event(const struct m2r_rf_event *ev) {
     }
 }
 
-bool m2r_rf_alone(void) { return !m2r_rf_link_peer(); }
-
 void m2r_rf_on_overflow(void) { send_state(); }
 
 /* ---------- 右への追従 ----------
@@ -177,7 +175,7 @@ static void follow(struct k_work *work) {
         }
         return;
     }
-    /* 押している間は再起動しない。起動時 DFU のキーと重なるのも避ける */
+    /* 押している間は再起動しない */
     if ((m2r_rf_cfg.flags & M2R_RF_HAVE_KEY) && !held_keys && now - last_touch < TOUCH_MS &&
         lost > (mode ? LOST_RF_MS : LOST_BLE_MS)) {
         m2r_rf_probe_other();

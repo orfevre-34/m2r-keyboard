@@ -179,6 +179,10 @@ static void on_usb(void *ctx, bool ready) {
     post(&(struct m2r_rf_event){.type = M2R_RF_EV_USB, .on = ready});
 }
 static void on_record(void *ctx, const struct rf_rec *r) {
+    if (r->type == RF_REC_OTA) {
+        m2r_rf_ota_receive(r); /* 打鍵などの通知と、同じキューを使わない */
+        return;
+    }
     struct m2r_rf_event ev = {.type = M2R_RF_EV_RECORD, .rec = *r};
     ev.rec.t = rf_now();
     if (r->type == RF_REC_KEYS) {

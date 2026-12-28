@@ -1,7 +1,8 @@
-/* モードの保存・起動時の読み込み・復帰操作・ビヘイビア */
+/* モードの保存・起動時の読み込み・起動時のキー・ビヘイビア */
 #define DT_DRV_COMPAT m2r_behavior_rf
 
 #include "m2r_rf.h"
+#include "rf_boot.h"
 
 #include <drivers/behavior.h>
 #include <string.h>
@@ -66,7 +67,7 @@ static int load(const char *key, size_t len, settings_read_cb read, void *arg, v
 }
 
 /* ---------- 異常時に BLE へ戻す ----------
- * 2.4GHz モードで停止すると、キー入力も復帰操作も受け付けられなくなる。致命的エラーと、
+ * 2.4GHz モードで停止すると、キー入力も切り替えの操作も受け付けられなくなる。致命的エラーと、
  * システムワークキュー(キー入力の処理もここで動く)の停止を見つけたら、印を付けて再起動し、
  * 次の起動を BLE にする。GPREGRET はブートローダーが使うので GPREGRET2 を使う */
 #define FALLBACK_MAGIC 0xB7
@@ -130,12 +131,28 @@ void m2r_rf_trial_passed(void) {
     }
 }
 
+/* 起動時に押しておくキーの位置(m2r.dtsi の default_transform の順)。処理は後ろの「起動時のキー」 */
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+#define BOOT_KEY_BLE 6 /* U */
+#define BOOT_KEY_RF 5  /* Y */
+#else
+#define BOOT_KEY_BLE 3 /* R */
+#define BOOT_KEY_RF 4  /* T */
+#endif
+static struct rf_boot boot;
+
 /* Zephyr の host/gatt.c。bt_enable の中で呼ばれる */
 void bt_gatt_init(void);
 
 /* BLE の起動(APPLICATION / CONFIG_ZMK_BLE_INIT_PRIORITY)と split transport の選択より前に、
  * モードを決める。main() の settings_load() を待つと間に合わない */
 static int m2r_rf_init(void) {
+    uint32_t reas = NRF_POWER->RESETREAS;
+
+    /* RESETREAS は消すまで残る。次の起動で区別できるように、読んだら消す(ブートローダーは消さない) */
+    NRF_POWER->RESETREAS = reas;
+    rf_boot_init(&boot, rf_boot_by_button(reas), BOOT_KEY_BLE, BOOT_KEY_RF);
+
     int err = settings_subsys_init();
 
     if (!err) {
@@ -196,29 +213,39 @@ SETTINGS_STATIC_HANDLER_DEFINE(m2r_rf, CFG_TREE, NULL, cfg_set, cfg_loaded, NULL
 int __real_bt_enable(bt_ready_cb_t cb);
 int __wrap_bt_enable(bt_ready_cb_t cb) { return active ? 0 : __real_bt_enable(cb); }
 
-/* ---------- 復帰操作 ----------
- * 左は Z + X + B、右は N + M + / を 3 秒押し続けると BLE に戻る。受け付けるのは、起動から
- * 6 秒以内か、もう片方とつながっていない間。切り替えキーは左右がそろわないと押せないため。
- * 無線にもう片方の半分にも頼らない。起動時 DFU(上段と中段のキー)とは重ならない */
-#define RECOVER_WINDOW_MS 6000
-#define RECOVER_HOLD K_SECONDS(3)
+/* ---------- 起動時のキー ----------
+ * キーを 1 つ押したままリセットボタンを 1 回押し、約 1 秒押し続けると、接続方法を選べる。
+ * Bluetooth は左 R / 右 U、2.4GHz は左 T / 右 Y(物理的な位置)。もう片方や PC とつながって
+ * いなくても使える。モードを決めるのは右なので、左だけで選んでも、右が見つからなければ右に合わせる */
+static void boot_mode(struct k_work *work) {
+    struct m2r_rf_cfg c = m2r_rf_cfg;
 
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
-static const uint8_t recover_keys[] = {29, 30, 33};
-#else
-static const uint8_t recover_keys[] = {22, 23, 26};
-#endif
-static uint8_t recover_held;
-
-static void recover(struct k_work *work) { m2r_rf_go_ble(0); }
-static K_WORK_DELAYABLE_DEFINE(recover_work, recover);
+    switch (rf_boot_result(&boot, k_uptime_get())) {
+    case RF_BOOT_BLE:
+        if (active) {
+            m2r_rf_go_ble(0);
+        }
+        break;
+    case RF_BOOT_RF:
+        /* ドングルと組になっていなければ、Bluetooth のままにする。左が知っているのは鍵の有無だけ */
+        if (active || !(c.flags & M2R_RF_HAVE_KEY) ||
+            (IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL) &&
+             (c.flags & (M2R_RF_PAIRED | M2R_RF_PAIR_REQ)) != M2R_RF_PAIRED)) {
+            break;
+        }
+        c.rf = 1;
+        c.flags &= ~M2R_RF_TRIAL; /* 自分で選んだので、つながらなくても戻さない */
+        m2r_rf_save_and_reboot(&c, 0);
+        break;
+    default:
+        break;
+    }
+}
+static K_WORK_DELAYABLE_DEFINE(boot_work, boot_mode);
 
 static int m2r_rf_listener(const zmk_event_t *eh) {
-    if (!active) {
-        return ZMK_EV_EVENT_BUBBLE;
-    }
     const struct zmk_activity_state_changed *act = as_zmk_activity_state_changed(eh);
-    if (act) {
+    if (act && active) {
         if (act->state == ZMK_ACTIVITY_SLEEP) {
             m2r_rf_link_stop();
         } else if (act->state == ZMK_ACTIVITY_ACTIVE) {
@@ -230,17 +257,11 @@ static int m2r_rf_listener(const zmk_event_t *eh) {
     if (!ev || ev->source != ZMK_POSITION_STATE_CHANGE_SOURCE_LOCAL) {
         return ZMK_EV_EVENT_BUBBLE;
     }
-    m2r_rf_link_activity();
-    for (int i = 0; i < ARRAY_SIZE(recover_keys); i++) {
-        if (ev->position == recover_keys[i]) {
-            WRITE_BIT(recover_held, i, ev->state);
-            if (recover_held == BIT_MASK(ARRAY_SIZE(recover_keys)) &&
-                (k_uptime_get() < RECOVER_WINDOW_MS || m2r_rf_alone())) {
-                k_work_schedule(&recover_work, RECOVER_HOLD);
-            } else {
-                k_work_cancel_delayable(&recover_work);
-            }
-        }
+    if (rf_boot_key(&boot, ev->position, ev->state, k_uptime_get())) {
+        k_work_schedule(&boot_work, K_MSEC(RF_BOOT_HOLD_MS + 5));
+    }
+    if (active) {
+        m2r_rf_link_activity();
     }
     return ZMK_EV_EVENT_BUBBLE;
 }

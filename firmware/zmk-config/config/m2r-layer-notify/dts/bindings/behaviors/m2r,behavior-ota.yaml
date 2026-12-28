@@ -1,0 +1,8 @@
+description: |
+  Bluetooth でのファームウェア更新のために、ブートローダーの OTA モードで再起動する。
+  M2R Console の要求で右から左を再起動させるために使い、キーには割り当てない。
+  ノード名は、左右間で送れる 8 文字以内にする。
+
+compatible: "m2r,behavior-ota"
+
+include: two_param.yaml

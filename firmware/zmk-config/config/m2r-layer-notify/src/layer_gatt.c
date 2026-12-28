@@ -24,6 +24,9 @@
  *     0x02: BT プロファイル切替 (arg: 0..N-1)
  *     0x03: 指定 BT プロファイル削除 (arg: 0..N-1)
  *     0x04: 全 BT プロファイル削除 (arg: 0)
+ *     0x05: Bluetooth でのファームウェア更新 (AdaDFU) のために再起動
+ *           [0x05, 0=右 / 1=左, 'O', 'T', 'A', '!'] (6 bytes)。左が未接続なら書き込みエラー
+ *     0x06: 2.4GHz ドングルへの接続に切り替え (arg: 1)。2.4GHz 対応の構成だけ
  * Encoder Char UUID:     7d2e0004-4d32-5200-8000-00805f9b34fb (Read + Write)
  *   Read (8 + L*10 bytes。トラックボール感度に対応する構成では、直後に 12 bytes 追加):
  *     [0] version (=1), [1] layer_count, [2..3] scroll_normal (LE), [4..5] scroll_fast (LE),
@@ -71,8 +74,11 @@
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/bluetooth/uuid.h>
+#include <drivers/behavior.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/byteorder.h>
 
+#include <zmk/behavior.h>
 #include <zmk/ble.h>
 #include <zmk/endpoints.h>
 #include <zmk/event_manager.h>
@@ -83,6 +89,7 @@
 
 #include "m2r_encoder.h"
 #include "m2r_host_os.h"
+#include "m2r_ota.h"
 
 #define M2R_LAYER_SVC_UUID \
     BT_UUID_128_ENCODE(0x7d2e0000, 0x4d32, 0x5200, 0x8000, 0x00805f9b34fb)
@@ -110,6 +117,11 @@ extern ssize_t library_write(struct bt_conn *, const struct bt_gatt_attr *, cons
 #define M2R_CMD_SELECT_PROFILE 0x02
 #define M2R_CMD_CLEAR_PROFILE 0x03
 #define M2R_CMD_CLEAR_ALL 0x04
+#define M2R_CMD_OTA 0x05
+#define M2R_CMD_USE_DONGLE 0x06
+#define RF_BEHAVIOR "m2r_rf" /* 2.4GHz 対応の構成 (m2r-rf) だけにある */
+
+__weak bool m2r_rf_active(void) { return false; }
 
 extern bool m2r_game_active(void);
 static uint8_t current_layer = 0;
@@ -240,6 +252,23 @@ static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *at
         }
         break;
     case M2R_CMD_CLEAR_ALL:
+        break;
+    case M2R_CMD_OTA:
+        if (len != 6 || arg > 1 || sys_get_le32(data + 2) != M2R_OTA_CONFIRM) {
+            return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+        }
+        if (arg == 1) {
+            return m2r_ota_restart_left() ? BT_GATT_ERR(BT_ATT_ERR_UNLIKELY) : len;
+        }
+        m2r_ota_restart();
+        return len;
+    case M2R_CMD_USE_DONGLE:
+        if (arg != 1) {
+            return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+        }
+        if (!zmk_behavior_get_binding(RF_BEHAVIOR)) {
+            return BT_GATT_ERR(BT_ATT_ERR_NOT_SUPPORTED);
+        }
         break;
     default:
         return BT_GATT_ERR(BT_ATT_ERR_NOT_SUPPORTED);
@@ -446,6 +475,13 @@ static void control_work_cb(struct k_work *work) {
         zmk_ble_clear_all_bonds();
         m2r_host_os_reset_all_bt_slots();
         break;
+    case M2R_CMD_USE_DONGLE:
+        if (!m2r_rf_active()) { /* 切り替えキーを押したときと同じ処理 */
+            struct zmk_behavior_binding b = {.behavior_dev = RF_BEHAVIOR};
+            struct zmk_behavior_binding_event ev = {.timestamp = k_uptime_get()};
+            (void)behavior_keymap_binding_pressed(&b, ev);
+        }
+        return;
     default:
         return;
     }

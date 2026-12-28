@@ -12,8 +12,10 @@
 #include <string.h>
 
 #include "rf_host.h"
+#include "rf_ota.h"
 #include "rf_prx.h"
 #include "rf_ptx.h"
+#include "test_ota.h"
 
 static int checks, failures;
 #define CHECK(c, ...)                                                                              \
@@ -392,10 +394,24 @@ static void cb_link(void *ctx, bool up) {
     }
 }
 static int live_replies;
+static int ota_side; /* 更新を受けている局。0 なら更新していない */
+static uint8_t ota_q[16][RF_REC_MAX], ota_len[16];
+static int ota_n, ota_lost;
+static struct rf_ota_state ota_state;
+static int ota_reports;
 static struct rf_host host_seen;
 static int host_n;
 static void cb_record(void *ctx, const struct rf_rec *r) {
     int st = (int)(intptr_t)ctx;
+    if (r->type == RF_REC_OTA) { /* 実機では K_MSGQ で更新用のスレッドに渡す。あふれた分は捨てる */
+        CHECK(st == ota_side, "更新のレコードは指定した側にだけ届く");
+        if (ota_n < 16) {
+            memcpy(ota_q[ota_n], r->data, r->len);
+            ota_len[ota_n++] = r->len;
+        } else {
+            ota_lost++;
+        }
+    }
     if (r->type == RF_REC_LIVE) {
         CHECK(st == RF_RIGHT, "Console request goes only to right");
         rf_ptx_push(&S.n[st].p, RF_REC_LIVE, r->data, r->len, S.now);
@@ -488,7 +504,13 @@ static void d_peer(void *c, const uint8_t *pub) {
     S.pair_calc_d = true;
 }
 static void d_done(void *c, const uint8_t *k) { (void)c, memcpy(S.dongle_net, k, 16); }
-static const struct rf_prx_cb DCB = {d_room, d_record, d_down, d_peer, d_done};
+static void d_ota(void *c, uint8_t st, const struct rf_rec *r) {
+    (void)c;
+    CHECK(st == ota_side && r->len == sizeof(ota_state), "更新の状態");
+    memcpy(&ota_state, r->data, sizeof(ota_state));
+    ota_reports++;
+}
+static const struct rf_prx_cb DCB = {d_room, d_record, d_down, d_peer, d_done, d_ota};
 
 static void dongle_boot(bool net) {
     rf_prx_init(&S.d, &DCB, NULL);
@@ -1270,6 +1292,170 @@ static void test_hop_clean(void) {
     CHECK(S.lat_max < 250000, "左の最大遅延 %.1fms", S.lat_max / 1000.0);
 }
 
+/* ---------- ファームウェアの更新 ----------
+ * Console の送り方(app/src-tauri/src/ota.rs)と同じ手順で送る。usb_us は feature report 1 回の時間 */
+
+static void ota_reply(const void *d, uint8_t n) {
+    rf_ptx_push(&S.n[ota_side].p, RF_REC_OTA_STATE, d, n, S.now);
+}
+
+static bool ota_send(uint8_t code, const void *body, size_t n) {
+    uint8_t d[RF_REC_MAX] = {code, 5};
+    if (n) {
+        memcpy(d + 2, body, n);
+    }
+    return rf_prx_ota(&S.d, S.now, (uint8_t)ota_side, d, (uint8_t)(n + 2));
+}
+
+static void test_update(int side, uint32_t size, double loss, int64_t usb_us, bool typing) {
+    uint8_t hash[32], b[26] = {(uint8_t)side, 0};
+    uint32_t total = (size + RF_OTA_CHUNK - 1) / RF_OTA_CHUNK, sent = 0, seen = 0;
+    int64_t progress, erase_until = 0;
+
+    sim_init(loss);
+    run(1500000);
+    ota_side = side;
+    ota_n = ota_lost = ota_reports = 0;
+    memset(&ota_state, 0, sizeof(ota_state));
+    ota_sim_start((uint8_t)side, size, ota_reply, hash);
+    memcpy(b + 2, &size, 4);
+    memcpy(b + 6, hash, 16);
+    ota_send(RF_OTA_BEGIN, b, 22);
+    ota_send(RF_OTA_BEGIN2, hash + 16, 16);
+    S.lat_n = 0;
+    S.lat_sum = S.lat_max = 0;
+    S.pc_edges = S.left_edges = 0;
+    int64_t t0 = S.now, t_data = 0, next_key = S.now;
+    bool down[43] = {0};
+    progress = S.now;
+    while (ota_state.phase != RF_OTA_READY && ota_state.phase != RF_OTA_FAILED && S.now - t0 < 300000000) {
+        if (typing && S.now >= next_key) {
+            int k = (int)(rnd() % 43);
+            down[k] = !down[k];
+            key(k, down[k]);
+            next_key = S.now + 30000 + rnd() % 60000;
+        }
+        /* 機器側: 1 ページの消去には 150ms かかる(部分消去と休み) */
+        for (int i = 0; i < ota_n; i++) {
+            ota_sim_record(ota_q[i], ota_len[i]);
+        }
+        ota_n = 0;
+        if (S.now >= erase_until) {
+            if (ota_sim_step()) {
+                erase_until = S.now + (ota_state.phase == RF_OTA_ERASING ? 15000 : 3000);
+            }
+        }
+        if (ota_state.next != seen) {
+            seen = ota_state.next;
+            progress = S.now;
+        }
+        if (ota_state.phase == RF_OTA_RECEIVING) {
+            t_data = t_data ? t_data : S.now;
+            if (sent < total && sent < seen + 24u) {
+                size_t n = ota_sim_chunk(b, size, sent);
+                sent += ota_send(RF_OTA_DATA, b, n);
+            } else if (S.now - progress > 200000) {
+                int before = ota_reports;
+                ota_send(RF_OTA_POLL, NULL, 0);
+                for (int i = 0; i < 200 && ota_reports == before; i++) {
+                    run(1000);
+                    for (int j = 0; j < ota_n; j++) {
+                        ota_sim_record(ota_q[j], ota_len[j]);
+                    }
+                    ota_n = 0;
+                }
+                sent = seen = ota_state.next;
+                progress = S.now;
+            }
+        } else if (S.now - progress > 250000) {
+            ota_send(RF_OTA_POLL, NULL, 0); /* 状態を聞く。左の受信の間隔も短いままになる */
+            progress = S.now;
+        }
+        run(usb_us);
+    }
+    double sec = (S.now - t_data) / 1e6;
+    CHECK(ota_state.phase == RF_OTA_READY, "更新 %d %d next=%u/%u", ota_state.phase, ota_state.err,
+          ota_state.next, total);
+    CHECK(ota_sim_same(size), "受信した内容");
+    CHECK(loss > 0.1 || S.d.n_hop <= 3, "左右の衝突でチャネルを変えない %u", S.d.n_hop);
+    CHECK(S.drops[1] + S.drops[2] + S.left_drops == 0, "更新中に切断しない %d %d %d", S.drops[1], S.drops[2],
+          S.left_drops);
+    run(300000);
+    if (typing) {
+        same_state("更新中の打鍵");
+        CHECK(S.pc_edges == S.left_edges, "変化の回数 %d / %d", S.pc_edges, S.left_edges);
+    }
+    printf("  %s %u KB 損失 %.0f%% USB %.1fms/回%s: 転送 %.1f 秒(%.1f KB/秒)、受信側で捨てた %d、チャネル変更 %u",
+           side == RF_LEFT ? "左" : "右", (unsigned)(size / 1024), loss * 100, usb_us / 1000.0,
+           typing ? " + 打鍵" : "", sec, size / sec / 1024, ota_lost, S.d.n_hop);
+    if (typing) {
+        printf("、左の打鍵 平均 %.2fms 最大 %.2fms", (double)S.lat_sum / S.lat_n / 1000,
+               (double)S.lat_max / 1000);
+    }
+    printf("\n");
+    /* 更新が終わると左は 1 秒間隔に戻る。間隔を延ばすときに、ドングルが切断と判断しない */
+    memset(S.left_phys, 0, 6);
+    S.n[RF_LEFT].p.held = false;
+    push_left();
+    run(5000000);
+    CHECK(S.drops[1] + S.drops[2] + S.left_drops == 0, "更新の後に切断しない %d", S.left_drops);
+    ota_sim_end();
+    ota_side = 0;
+}
+
+/* 途中でドングルが再起動しても、続きから再開できる */
+static void test_update_resume(void) {
+    uint8_t hash[32], b[26];
+    uint32_t size = 0x4000, total = (size + RF_OTA_CHUNK - 1) / RF_OTA_CHUNK;
+
+    sim_init(0.02);
+    run(1500000);
+    ota_side = RF_LEFT;
+    ota_n = 0;
+    memset(&ota_state, 0, sizeof(ota_state));
+    ota_sim_start(RF_LEFT, size, ota_reply, hash);
+    CHECK(!rf_prx_ota(&S.d, S.now, RF_PAIRING, b, 2) && !rf_prx_ota(&S.d, S.now, 3, b, 2), "局の番号");
+    for (int round = 0; round < 6 && ota_state.phase != RF_OTA_READY; round++) {
+        b[0] = RF_LEFT, b[1] = 0;
+        memcpy(b + 2, &size, 4);
+        memcpy(b + 6, hash, 16);
+        CHECK(ota_send(RF_OTA_BEGIN, b, 22) && ota_send(RF_OTA_BEGIN2, hash + 16, 16), "開始");
+        uint32_t had = ota_state.next;
+        for (int i = 0; i < 400 && ota_state.phase != RF_OTA_READY; i++) {
+            if (ota_state.phase == RF_OTA_RECEIVING && i > 100) {
+                uint32_t next = ota_state.next;
+                for (uint32_t k = next; k < next + 8 && k < total; k++) {
+                    size_t n = ota_sim_chunk(b, size, k);
+                    ota_send(RF_OTA_DATA, b, n);
+                }
+            }
+            for (int j = 0; j < 20; j++) {
+                run(1000);
+                for (int q = 0; q < ota_n; q++) {
+                    ota_sim_record(ota_q[q], ota_len[q]);
+                }
+                ota_n = 0;
+                ota_sim_step();
+            }
+            if (round < 2 && i == 130) {
+                break;
+            }
+        }
+        CHECK(ota_state.next >= had && ota_state.next, "続きから %u → %u", had, ota_state.next);
+        if (round < 2) {
+            dongle_off();
+            CHECK(ota_state.phase == RF_OTA_RECEIVING, "途中 %d", ota_state.phase);
+            run(1000000);
+            dongle_boot(true);
+            CHECK(!ota_send(RF_OTA_POLL, NULL, 0), "つながる前は送れない");
+            run(3000000);
+        }
+    }
+    CHECK(ota_state.phase == RF_OTA_READY && ota_sim_same(size), "再開後の完了");
+    ota_sim_end();
+    ota_side = 0;
+}
+
 /* 右の無線使用時間から平均電流を見積もる(RF.md の表の元) */
 static void test_power(void) {
     static const struct {
@@ -1337,7 +1523,18 @@ int main(void) {
     RUN(test_pairing(0.2));
     RUN(test_bad_channels());
     RUN(test_hop_clean());
+    RUN(test_update(RF_RIGHT, 317184, 0, 2000, false));
+    RUN(test_update(RF_LEFT, 211712, 0, 2000, false));
+    RUN(test_update(RF_RIGHT, 100000, 0.05, 2000, true));
+    RUN(test_update(RF_LEFT, 100000, 0.05, 2000, true));
+    RUN(test_update(RF_LEFT, 40000, 0.3, 1000, true));
+    RUN(test_update(RF_LEFT, 40000, 0, 200, true));
+    RUN(test_update(RF_RIGHT, 40000, 0, 200, true));
+    RUN(test_update_resume());
     RUN(test_power());
+    int n;
+    failures += test_ota(&n);
+    checks += n;
     printf("%d 件中 %d 件が失敗\n", checks, failures);
     return failures != 0;
 }

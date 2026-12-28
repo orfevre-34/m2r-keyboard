@@ -118,6 +118,12 @@ fn open(api: &mut hidapi::HidApi) -> Option<hidapi::HidDevice> {
     api.open_path(&path).ok()
 }
 
+/// 左右のファームウェアの更新 (ota.rs) 用に、別のハンドルで開く
+#[cfg(any(windows, target_os = "macos"))]
+pub fn open_device() -> Option<hidapi::HidDevice> {
+    open(&mut hidapi::HidApi::new().ok()?)
+}
+
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn watch(_on_change: impl FnMut(Option<DongleState>) + Send + 'static) {}
 

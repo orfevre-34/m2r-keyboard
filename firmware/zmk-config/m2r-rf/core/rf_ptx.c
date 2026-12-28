@@ -101,6 +101,9 @@ void rf_ptx_push(struct rf_ptx *p, uint8_t type, const void *data, uint8_t len, 
 
 static int64_t interval(const struct rf_ptx *p, int64_t now) {
     if (p->station == RF_LEFT) {
+        if (now < p->fast_until) {
+            return RF_POLL_ACTIVE_US;
+        }
         return p->held ? RF_KEEPALIVE_HELD_US : RF_KEEPALIVE_US;
     }
     int64_t idle = now - p->last_activity;
@@ -131,7 +134,9 @@ int64_t rf_ptx_next(struct rf_ptx *p, int64_t now) {
         return INT64_MAX;
     case RF_PTX_LINKED:
         if (p->fails == 0 && p->arq.q.count == 0) {
-            t = p->last_ok + interval(p, now);
+            /* ドングルは、知らされた時間を基に切断を判断する。間隔を延ばすときも、次の 1 回は守る */
+            int64_t gap = interval(p, now);
+            t = p->last_ok + (p->promised && p->promised < gap ? p->promised : gap);
             if (p->ack_at && p->ack_at < t) {
                 t = p->ack_at;
             }
@@ -150,7 +155,10 @@ size_t rf_ptx_build(struct rf_ptx *p, int64_t now, uint8_t *f) {
     p->n_tx++;
     if (p->state == RF_PTX_LINKED) {
         uint8_t body[RF_BODY_MAX];
-        int64_t hint = interval(p, now) / RF_HINT_UNIT_US + 1;
+        int64_t hint;
+
+        p->promised = interval(p, now);
+        hint = p->promised / RF_HINT_UNIT_US + 1;
 
         body[0] = (p->fails > RF_DATA_RETRIES ? RF_DATA_RETRIES : p->fails) |
                   (p->held ? RF_DATA_HELD : 0) | (p->resume ? RF_DATA_RESUME : 0);
@@ -221,6 +229,9 @@ static void accept_ack(struct rf_ptx *p, int64_t now, const uint8_t *body, int l
         while ((n = rf_rec_decode(b, (size_t)left, &rec)) > 0) {
             rec.age += RF_HOP_US / RF_AGE_UNIT_US;
             rf_ptx_activity(p, now); /* 左の打鍵中は右の間隔も短く保つ */
+            if (rec.type == RF_REC_OTA) {
+                p->fast_until = now + RF_OTA_FAST_US;
+            }
             p->cb->record(p->ctx, &rec);
             b += n;
             left -= n;

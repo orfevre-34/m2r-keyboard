@@ -436,8 +436,6 @@ void m2r_rf_on_event(const struct m2r_rf_event *ev) {
     }
 }
 
-bool m2r_rf_alone(void) { return !left_linked; }
-
 void m2r_rf_on_overflow(void) {
     uint8_t keys[M2R_RF_KEYS_LEN];
 

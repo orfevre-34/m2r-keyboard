@@ -1,6 +1,7 @@
 mod ble;
 mod dongle;
 mod flasher;
+mod ota;
 mod settings;
 mod studio;
 mod usb;
@@ -19,7 +20,7 @@ use serde::Serialize;
 use settings::{load_settings, save_settings, set_autostart, AppSettings};
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use studio::{StudioBinding, StudioSnapshot};
 use updater::AppUpdateInfo;
@@ -105,6 +106,10 @@ struct AppState {
     /// 最後に使っていた経路 (切り替わりの通知に使う)
     last_link: Mutex<String>,
     pending_switch: Mutex<Option<(u8, std::time::Instant)>>,
+    /// 実行中の無線更新を中止する印。更新していなければ None
+    update_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    /// Bluetooth での更新のために再起動させ、まだ書き込めていない側 (ota::LEFT / RIGHT)
+    ota_waiting: Mutex<Option<u8>>,
 }
 
 fn show_settings(app: &AppHandle) {
@@ -1462,6 +1467,34 @@ async fn list_ble_devices() -> Result<Vec<BleDeviceInfo>, String> {
         .map_err(|e| format!("Task join error: {e}"))?
 }
 
+/// 制御コマンド (layer_gatt.c の 7d2e0003) を、いまの接続先へ送る
+async fn send_control(state: &Arc<AppState>, dev_id: String, payload: Vec<u8>) -> Result<(), String> {
+    if matches!(dev_id.as_str(), "usb" | "dongle") {
+        return tokio::task::spawn_blocking(move || live_request(&dev_id, 1, &payload).map(|_| ()))
+            .await
+            .map_err(|e| format!("Control task error: {e}"))?;
+    }
+    if dev_id.is_empty() {
+        return Err("接続先の BLE デバイスが見つかりません。先に更新を実行してください。".into());
+    }
+
+    // 既存購読ハンドルが開いていればそれを再利用して制御コマンドを送る
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let guard = state.layer_sub.lock().await;
+        if let Some(sub) = guard.as_ref().filter(|s| s.device_id == dev_id) {
+            if sub.send_control(&payload).is_ok() {
+                return Ok(());
+            }
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = state;
+    tokio::task::spawn_blocking(move || ble::send_m2r_control(&dev_id, &payload))
+        .await
+        .map_err(|e| format!("Control task error: {e}"))?
+}
+
 async fn send_control_and_refresh(
     app: AppHandle,
     state: Arc<AppState>,
@@ -1472,40 +1505,7 @@ async fn send_control_and_refresh(
     if dev_id == "dongle" {
         return Err("Bluetooth の操作には接続の切り替えが必要です".into());
     }
-    if dev_id == "usb" {
-        usb::request(1, &[opcode, arg])?;
-        tokio::time::sleep(std::time::Duration::from_millis(180)).await;
-        return Ok(poll_once(app, state).await);
-    }
-    if dev_id.is_empty() {
-        return Err("接続先の BLE デバイスが見つかりません。先に更新を実行してください。".into());
-    }
-
-    // 既存購読ハンドルが開いていればそれを再利用して制御コマンドを送る
-    #[cfg(any(windows, target_os = "macos"))]
-    let sent_via_sub = {
-        let guard = state.layer_sub.lock().await;
-        if let Some(sub) = guard.as_ref() {
-            if sub.device_id == dev_id {
-                Some(sub.send_control(opcode, arg))
-            } else {
-                None
-            }
-        } else {
-            None
-        }
-    };
-    #[cfg(not(any(windows, target_os = "macos")))]
-    let sent_via_sub: Option<Result<(), String>> = None;
-
-    match sent_via_sub {
-        Some(Ok(())) => {}
-        _ => {
-            tokio::task::spawn_blocking(move || ble::send_m2r_control(&dev_id, opcode, arg))
-                .await
-                .map_err(|e| format!("Control task error: {e}"))??;
-        }
-    }
+    send_control(&state, dev_id, vec![opcode, arg]).await?;
 
     // キーボード側の遅延実行 (50ms) 完了を待ってから最新状態を取得
     tokio::time::sleep(std::time::Duration::from_millis(180)).await;
@@ -2064,10 +2064,8 @@ fn list_uf2_artifacts(state: State<'_, Arc<AppState>>) -> Vec<Uf2Artifact> {
     flasher::list_uf2_artifacts(&root)
 }
 
-#[tauri::command]
-async fn dfu(state: State<'_, Arc<AppState>>, mode: String, target: Option<String>,
-             name: Option<String>) -> Result<Vec<String>, String> {
-    if !matches!(mode.as_str(), "serial" | "ota") { return Err("DFU mode".into()); }
+/// dfu.py を uv で実行するコマンド
+fn dfu_command(args: &[&str]) -> tokio::process::Command {
     let uv = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .map(|home| PathBuf::from(home).join(".local/bin").join(if cfg!(windows) { "uv.exe" } else { "uv" }))
         .filter(|p| p.is_file()).unwrap_or_else(|| PathBuf::from("uv"));
@@ -2075,19 +2073,248 @@ async fn dfu(state: State<'_, Arc<AppState>>, mode: String, target: Option<Strin
     #[cfg(windows)]
     cmd.creation_flags(0x08000000);
     cmd.args(["run", "--no-project", "--with", "adafruit-nrfutil==0.5.3.post16",
-              "--with", "bleak==1.1.1", "python", "-I", "-X", "utf8", "-c", include_str!("dfu.py"), &mode]);
+              "--with", "bleak==1.1.1", "python", "-I", "-X", "utf8", "-c", include_str!("dfu.py")])
+        .args(args);
+    cmd
+}
+
+fn uv_missing(e: std::io::Error) -> String {
+    format!("uv を起動できません。インストールと PATH を確認してください ({e})")
+}
+
+/// USB シリアル DFU。target がなければ更新先の一覧を返す
+#[tauri::command]
+async fn dfu(state: State<'_, Arc<AppState>>, target: Option<String>,
+             name: Option<String>) -> Result<Vec<String>, String> {
+    let mut cmd = dfu_command(&["serial"]);
     if let Some(target) = &target {
         let file = name.filter(|n| matches!(n.as_str(), "m2r_left.uf2" | "m2r_right.uf2"))
             .ok_or("左右の UF2 を選択してください")?;
         let root = PathBuf::from(&state.settings.lock().unwrap().zmk_config_path);
         cmd.arg(target).arg(root.join("out").join(file));
     }
-    let out = cmd.output().await.map_err(|e| format!("uv を起動できません。インストールと PATH を確認してください ({e})"))?;
+    let out = cmd.output().await.map_err(uv_missing)?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("DFU error").into());
     }
     if target.is_some() { return Ok(vec![]); }
     serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+}
+
+/// 左右のファームウェアを無線で更新する。method は "rf" (2.4GHz ドングル) か "ota" (Bluetooth)。
+/// data がなければ out/ の m2r_left.uf2 / m2r_right.uf2 を使う。進み具合は "firmware-progress" で送る
+#[tauri::command]
+async fn update_firmware(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    method: String,
+    side: String,
+    data: Option<Vec<u8>>,
+    retry: bool,
+) -> Result<(), String> {
+    let state = state.inner().clone();
+    let side_id = ota::side_id(&side)?;
+    if !matches!(method.as_str(), "rf" | "ota") {
+        return Err(format!("更新方法が不正です: {method}"));
+    }
+    let raw = match data {
+        Some(d) => d,
+        None => {
+            let root = PathBuf::from(&state.settings.lock().unwrap().zmk_config_path);
+            let path = root.join("out").join(format!("m2r_{side}.uf2"));
+            std::fs::read(&path).map_err(|e| format!("{} を読めません: {e}", path.display()))?
+        }
+    };
+    let image = ota::parse_uf2(&raw)?;
+    ota::check(&image, side_id, method == "rf")?;
+    if retry && *state.ota_waiting.lock().unwrap() != Some(side_id) {
+        return Err("待ち受け中の本体が分かりません。最初からやり直してください。".into());
+    }
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut running = state.update_cancel.lock().unwrap();
+        if running.is_some() {
+            return Err("ほかの更新が実行中です。".into());
+        }
+        *running = Some(cancel.clone());
+    }
+    let mut progress = ota::Tracker::new(&method, &side, {
+        let app = app.clone();
+        move |p: &ota::Progress| { let _ = app.emit("firmware-progress", p); }
+    });
+    let result = if method == "rf" {
+        let task = tokio::task::spawn_blocking(move || {
+            let result = update_over_rf(&image, side_id, &cancel, &mut progress);
+            (progress, result)
+        }).await;
+        match task {
+            Ok((p, result)) => { progress = p; result }
+            Err(e) => {
+                *state.update_cancel.lock().unwrap() = None;
+                return Err(format!("更新の処理が異常終了しました: {e}"));
+            }
+        }
+    } else {
+        update_over_bluetooth(&state, &raw, side_id, retry, &cancel, &mut progress).await
+    };
+    *state.update_cancel.lock().unwrap() = None;
+    let waiting = *state.ota_waiting.lock().unwrap() == Some(side_id);
+    progress.finish(&result, method == "ota" && waiting);
+    result
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn update_over_rf<F: FnMut(&ota::Progress)>(
+    image: &[u8], side: u8, cancel: &AtomicBool, progress: &mut ota::Tracker<F>,
+) -> Result<(), String> {
+    progress.update("connect", 0, 0);
+    let mut link = ota::Dongle::open(side)?;
+    let session = ble::now_unix_sec() as u8;
+    ota::update_over_dongle(&mut link, image, side, session, cancel,
+                            &mut |phase, done, total| progress.update(phase, done, total))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn update_over_rf<F: FnMut(&ota::Progress)>(
+    _: &[u8], _: u8, _: &AtomicBool, _: &mut ota::Tracker<F>,
+) -> Result<(), String> {
+    Err("ドングル未対応".into())
+}
+
+/// dfu.py が標準出力に書く 1 行
+#[derive(serde::Deserialize)]
+struct DfuLine {
+    phase: String,
+    #[serde(default)]
+    done: u32,
+    #[serde(default)]
+    total: u32,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    waiting: bool,
+}
+
+/// 本体を OTA モードで再起動させ、dfu.py で書き込む。どちらを再起動させたかは Console が決めるので、
+/// 書き込むファイルを取り違えない
+async fn update_over_bluetooth<F: FnMut(&ota::Progress)>(
+    state: &Arc<AppState>, raw: &[u8], side: u8, retry: bool, cancel: &AtomicBool,
+    progress: &mut ota::Tracker<F>,
+) -> Result<(), String> {
+    use std::time::{Duration, Instant};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    // 再起動の途中で接続先の表示が変わっても、最初の接続先へ送る
+    let dev_id = state.status.lock().unwrap().device_id.clone();
+    if !retry && dev_id.is_empty() {
+        return Err("キーボードにつながっていません。接続してからやり直してください。".into());
+    }
+    progress.update("prepare", 0, 0);
+    let file = std::env::temp_dir().join(format!("m2r-ota-{}.uf2", std::process::id()));
+    std::fs::write(&file, raw).map_err(|e| format!("一時ファイルを書けません: {e}"))?;
+    let mut child = dfu_command(&["ota", &file.to_string_lossy(), if retry { "retry" } else { "restart" }])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(uv_missing)?;
+    let mut input = child.stdin.take();
+    let mut lines = BufReader::new(child.stdout.take().ok_or("dfu.py の出力を読めません")?).lines();
+    let mut stderr = child.stderr.take().ok_or("dfu.py の出力を読めません")?;
+    let errors = tokio::spawn(async move {
+        let mut b = Vec::new();
+        let _ = stderr.read_to_end(&mut b).await;
+        String::from_utf8_lossy(&b).lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").to_string()
+    });
+
+    let mut heard = Instant::now();
+    let mut result = None;
+    while result.is_none() {
+        // 初回は uv が部品を取得するので長く待つ。その後の各段階の時間制限は dfu.py にある
+        if heard.elapsed() > Duration::from_secs(if progress.now.phase == "prepare" { 300 } else { 120 }) {
+            result = Some(Err("更新の処理が応答しません。".to_string()));
+            break;
+        }
+        if cancel.load(Ordering::Relaxed) && progress.now.phase == "prepare" {
+            result = Some(Err(ota::CANCELLED.to_string()));
+            break;
+        }
+        if cancel.load(Ordering::Relaxed) && progress.now.cancellable {
+            input = None; // 標準入力を閉じると中止する
+        }
+        let line = match tokio::time::timeout(Duration::from_millis(100), lines.next_line()).await {
+            Err(_) => continue,
+            Ok(Ok(Some(line))) => line,
+            Ok(_) => break,
+        };
+        heard = Instant::now();
+        let Ok(p) = serde_json::from_str::<DfuLine>(&line) else { continue };
+        match p.phase.as_str() {
+            "done" => {
+                *state.ota_waiting.lock().unwrap() = None;
+                result = Some(Ok(()));
+            }
+            "failed" => {
+                *state.ota_waiting.lock().unwrap() = p.waiting.then_some(side);
+                result = Some(Err(p.message));
+            }
+            phase => {
+                progress.update(phase, p.done, p.total);
+                if phase == "reboot" {
+                    let mut payload = vec![ble::M2R_CMD_OTA, (side == ota::LEFT) as u8];
+                    payload.extend_from_slice(b"OTA!");
+                    if let Err(e) = send_control(state, dev_id.clone(), payload).await {
+                        result = Some(Err(format!(
+                            "{}を更新用に再起動できません。左右の接続を確かめてください。ファームウェアが古い場合は、リセットを 2 回押し、USB で 1 回書き込んでください。({e})",
+                            ota::side_name(side))));
+                        break;
+                    }
+                    *state.ota_waiting.lock().unwrap() = Some(side);
+                    if let Some(i) = input.as_mut() {
+                        let _ = i.write_all(b"go\n").await;
+                        let _ = i.flush().await;
+                    }
+                }
+            }
+        }
+    }
+    drop(input);
+    if tokio::time::timeout(Duration::from_secs(5), child.wait()).await.is_err() {
+        let _ = child.kill().await;
+    }
+    let _ = std::fs::remove_file(&file);
+    match result {
+        Some(r) => r,
+        None => Err(format!("更新の処理が途中で終わりました: {}", errors.await.unwrap_or_default())),
+    }
+}
+
+#[tauri::command]
+fn cancel_update(state: State<'_, Arc<AppState>>) {
+    if let Some(cancel) = state.update_cancel.lock().unwrap().as_ref() {
+        cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// BLE モードの左右を、2.4GHz ドングルへの接続に切り替える。再起動してつながるまで待つ
+#[tauri::command]
+async fn switch_to_dongle(state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    let state = state.inner().clone();
+    let dev_id = state.status.lock().unwrap().device_id.clone();
+    if dev_id == "dongle" {
+        return Ok(());
+    }
+    send_control(&state, dev_id, vec![ble::M2R_CMD_USE_DONGLE, 1]).await
+        .map_err(|e| format!("Console からは切り替えられません。BT レイヤーの J を押してください。({e})"))?;
+    for _ in 0..60 {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        if state.dongle.lock().unwrap().is_some_and(|d| d.right) {
+            return Ok(());
+        }
+    }
+    Err("30 秒以内にドングルへつながりませんでした。左右とも Bluetooth でつながっていることと、ドングルとの登録を確かめてください。".into())
 }
 
 #[tauri::command]
@@ -2246,6 +2473,8 @@ pub fn run() {
         dongle: Mutex::new(None),
         last_link: Mutex::new(String::new()),
         pending_switch: Mutex::new(None),
+        update_cancel: Mutex::new(None),
+        ota_waiting: Mutex::new(None),
     });
 
     let app = tauri::Builder::default()
@@ -2441,6 +2670,9 @@ pub fn run() {
             list_uf2_artifacts,
             flash_uf2_file,
             dfu,
+            update_firmware,
+            cancel_update,
+            switch_to_dongle,
             build_firmware,
             get_app_version,
             check_app_update,

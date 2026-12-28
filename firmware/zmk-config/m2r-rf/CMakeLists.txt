@@ -2,7 +2,12 @@ if(CONFIG_M2R_RF)
   zephyr_include_directories(core src)
   target_sources(app PRIVATE
     core/rf_crypto.c core/rf_queue.c core/rf_proto.c core/rf_ptx.c
-    src/rf_radio.c src/rf_crypto_port.c src/m2r_rf.c src/m2r_rf_link.c)
+    core/rf_boot.c core/rf_ota.c
+    src/rf_radio.c src/rf_crypto_port.c src/m2r_rf.c src/m2r_rf_link.c
+    src/m2r_rf_ota.c src/m2r_rf_swap.c)
+  # RAM で実行する関数。フラッシュ上の関数や表を使うコードを、コンパイラーに作らせない
+  set_property(SOURCE src/m2r_rf_swap.c TARGET_DIRECTORY app APPEND PROPERTY COMPILE_OPTIONS
+    -fno-builtin -fno-tree-loop-distribute-patterns -fno-jump-tables -fno-stack-protector)
 
   # BLE のスタックを起動する箇所だけを差し替える。BLE モードでは元の関数をそのまま呼ぶ
   set(wraps bt_enable)

@@ -29,6 +29,8 @@ enum rf_rec_type {
     RF_REC_LIVE,  /* Console request/reply */
     RF_REC_LAYER, /* active layer and capabilities */
     RF_REC_HOST,  /* ドングル → 右: struct rf_host(PC の OS の推定) */
+    RF_REC_OTA,   /* ドングル → 左右: ファームウェアの更新(rf_ota.h) */
+    RF_REC_OTA_STATE, /* 左右 → ドングル: 更新の状態 */
 };
 
 struct rf_mouse {

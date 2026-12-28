@@ -2809,3 +2809,27 @@ body.osd-root #root {
     animation: none;
   }
 }
+
+/* 無線更新 */
+.update-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.update-progress progress {
+  width: 100%;
+  height: 6px;
+}
+.file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+label.btn {
+  position: relative;
+}
+label.btn:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

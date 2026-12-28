@@ -1,4 +1,4 @@
-/* 左右共通: モードの保存と切り替え、復帰操作、無線の実行。設計は firmware/zmk-config/RF.md。 */
+/* 左右共通: モードの保存と切り替え、起動時のキー、無線の実行。設計は firmware/zmk-config/RF.md。 */
 #pragma once
 
 #include <stdbool.h>
@@ -32,8 +32,6 @@ void m2r_rf_reboot_in(uint32_t delay_ms);
 bool m2r_rf_rebooting(void);
 /* 次の起動を BLE にして再起動する。設定を保存できなくても BLE で起動する */
 void m2r_rf_go_ble(uint32_t delay_ms);
-/* もう片方と 2.4GHz でつながっていないか。左右がそれぞれ実装する */
-bool m2r_rf_alone(void);
 /* 再起動して、保存済みとは逆のモードを 1 回だけ試す。設定は書き換えない(左が右を探すときに使う) */
 void m2r_rf_probe_other(void);
 /* この起動が、逆のモードを試しているところか */
@@ -66,6 +64,8 @@ bool m2r_rf_link_peer(void);
 void m2r_rf_link_push(uint8_t type, const void *data, uint8_t len);
 void m2r_rf_link_held(bool held);
 void m2r_rf_link_activity(void);
+/* ファームウェア更新のレコードを、更新用のスレッドへ渡す(m2r_rf_ota.c)。割り込みから呼ぶ */
+void m2r_rf_ota_receive(const struct rf_rec *r);
 #if defined(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
 /* 最後に受け取った左のキーの状態、左の接続、ドングルの USB の状態 */
 void m2r_rf_link_latest(uint8_t *keys, size_t len, bool *left, bool *usb);

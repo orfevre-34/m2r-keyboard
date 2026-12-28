@@ -289,6 +289,8 @@ pub const M2R_CMD_SET_OUTPUT: u8 = 0x01;
 pub const M2R_CMD_SELECT_PROFILE: u8 = 0x02;
 pub const M2R_CMD_CLEAR_PROFILE: u8 = 0x03;
 pub const M2R_CMD_CLEAR_ALL: u8 = 0x04;
+pub const M2R_CMD_OTA: u8 = 0x05;
+pub const M2R_CMD_USE_DONGLE: u8 = 0x06;
 
 pub const M2R_ENC_CMD_SET_LAYER: u8 = 0x01;
 pub const M2R_ENC_CMD_SET_SPEEDS: u8 = 0x02;
@@ -838,10 +840,6 @@ mod win_ble {
         Ok(())
     }
 
-    fn write_control_char(ch: &GattCharacteristic, opcode: u8, arg: u8) -> Result<(), String> {
-        write_char_bytes(ch, &[opcode, arg])
-    }
-
     // Windows may deny discovery on a second service while notifications are active.
     // Enumerate the subscribed service, refreshing its attribute list after an update.
     fn library_characteristic(svc: &GattDeviceService) -> Result<GattCharacteristic, String> {
@@ -947,11 +945,11 @@ mod win_ble {
         }
 
         /// 保持済みの control キャラクタリスティックへ制御コマンドを書き込む
-        pub fn send_control(&self, opcode: u8, arg: u8) -> Result<(), String> {
+        pub fn send_control(&self, payload: &[u8]) -> Result<(), String> {
             let ch = self.control_ch.as_ref().ok_or_else(|| {
                 "M2R 制御キャラクタリスティックが見つかりません。最新ファームウェア（右）を書き込んでください。".to_string()
             })?;
-            write_control_char(ch, opcode, arg)
+            write_char_bytes(ch, payload)
         }
 
         /// 保持済みの encoder キャラクタリスティック (7d2e0004) からライブ設定を読む
@@ -1225,7 +1223,7 @@ mod win_ble {
     }
 
     /// M2R 制御キャラクタリスティック (7d2e0003) へ 2 バイトコマンド [opcode, arg] を書き込む
-    pub fn send_m2r_control(device_id: &str, opcode: u8, arg: u8) -> Result<(), String> {
+    pub fn send_m2r_control(device_id: &str, payload: &[u8]) -> Result<(), String> {
         let dev = BluetoothLEDevice::FromIdAsync(&HSTRING::from(device_id))
             .map_err(|e| format!("BLE open failed: {e}"))?
             .get()
@@ -1239,7 +1237,7 @@ mod win_ble {
             "M2R 制御キャラクタリスティックが見つかりません。最新ファームウェア（右）を書き込んでください。".to_string()
         })?;
 
-        write_control_char(&ch, opcode, arg)
+        write_char_bytes(&ch, payload)
     }
 
     /// ペアリング済みの BLE デバイス一覧を取得する
@@ -1876,12 +1874,12 @@ pub mod macos_ble {
         Ok(())
     }
 
-    pub fn send_m2r_control(device_id: &str, opcode: u8, arg: u8) -> Result<(), String> {
+    pub fn send_m2r_control(device_id: &str, payload: &[u8]) -> Result<(), String> {
         write_char_raw(
             device_id,
             M2R_LAYER_SERVICE_UUID_STR,
             M2R_CONTROL_CHAR_UUID_STR,
-            &[opcode, arg],
+            payload,
         )
     }
 
@@ -1992,8 +1990,8 @@ pub mod macos_ble {
             write_m2r_host_os(&self.device_id, payload)
         }
 
-        pub fn send_control(&self, opcode: u8, arg: u8) -> Result<(), String> {
-            send_m2r_control(&self.device_id, opcode, arg)
+        pub fn send_control(&self, payload: &[u8]) -> Result<(), String> {
+            send_m2r_control(&self.device_id, payload)
         }
 
         pub fn read_encoder_live(&self) -> Result<EncoderLiveState, String> {
@@ -2101,18 +2099,18 @@ pub fn poll_keyboard_status(name_filter: &str) -> KeyboardStatus {
     }
 }
 
-pub fn send_m2r_control(device_id: &str, opcode: u8, arg: u8) -> Result<(), String> {
+pub fn send_m2r_control(device_id: &str, payload: &[u8]) -> Result<(), String> {
     #[cfg(windows)]
     {
-        win_ble::send_m2r_control(device_id, opcode, arg)
+        win_ble::send_m2r_control(device_id, payload)
     }
     #[cfg(target_os = "macos")]
     {
-        macos_ble::send_m2r_control(device_id, opcode, arg)
+        macos_ble::send_m2r_control(device_id, payload)
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let _ = (device_id, opcode, arg);
+        let _ = (device_id, payload);
         Err("Unsupported platform".into())
     }
 }
