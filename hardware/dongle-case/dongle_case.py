@@ -28,6 +28,7 @@ TAPER_X0, TAPER_X1, PCB_LEN = 30.03, 31.64, 46.04
 SW1 = (10.617, 2.870)      # 上面から押すスイッチ
 SW1_H = 2.5
 SW2_Y = 2.870              # RESET。アンテナ側から +X 方向に押す
+SW2_TIP_X = 5.088          # RESET の操作部の先端 (データシートの寸法。写真からの実測は約 5.4)
 LEDS = [(28.194, 4.064), (28.194, -4.064)]
 
 # --- ケース ---
@@ -54,6 +55,16 @@ BTN_CLR = 0.15
 BTN_FLANGE_R, BTN_FLANGE_T = 2.3, 0.7
 BTN_GAP = 0.15
 BTN_PROUD = 0.4            # ボタンが上面から出る高さ
+
+# RESET ボタン。本体の端面の切り欠きに上から落とし込み、ふたで閉じ込める
+RST_Y0, RST_Y1 = 1.65, 6.15    # 指で押す面の幅。ふたの後端の板 (Y <= 0.5) を避けて片側に寄せている
+RST_Z0, RST_Z1 = 0.25, 2.75    # 基板の部品面とふたの天井の間
+RST_LIP_Z = -1.0               # 押す面の下端。基板の端より外側なので、部品面より下まで広げられる
+RST_CLR = 0.15
+RST_GAP = 0.24                 # 押していないときの、操作部とのすき間
+RST_PROUD = 0.4                # 端面から出る高さ
+RST_LIP_T = 0.9
+RST_EXTRA = (1.0, 2.0)          # 試作用に、押す面を外側へさらに出した版
 
 
 def outline(off, x_end):
@@ -145,7 +156,7 @@ def make_tray():
     t = chamfer(t.faces().sort_by(Axis.Z)[0].edges(), EDGE)
     t -= prism(outline(CLR, FRONT_X + 5), -PCB_T, CEIL_Z + 1)
     t -= box(3, 29, -5.8, 5.8, -PCB_T - 0.3, 0)            # 裏面のはんだの逃げ
-    t -= Pos(-1, SW2_Y, 0.75) * Rot(0, 90, 0) * Cylinder(0.75, 4)   # RESET のピン穴
+    t -= box(-3, 0, RST_Y0 - RST_CLR, RST_Y1 + RST_CLR, RST_LIP_Z - RST_CLR, CEIL_Z + 1)    # RESET ボタンの切り欠き
     t -= box(-3, -0.9, -5.5, -1.5, CEIL_Z - 0.7, CEIL_Z + 1)        # こじ開け用の切り欠き
     for x0, x1 in TABS_X:
         for side in (1, -1):
@@ -182,6 +193,17 @@ def make_button(dot_r):
     b = cyl(*SW1, dot_r, SW1_H, TOP_Z + BTN_PROUD)
     b = fillet(b.edges().sort_by(Axis.Z)[-1], 0.3)
     return b + cyl(*SW1, BTN_FLANGE_R, SW1_H, SW1_H + BTN_FLANGE_T)
+
+
+def make_reset_button(extra=0.0):
+    """extra: 押す面をさらに外側へ出す量。スイッチ側の長さは変えない (伸ばすと押されたままになる)"""
+    x0 = -CLR - WALL - RST_PROUD - extra
+    lip = box(x0, x0 + RST_LIP_T + extra, RST_Y0, RST_Y1, RST_LIP_Z, RST_Z1)
+    outer = lip.faces().sort_by(Axis.X)[0].edges()
+    lip = fillet(outer.filter_by(Axis.Z) + outer.filter_by(Axis.Y).sort_by(Axis.Z)[:1], 0.3)
+    b = lip + box(x0 + 0.5, 0.5, RST_Y0, RST_Y1, RST_Z0, RST_Z1)
+    b += box(-CLR + 0.05, 0.85, 0.7, 6.95, RST_Z0, RST_Z1)      # 抜け止めのつば
+    return b + box(0.5, SW2_TIP_X - RST_GAP, SW2_Y - 1.1, SW2_Y + 1.5, RST_Z0, RST_Z1)
 
 
 def write_3mf(path, objects):
@@ -221,7 +243,8 @@ def build():
     lid = make_lid(dot_r)
     for s in mark.solids():
         lid -= s
-    return {"tray": make_tray(), "lid": lid, "button": make_button(dot_r)}
+    return {"tray": make_tray(), "lid": lid, "button": make_button(dot_r),
+            "reset-button": make_reset_button()}
 
 
 def main():
@@ -229,15 +252,26 @@ def main():
     for name, s in p.items():
         s.label = name
     OUT.mkdir(exist_ok=True)
-    # 印刷の向き: 本体は底を下、ふたはロゴ面を下、ボタンはつばを下 (サポート不要)
+    # 印刷の向き: 本体は底を下、ふたはロゴ面を下、ボタンはつばを下、
+    # RESET ボタンは上面を下 (サポート不要)
     bed_tray = Pos(0, 0, -BOTTOM_Z) * p["tray"]
     bed_btn = Pos(30, 11, -SW1_H) * p["button"]
     bed_lid = Pos(0, 22, TOP_Z) * Rot(180, 0, 0) * p["lid"]
-    for name, s in (("tray", bed_tray), ("lid", bed_lid), ("button", bed_btn)):
+    bed_rst = Pos(12, 38, RST_Z1) * Rot(180, 0, 0) * p["reset-button"]
+    for name, s in (("tray", bed_tray), ("lid", bed_lid), ("button", bed_btn), ("reset-button", bed_rst)):
         export_stl(s, str(OUT / f"{name}.stl"), tolerance=0.01, angular_tolerance=0.2)
     write_3mf(OUT / "dongle-case.3mf", [("tray", [("tray", bed_tray)]),
                                         ("lid", [("lid", bed_lid)]),
-                                        ("button", [("button", bed_btn)])])
+                                        ("button", [("button", bed_btn)]),
+                                        ("reset-button", [("reset-button", bed_rst)])])
+    # 旧版 (RESET がピン穴) のケースから替える部品だけ
+    write_3mf(OUT / "reset-upgrade.3mf", [("tray", [("tray", bed_tray)]),
+                                          ("reset-button", [("reset-button", Pos(0, -20, 0) * bed_rst)])])
+    longs = [(f"reset-button-plus{e:g}mm", Pos(12, 12 * i, RST_Z1) * Rot(180, 0, 0) * make_reset_button(e))
+             for i, e in enumerate(RST_EXTRA)]
+    for name, s in longs:
+        export_stl(s, str(OUT / f"{name}.stl"), tolerance=0.01, angular_tolerance=0.2)
+    write_3mf(OUT / "reset-button-long.3mf", [(name, [(name, s)]) for name, s in longs])
     export_step(Compound(label="dongle-case", children=list(p.values())), str(OUT / "dongle-case.step"))
     for name, s in p.items():
         size = s.bounding_box().size
