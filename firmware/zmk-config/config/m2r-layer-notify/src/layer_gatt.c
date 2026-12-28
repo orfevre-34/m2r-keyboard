@@ -513,6 +513,8 @@ static void receive_usb(const struct device *dev, void *user) {
 #include <zmk/battery.h>
 #include <zmk/split/central.h>
 
+extern uint8_t m2r_output_flags(void);
+
 int m2r_live_request(uint8_t op, uint8_t *data, uint8_t len, uint8_t *out) {
     if (len) {
         switch (op) {
@@ -534,7 +536,7 @@ int m2r_live_request(uint8_t op, uint8_t *data, uint8_t len, uint8_t *out) {
         out[1] = zmk_battery_state_of_charge();
         out[2] = 255;
         if (zmk_split_central_get_peripheral_battery_level(0, &out[2]) || !out[2]) out[2] = 255;
-        out[3] = m2r_game_active() | (m2r_switch_target() << 6);
+        out[3] = m2r_game_active() | m2r_output_flags() | (m2r_switch_target() << 6);
         return 4;
     default: return -EINVAL;
     }

@@ -16,6 +16,12 @@
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
+/* Console が切り替えを表示するための状態。bit1 = 対応、bit2 = USB へ出力中、bit3 = USB を優先 */
+uint8_t m2r_output_flags(void) {
+    return BIT(1) | (zmk_endpoint_get_selected().transport == ZMK_TRANSPORT_USB ? BIT(2) : 0) |
+           (zmk_endpoint_get_preferred_transport() == ZMK_TRANSPORT_USB ? BIT(3) : 0);
+}
+
 #if IS_ENABLED(CONFIG_SETTINGS) && IS_ENABLED(CONFIG_ZMK_USB) && IS_ENABLED(CONFIG_ZMK_BLE)
 
 /* ZMK の app/src/endpoints.c が使う名前。"preferred" は旧形式で、読み込み時に "preferred2" へ移される */

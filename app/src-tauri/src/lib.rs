@@ -272,6 +272,54 @@ fn resolve_osd_os_label(
     }
 }
 
+/// 2.4GHz の間に、USB と無線の出力先が変わったことを知らせる
+fn dongle_output_notice(tb: &TransportBtState, host_os: &HostOsState, settings: &AppSettings) -> OsdNotice {
+    let prefer_usb = tb.preferred_transport == "usb";
+    let (kind, title, subtitle, state_kind, state_label) = match tb.selected_transport.as_str() {
+        "usb" => ("usb", "USB 出力", "有線モードに切替", "usb", "有線"),
+        "ble" if prefer_usb => ("dongle", "USB 優先（未接続）", "ドングルで継続", "paired", "USB未接続"),
+        "ble" => ("dongle", "ドングル出力", "ワイヤレスモードに切替", "connected", "接続中"),
+        _ if prefer_usb => ("dongle", "USB 優先（未接続）", "接続待機中", "open", "未接続"),
+        _ => ("dongle", "ドングル出力", "接続待機中", "open", "未接続"),
+    };
+    OsdNotice {
+        seq: 0,
+        kind: kind.into(),
+        title: title.into(),
+        subtitle: subtitle.into(),
+        os_label: resolve_osd_os_label(tb, host_os),
+        state_kind: state_kind.into(),
+        state_label: state_label.into(),
+        selected_transport: if kind == "usb" { "usb" } else { "dongle" }.into(),
+        active_profile: tb.active_profile,
+        profiles: Vec::new(),
+        theme: settings.theme.clone(),
+        duration_ms: OSD_DEFAULT_DURATION_MS,
+    }
+}
+
+/// ドングルから読んだ出力先の変化。再接続の直後は出力先が USB から無線へ自動で戻るので、
+/// 無線を優先したままの変化は知らせない
+fn detect_dongle_output_osd(
+    prev: Option<dongle::DongleState>,
+    next: Option<dongle::DongleState>,
+    host_os: &HostOsState,
+    settings: &AppSettings,
+) -> Option<OsdNotice> {
+    let (old, (usb, prefer_usb)) = (prev?.output?, next?.output?);
+    if old == (usb, prefer_usb) || (!old.1 && !prefer_usb) {
+        return None;
+    }
+    let name = |usb: bool| if usb { "usb" } else { "ble" }.to_string();
+    let tb = TransportBtState {
+        available: true,
+        selected_transport: name(usb),
+        preferred_transport: name(prefer_usb),
+        ..Default::default()
+    };
+    Some(dongle_output_notice(&tb, host_os, settings))
+}
+
 /// 出力モード (USB/BLE) または BT 接続先プロファイルの変化を検知して OSD 通知を生成する。
 /// 初回接続直後 (`!prev.available`) や変化なしの場合は `None` を返す。
 fn detect_transport_bt_osd(
@@ -289,6 +337,9 @@ fn detect_transport_bt_osd(
     let profile_changed = prev.active_profile != next.active_profile;
     if !transport_changed && !profile_changed {
         return None;
+    }
+    if transport_changed && host_os.dongle.as_ref().is_some_and(|d| d.active) {
+        return Some(dongle_output_notice(next, host_os, settings));
     }
 
     let profile_idx = next.active_profile;
@@ -1134,6 +1185,7 @@ fn detect_link_osd(prev: &str, status: &KeyboardStatus, settings: &AppSettings) 
 fn start_dongle_watch(app: AppHandle, state: Arc<AppState>) {
     // Keep momentary layers out of the slow status/history poll.
     let (live_app, live_state) = (app.clone(), state.clone());
+    let mut usb_output = None;
     std::thread::spawn(move || loop {
         let id = {
             let st = live_state.status.lock().unwrap();
@@ -1143,6 +1195,13 @@ fn start_dongle_watch(app: AppHandle, state: Arc<AppState>) {
             "usb" => usb::telemetry().map(|b| {
                 let target = b[3] >> 6;
                 if matches!(target, 1 | 2) { switch_started(&live_app, &live_state, target); }
+                // 定期の状態確認 (30 秒ごと) を待たずに、切り替えを表示する
+                let output = dongle::parse_output(b[3]);
+                if usb_output.is_some() && output.is_some() && usb_output != output {
+                    let (app, state) = (live_app.clone(), live_state.clone());
+                    tauri::async_runtime::spawn(async move { poll_once(app, state).await });
+                }
+                usb_output = output;
                 (b[0], b[3] & 1 != 0)
             }),
             "dongle" => live_state.dongle.lock().unwrap().and_then(|d| Some((d.layer?, d.game))),
@@ -1192,7 +1251,13 @@ fn start_dongle_watch(app: AppHandle, state: Arc<AppState>) {
             leaving && pending.is_some_and(|(t, at)| t == 2 && at.elapsed().as_secs() < 12)
         };
         if !expected_disconnect {
-            let notice = dongle_notice(prev, d, &state.settings.lock().unwrap());
+            let settings = state.settings.lock().unwrap().clone();
+            let notice = dongle_notice(prev, d, &settings).or_else(|| {
+                let status = state.status.lock().unwrap();
+                // 右手を USB で読んでいるときは、この後の poll_once が知らせる
+                if status.device_id == "usb" { return None; }
+                detect_dongle_output_osd(prev, d, &status.host_os, &settings)
+            });
             if let Some(notice) = notice { show_osd_notice(&app, &state, notice); }
         }
         let (app, state) = (app.clone(), state.clone());
@@ -2411,6 +2476,7 @@ mod link_tests {
         game: false,
         studio: false,
         switching_to_ble: false,
+        output: None,
     };
 
     fn live(selected: &str) -> KeyboardStatus {
@@ -2495,6 +2561,24 @@ mod link_tests {
             left_battery: Some(5), layer: Some(3), game: true, ..ON
         }), &cfg).is_none());
         assert!(dongle_notice(Some(idle), None, &cfg).is_none());
+    }
+
+    #[test]
+    fn dongle_output_osd_follows_preference() {
+        let cfg = AppSettings::default();
+        let on = |o| Some(dongle::DongleState { output: o, ..ON });
+        let title = |a, b| {
+            detect_dongle_output_osd(on(a), on(b), &HostOsState::default(), &cfg).map(|n| n.title)
+        };
+        let (radio, waiting, usb) = (Some((false, false)), Some((false, true)), Some((true, true)));
+        assert_eq!(title(radio, usb).unwrap(), "USB 出力");
+        assert_eq!(title(usb, radio).unwrap(), "ドングル出力");
+        assert_eq!(title(radio, waiting).unwrap(), "USB 優先（未接続）");
+        assert_eq!(title(waiting, usb).unwrap(), "USB 出力"); // ケーブルを挿した
+        assert_eq!(title(usb, usb), None);
+        assert_eq!(title(Some((true, false)), radio), None); // 再接続の直後
+        assert_eq!(title(None, usb), None); // 起動直後
+        assert!(detect_dongle_output_osd(None, on(usb), &HostOsState::default(), &cfg).is_none());
     }
 
     #[test]
@@ -2608,6 +2692,9 @@ mod osd_tests {
         let label = |ho: &HostOsState, tr| resolve_osd_os_label(&sample_tb(tr, tr, 0), ho);
         assert_eq!(label(&ho, "ble").as_deref(), Some("macOS"));
         assert_eq!(label(&ho, "usb").as_deref(), Some("Windows"));
+        let (usb, ble) = (sample_tb("usb", "usb", 0), sample_tb("ble", "ble", 0));
+        let back = detect_transport_bt_osd(&usb, &ble, &ho, &AppSettings::default()).unwrap();
+        assert_eq!((back.kind.as_str(), back.title.as_str()), ("dongle", "ドングル出力"));
         ho.dongle.as_mut().unwrap().manual = "windows".into();
         assert_eq!(label(&ho, "ble").as_deref(), Some("Windows"));
         ho.dongle.as_mut().unwrap().active = false;

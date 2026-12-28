@@ -4,6 +4,7 @@
 #include <zephyr/sys/ring_buffer.h>
 #include <zmk/endpoints.h>
 #include <zmk/event_manager.h>
+#include <zmk/events/endpoint_changed.h>
 #include <zmk/events/layer_state_changed.h>
 #include <zmk/keymap.h>
 #include "m2r_rf.h"
@@ -12,20 +13,38 @@ extern bool m2r_live_push(const void *data, uint8_t len);
 extern int m2r_live_request(uint8_t op, uint8_t *data, uint8_t len, uint8_t *out);
 extern bool m2r_game_active(void);
 extern uint8_t m2r_switch_target(void);
+extern uint8_t m2r_output_flags(void);
 
 void m2r_live_status(void) {
     if (!m2r_rf_active() || !m2r_rf_link_up()) return;
     uint8_t status[] = {1, zmk_keymap_highest_layer_active(), m2r_game_active(),
-                        IS_ENABLED(CONFIG_ZMK_STUDIO_RPC) | (m2r_switch_target() << 6)};
+                        IS_ENABLED(CONFIG_ZMK_STUDIO_RPC) | m2r_output_flags() |
+                            (m2r_switch_target() << 6)};
     m2r_rf_link_push(RF_REC_LAYER, status, sizeof(status));
 }
 
-static int layer_changed(const zmk_event_t *eh) {
+static int status_changed(const zmk_event_t *eh) {
     m2r_live_status();
     return ZMK_EV_EVENT_BUBBLE;
 }
-ZMK_LISTENER(rf_layer, layer_changed);
+ZMK_LISTENER(rf_layer, status_changed);
 ZMK_SUBSCRIPTION(rf_layer, zmk_layer_state_changed);
+ZMK_SUBSCRIPTION(rf_layer, zmk_endpoint_changed);
+
+/* 実際の出力先が変わらないと ZMK はイベントを出さないので、優先の変更はここで知らせる */
+int __real_zmk_endpoint_set_preferred_transport(enum zmk_transport transport);
+int __wrap_zmk_endpoint_set_preferred_transport(enum zmk_transport transport) {
+    int err = __real_zmk_endpoint_set_preferred_transport(transport);
+    m2r_live_status();
+    return err;
+}
+
+int __real_zmk_endpoint_toggle_preferred_transport(void);
+int __wrap_zmk_endpoint_toggle_preferred_transport(void) {
+    int err = __real_zmk_endpoint_toggle_preferred_transport();
+    m2r_live_status();
+    return err;
+}
 
 static uint8_t response[16384];
 #if IS_ENABLED(CONFIG_ZMK_STUDIO_RPC)

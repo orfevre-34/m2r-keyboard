@@ -82,6 +82,8 @@ export function OsdView() {
 
   const isUsb = notice.kind === "usb";
   const isDongle = notice.kind === "dongle";
+  // ドングル接続中の USB 出力では、BT スロットの情報が無い
+  const showSlots = !isDongle && notice.kind !== "ble-switch" && !(isUsb && notice.profiles.length === 0);
   const isBleSelected = notice.selectedTransport === "ble";
   const slots =
     notice.profiles.length > 0
@@ -118,7 +120,7 @@ export function OsdView() {
 
         <div className="osd-foot-row">
           <div className="osd-slot-strip" aria-hidden="true">
-            {!isDongle && notice.kind !== "ble-switch" && slots.map((slot) => {
+            {showSlots && slots.map((slot) => {
               const cls = [
                 "osd-slot-chip",
                 slot.active ? (isBleSelected ? "active-ble" : "active-standby") : "",

@@ -18,6 +18,9 @@ pub struct DongleState {
     pub game: bool,
     #[serde(default)]
     pub switching_to_ble: bool,
+    /// (USB へ出力中か, USB を優先しているか)。右手が v0.17.0 以前なら `None`
+    #[serde(default)]
+    pub output: Option<(bool, bool)>,
 }
 
 #[cfg(any(windows, target_os = "macos", test))]
@@ -43,7 +46,13 @@ fn parse(b: &[u8]) -> Option<DongleState> {
         game: flag(1) && b[5] == 1 && b[7] == 1,
         studio: flag(1) && b[5] == 1 && b[8] & 1 != 0,
         switching_to_ble: flag(1) && b[5] == 1 && b[8] >> 6 == 2,
+        output: (flag(1) && b[5] == 1).then(|| parse_output(b[8])).flatten(),
     })
+}
+
+/// 右手の `m2r_output_flags`。ドングルと USB で共通
+pub fn parse_output(b: u8) -> Option<(bool, bool)> {
+    (b & 2 != 0).then_some((b & 4 != 0, b & 8 != 0))
 }
 
 /// ドングルを監視し、状態が変わるたびに `on_change` を呼ぶ。`None` はドングルなし、または
@@ -185,6 +194,12 @@ mod tests {
         let pending = parse(&[5, 1, 2, 0, 0, 1, 0, 0, 0x81]).unwrap();
         assert!(pending.switching_to_ble && pending.studio && !pending.game);
         assert_eq!(parse(&[5, 1, 2, 0, 0, 0, 0, 0, 0]).unwrap().layer, None);
+        let output = |right, b| parse(&[5, 1, right, 0, 0, 1, 0, 0, b]).unwrap().output;
+        assert_eq!(output(2, 0x01), None); // 旧ファームウェア
+        assert_eq!(output(0, 0x0f), None); // 右手が未接続
+        assert_eq!(output(2, 0x03), Some((false, false)));
+        assert_eq!(output(2, 0x0b), Some((false, true)));
+        assert_eq!(output(2, 0x0f), Some((true, true)));
         assert_eq!(&reports(1, 2, &[]).unwrap()[0][..7], &[6, 5, 1, 0, 0, 0, 130]);
         let parts = reports(257, 6, &[9; 46]).unwrap();
         assert_eq!(parts.len(), 2);

@@ -15,7 +15,8 @@ if(CONFIG_M2R_RF)
     list(APPEND wraps
       zmk_hog_send_keyboard_report zmk_hog_send_consumer_report zmk_hog_send_mouse_report
       zmk_ble_active_profile_is_connected zmk_ble_clear_bonds zmk_ble_clear_all_bonds
-      zmk_ble_prof_disconnect)
+      zmk_ble_prof_disconnect
+      zmk_endpoint_set_preferred_transport zmk_endpoint_toggle_preferred_transport)
   else()
     target_sources(app PRIVATE src/m2r_rf_left.c)
     list(APPEND wraps zmk_split_bt_peripheral_is_connected)
