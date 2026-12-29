@@ -347,7 +347,9 @@ void rf_ptx_result(struct rf_ptx *p, int64_t now, const uint8_t *reply) {
         int64_t age = now - p->stage_start;
         p->burst_end = now;
         /* まだ切断と判断していない間(300ms)は休まずに探す */
+        bool brief = p->state == RF_PTX_PAIR && p->resume_after_pair; /* 時間が限られている */
         p->burst_at = now + (p->up           ? 0
+                             : brief          ? BURST_PAUSE_US
                              : age < 3000000  ? BURST_PAUSE_US
                              : age < 30000000 ? 500000
                                               : 2000000);

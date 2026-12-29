@@ -193,6 +193,21 @@ static void next_slot(struct k_work *work) {
     m2r_rf_use_slot(slot);
 }
 
+/* 指示の受領を返してから移る。先に移ると指示がドングルに残り、数秒以内に戻ったときに再び届く。
+ * 2 台の両方に残ると、左が往復し続ける */
+static uint8_t slot_target;
+static int64_t slot_deadline;
+
+static void move_slot(struct k_work *work) {
+    if (!m2r_rf_link_acked() && k_uptime_get() < slot_deadline) {
+        k_work_schedule(k_work_delayable_from_work(work), K_MSEC(2));
+        return;
+    }
+    slot_since = last_seen = k_uptime_get();
+    m2r_rf_use_slot(slot_target);
+}
+static K_WORK_DELAYABLE_DEFINE(move_slot_work, move_slot);
+
 static void set_slot(uint32_t info) {
     uint8_t slot = info & 7;
 
@@ -201,8 +216,10 @@ static void set_slot(uint32_t info) {
     }
     m2r_rf_cfg.flags = (m2r_rf_cfg.flags & ~M2R_RF_SLOTS_MASK) | (info & M2R_RF_SLOTS_MASK);
     m2r_rf_save(); /* 番号は、右が見つかってから保存する */
+    slot_target = slot;
     slot_since = last_seen = k_uptime_get();
-    m2r_rf_use_slot(slot);
+    slot_deadline = last_seen + 200;
+    k_work_reschedule(&move_slot_work, K_MSEC(2));
 }
 
 static void follow(struct k_work *work) {

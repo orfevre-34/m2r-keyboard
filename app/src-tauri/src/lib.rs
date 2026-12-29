@@ -2366,9 +2366,12 @@ async fn register_dongle(state: State<'_, Arc<AppState>>, id: String, slot: u8) 
     }
     dongle_slot_command(&state, ble::DONGLE_ADD, slot).await?;
     // 2.4GHz の間は約 20 秒、Bluetooth からは再起動の時間も加えて待つ
+    // 一時的につながっただけで元に戻ることがあるので、3 秒続いたら完了とする
+    let mut up = 0;
     for _ in 0..150 {
         tokio::time::sleep(wait).await;
-        if find(list_dongles().await?).is_some_and(|d| d.paired && d.right) {
+        up = if find(list_dongles().await?).is_some_and(|d| d.paired && d.right) { up + 1 } else { 0 };
+        if up >= 10 {
             return Ok(());
         }
     }

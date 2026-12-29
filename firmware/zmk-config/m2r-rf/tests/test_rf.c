@@ -394,6 +394,7 @@ static void cb_link(void *ctx, bool up) {
     }
 }
 static int live_replies;
+static int cmd_n; /* 左が受け取った、右からの指示の数 */
 static int ota_side; /* 更新を受けている局。0 なら更新していない */
 static uint8_t ota_q[16][RF_REC_MAX], ota_len[16];
 static int ota_n, ota_lost;
@@ -411,6 +412,9 @@ static void cb_record(void *ctx, const struct rf_rec *r) {
         } else {
             ota_lost++;
         }
+    }
+    if (r->type == RF_REC_CMD) {
+        cmd_n++;
     }
     if (r->type == RF_REC_LIVE) {
         CHECK(st == RF_RIGHT, "Console request goes only to right");
@@ -1213,6 +1217,39 @@ static void test_slots(double loss) {
     CHECK(!memcmp(S.pc, (uint8_t[8]){0}, 8), "離した状態が PC に届く");
 }
 
+/* 左が指示を受けてほかのドングルへ移り、切断と判断される前に戻る。受領を返してから移れば、同じ指示は
+ * 再び届かない(返さずに移ると届き、2 台の間を往復し続ける) */
+static void test_slot_command(double loss, bool wait) {
+    uint8_t other[16];
+
+    rf_slot_key(NET, 1, other);
+    sim_init(loss);
+    dongle_boot(true);
+    run(1000000);
+    CHECK(S.n[1].p.up && S.n[2].p.up, "左右ともつながる");
+    cmd_n = 0;
+    rf_ptx_push(&S.n[RF_RIGHT].p, RF_REC_CMD, "2", 1, S.now);
+    for (int64_t end = S.now + 3000000; !cmd_n && S.now < end;) {
+        run(STEP);
+    }
+    CHECK(cmd_n == 1, "指示が左に届く");
+    for (int64_t end = S.now + 200000; S.now < end && (wait && !rf_ptx_acked(&S.n[RF_LEFT].p));) {
+        run(STEP);
+    }
+    while (S.n[RF_LEFT].ph != IDLE) {
+        run(STEP);
+    }
+    rf_ptx_switch(&S.n[RF_LEFT].p, other, S.now);
+    run(500000);
+    while (S.n[RF_LEFT].ph != IDLE) {
+        run(STEP);
+    }
+    rf_ptx_switch(&S.n[RF_LEFT].p, NET, S.now);
+    run(2000000);
+    CHECK(S.n[1].p.up, "左が戻る");
+    CHECK(cmd_n == (wait ? 1 : 2), "同じ指示が届いた回数 %d", cmd_n);
+}
+
 /* ---------- 外部の干渉で、チャネルごとに損失が違う ---------- */
 
 
@@ -1570,6 +1607,9 @@ int main(void) {
     RUN(test_pairing(0.2));
     RUN(test_slots(0));
     RUN(test_slots(0.1));
+    RUN(test_slot_command(0, true));
+    RUN(test_slot_command(0.2, true));
+    RUN(test_slot_command(0, false));
     RUN(test_bad_channels());
     RUN(test_hop_clean());
     RUN(test_update(RF_RIGHT, 317184, 0, 2000, false));

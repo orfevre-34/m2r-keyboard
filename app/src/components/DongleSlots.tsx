@@ -13,7 +13,10 @@ export function DongleSlots({ status, busy, onBusy, notify }: {
   const [devices, setDevices] = useState<DongleDevice[] | null>(null);
   const [target, setTarget] = useState<Record<string, number>>({});
   const [adding, setAdding] = useState("");
-  const slots = status.hostOs.dongle?.slots ?? null;
+  // 登録中は右手がドングルから離れて番号の情報が途切れるので、直前の内容を表示し続ける
+  const live = status.hostOs.dongle?.slots ?? null;
+  const [kept, setKept] = useState(live);
+  const slots = live ?? (adding ? kept : null);
 
   const refresh = useCallback(async () => {
     try {
@@ -138,6 +141,7 @@ export function DongleSlots({ status, busy, onBusy, notify }: {
               <button type="button" className="btn btn-sm btn-primary"
                 disabled={busy || !status.connected || slots.registered[slot]}
                 onClick={() => {
+                  setKept(slots);
                   setAdding(d.id);
                   void run("register_dongle", { id: d.id, slot }, `${d.name} を 2.4G ${slot + 1} に登録しました`);
                 }}>

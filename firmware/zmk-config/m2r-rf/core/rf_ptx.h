@@ -76,6 +76,10 @@ int64_t rf_ptx_next(struct rf_ptx *p, int64_t now);
 size_t rf_ptx_build(struct rf_ptx *p, int64_t now, uint8_t *frame);
 void rf_ptx_result(struct rf_ptx *p, int64_t now, const uint8_t *reply);
 
+/* 受け取ったレコードの受領が、ドングルに届いたか。届く前にほかのドングルへ移ると、戻ったときに
+ * 同じレコードをもう一度受け取る */
+static inline bool rf_ptx_acked(const struct rf_ptx *p) { return !p->up || p->ack_at == 0; }
+
 static inline uint8_t rf_ptx_station(const struct rf_ptx *p) {
     return p->state == RF_PTX_PAIR ? RF_PAIRING : p->station;
 }

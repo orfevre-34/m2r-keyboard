@@ -522,10 +522,24 @@ static void on_record(const struct rf_rec *r) {
     }
 }
 
+static void slot_paired(void) {
+    k_work_cancel_delayable(&pair_over_work);
+    m2r_rf_cfg.slot = m2r_rf_slot();
+    m2r_rf_cfg.flags |= M2R_RF_SLOT_FLAG(m2r_rf_cfg.slot);
+    m2r_rf_cfg.flags &= ~M2R_RF_PAIR_REQ;
+    m2r_rf_save();
+}
+
 void m2r_rf_on_event(const struct m2r_rf_event *ev) {
     switch (ev->type) {
     case M2R_RF_EV_LINK:
         if (ev->on) {
+            /* 登録中の番号でつながったのは、ドングルがその鍵を持っているから。完了の返信
+             * (PAIR_OK)を受け取れなくても登録済みにする。移る前の通知は link_up で除く */
+            if (m2r_rf_slot() != m2r_rf_cfg.slot && m2r_rf_link_up()) {
+                m2r_rf_link_pair_cancel();
+                slot_paired();
+            }
             send_battery();
             send_hid_state();
             m2r_live_status();
@@ -543,11 +557,7 @@ void m2r_rf_on_event(const struct m2r_rf_event *ev) {
         on_record(&ev->rec);
         break;
     case M2R_RF_EV_PAIRED:
-        k_work_cancel_delayable(&pair_over_work);
-        m2r_rf_cfg.slot = m2r_rf_slot();
-        m2r_rf_cfg.flags |= M2R_RF_SLOT_FLAG(m2r_rf_cfg.slot);
-        m2r_rf_cfg.flags &= ~M2R_RF_PAIR_REQ;
-        m2r_rf_save();
+        slot_paired();
         break;
     }
 }

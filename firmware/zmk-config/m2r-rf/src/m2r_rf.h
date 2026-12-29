@@ -89,6 +89,7 @@ bool m2r_rf_link_up(void);
 /* もう片方もドングルとつながっているか */
 bool m2r_rf_link_peer(void);
 void m2r_rf_link_push(uint8_t type, const void *data, uint8_t len);
+bool m2r_rf_link_acked(void); /* 受け取ったレコードの受領が、ドングルに届いたか */
 void m2r_rf_link_held(bool held);
 void m2r_rf_link_activity(void);
 /* ファームウェア更新のレコードを、更新用のスレッドへ渡す(m2r_rf_ota.c)。割り込みから呼ぶ */
@@ -100,4 +101,5 @@ void m2r_rf_link_latest(uint8_t *keys, size_t len, bool *left, bool *usb);
 struct rf_host m2r_rf_link_host(void);
 /* 新しい鍵の対を作ってペアリングを始める。resume なら 20 秒で諦めて元の接続に戻る */
 void m2r_rf_link_pair(bool resume);
+void m2r_rf_link_pair_cancel(void); /* 鍵の計算が終わっていなければ、ペアリングを始めない */
 #endif

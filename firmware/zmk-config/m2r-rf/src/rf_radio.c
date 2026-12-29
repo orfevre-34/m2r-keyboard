@@ -13,8 +13,13 @@
 #define PAIR_PREFIX 0xD2u
 
 #define TX_POWER RADIO_TXPOWER_TXPOWER_Pos8dBm
-/* 鍵を渡す間は、近くに置いた機器だけに届くよう出力を下げる */
+/* 鍵を渡す側(右)は、近くに置いた機器だけに届くよう出力を下げる。ドングルの返信は公開鍵と
+ * 受領だけで、秘密を含まないので下げない */
+#if defined(CONFIG_ZMK_SPLIT)
 #define TX_POWER_PAIR RADIO_TXPOWER_TXPOWER_Neg12dBm
+#else
+#define TX_POWER_PAIR TX_POWER
+#endif
 
 static void (*done_cb)(void);
 
