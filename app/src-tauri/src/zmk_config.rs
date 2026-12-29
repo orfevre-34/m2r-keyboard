@@ -1139,6 +1139,8 @@ fn ensure_scale_processor_nodes(text: &mut String) {
     }
 }
 
+const OS_SCROLL_NODE_DEF: &str = "    /* macOS 接続かつ反転オプション有効時のみトラックボールのスクロール方向を反転 */\n    zip_m2r_os_scroll: zip_m2r_os_scroll {\n        compatible = \"m2r,input-processor-os-scroll\";\n        #input-processor-cells = <0>;\n    };\n\n";
+
 /// trackball_listener 直下の input-processors に入れる感度プロセッサ
 enum ListenerScale {
     Legacy {
@@ -1386,8 +1388,7 @@ pub fn update_trackball_overlay_as(
     if !cfg.scroll_layers.is_empty() && !text.contains("zip_m2r_os_scroll:") {
         let re_root = Regex::new(r"(?m)^/\s*\{\r?\n").unwrap();
         if let Some(m) = re_root.find(&text) {
-            let def = "    /* macOS 接続かつ反転オプション有効時のみトラックボールのスクロール方向を反転 */\n    zip_m2r_os_scroll: zip_m2r_os_scroll {\n        compatible = \"m2r,input-processor-os-scroll\";\n        #input-processor-cells = <0>;\n    };\n\n";
-            text.insert_str(m.end(), def);
+            text.insert_str(m.end(), OS_SCROLL_NODE_DEF);
         }
     }
 
@@ -1470,6 +1471,22 @@ pub fn module_supports_scale_processors(root: &Path) -> bool {
     .all(|rel| module.join(rel).is_file())
 }
 
+/// upgrade_overlay と補完するビヘイビアの binding が、すべてモジュールにあるか
+fn module_is_current(root: &Path) -> bool {
+    let bindings = root.join("config/m2r-layer-notify/dts/bindings");
+    module_supports_scale_processors(root)
+        && [
+            "input_processors/m2r,input-processor-automouse.yaml",
+            "input_processors/m2r,input-processor-os-scroll.yaml",
+            "behaviors/m2r,behavior-encoder.yaml",
+            "behaviors/m2r,behavior-encoder-var.yaml",
+            "behaviors/m2r,behavior-os-kp.yaml",
+            "behaviors/m2r,behavior-os-kp-preset.yaml",
+        ]
+        .iter()
+        .all(|rel| bindings.join(rel).is_file())
+}
+
 fn write_if_changed(path: &Path, original: &str, updated: &str, what: &str) -> Result<(), String> {
     if original == updated {
         return Ok(());
@@ -1498,10 +1515,76 @@ fn remove_legacy_desk_combo(text: &str) -> String {
     )
 }
 
+const AUTOMOUSE_NODE_DEF: &str = "    zip_m2r_temp_layer: zip_m2r_temp_layer {\n        compatible = \"m2r,input-processor-automouse\";\n        processor = <&zip_temp_layer>;\n        #input-processor-cells = <2>;\n    };\n\n";
+
+/// 以前の版で作られた overlay に、後から加わった機能を補う。
+/// 感度・レイヤー・ジェスチャ・独自プロセッサは変えない。
+///   - オートマウスのライブ設定 (v0.6.0): 使っているときだけ、対応するプロセッサへ替える
+///   - macOS のスクロール反転 (v0.4.0)
+///
+/// テンプレートの overlay に機能を加えたら、ここで既存のファイルにも補うこと
+/// (first_release_files_gain_every_feature が確かめる)
+fn upgrade_overlay(overlay: &str) -> String {
+    let mut text = migrate_trackball_overlay(overlay);
+    let Some((start, end)) = find_named_block_span(&text, "trackball_listener") else {
+        return text;
+    };
+    let mut body = text[start..end].replace("<&zip_temp_layer ", "<&zip_m2r_temp_layer ");
+    if !body.contains("&zip_m2r_os_scroll") {
+        body = body.replace("<&zip_m2r_scroll_scale ", "<&zip_m2r_os_scroll>, <&zip_m2r_scroll_scale ");
+    }
+    text.replace_range(start..end, &body);
+    let mut defs = String::new();
+    for (label, def) in [
+        ("zip_m2r_os_scroll", OS_SCROLL_NODE_DEF),
+        ("zip_m2r_temp_layer", AUTOMOUSE_NODE_DEF),
+    ] {
+        if body.contains(&format!("&{label}")) && !text.contains(&format!("{label}:")) {
+            defs.push_str(def);
+        }
+    }
+    if let Some(m) = Regex::new(r"(?m)^/\s*\{\r?\n").unwrap().find(&text) {
+        let at = m.end();
+        text.insert_str(at, &defs);
+    }
+    text
+}
+
+/// 本体で追加できるレイヤーの枠 (v0.6.0) がないキーマップに、テンプレートと同じ合計になる数だけ補う。
+/// 枠がないファームウェアでは、Studio でレイヤーを追加できない。
+fn ensure_spare_layers(text: &str) -> String {
+    let template =
+        include_str!("../../../firmware/zmk-config/config/boards/shields/m2r/m2r.keymap");
+    let layers = parse_keymap(text).len();
+    if text.contains("M2R_SPARE") || layers == 0 {
+        return text.into();
+    }
+    let block = &template[template.find("// Studio で有効化する追加レイヤー").expect("spare layers")..];
+    let is_spare = |line: &&str| line.trim_start().starts_with("M2R_SPARE(");
+    let total = parse_keymap(template).len() + block.lines().filter(is_spare).count();
+    let count = total.saturating_sub(layers);
+    if count == 0 {
+        return text.into();
+    }
+    let mut left = count;
+    let mut out = format!("{}\n\n", text.trim_end());
+    for line in block.lines() {
+        if is_spare(&line) {
+            if left == 0 {
+                continue;
+            }
+            left -= 1;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
 /// ビルドの直前に、設定が変更されていなくても毎回行う準備。失敗したらビルドを始めない。
-///   1. 内蔵モジュールを同期 (既定の zmk-config フォルダのみ)
+///   1. 内蔵モジュールと conf を同期 (既定の zmk-config フォルダのみ)
 ///   2. キーマップの不正なラベル (ノード名) を修復
-///   3. モジュールが新形式に対応していれば、overlay を新形式へ変換
+///   3. モジュールが対応していれば、キーマップと overlay に後から加わった機能を補う
 /// ファイルの内容が変わらないときは書き込まない。
 pub fn prepare_for_build(root: &Path) -> Result<(), String> {
     if root == crate::settings::default_zmk_config_dir() {
@@ -1512,14 +1595,23 @@ pub fn prepare_for_build(root: &Path) -> Result<(), String> {
     let km_path = dir.join("m2r.keymap");
     let km = fs::read_to_string(&km_path)
         .map_err(|e| format!("m2r.keymap の読み込みに失敗: {e}"))?;
-    let repaired = remove_legacy_desk_combo(&repair_keymap_binding_labels(&km));
+    let mut repaired = remove_legacy_desk_combo(&repair_keymap_binding_labels(&km));
+    if module_is_current(root) {
+        ensure_m2r_encoder_behaviors(&mut repaired);
+        repaired = ensure_spare_layers(&repaired);
+    }
     write_if_changed(&km_path, &km, &repaired, "m2r.keymap")?;
 
     if module_supports_scale_processors(root) {
         let ovl_path = dir.join("m2r_right.overlay");
         let ovl = fs::read_to_string(&ovl_path)
             .map_err(|e| format!("m2r_right.overlay の読み込みに失敗: {e}"))?;
-        write_if_changed(&ovl_path, &ovl, &migrate_trackball_overlay(&ovl), "m2r_right.overlay")?;
+        let updated = if module_is_current(root) {
+            upgrade_overlay(&ovl)
+        } else {
+            migrate_trackball_overlay(&ovl)
+        };
+        write_if_changed(&ovl_path, &ovl, &updated, "m2r_right.overlay")?;
     }
     Ok(())
 }
@@ -2464,7 +2556,7 @@ mod tests {
             )
         );
         let ovl = fs::read_to_string(&ovl_path).unwrap();
-        assert_eq!(ovl, migrate_trackball_overlay(OLD_FORMAT_OVERLAY));
+        assert_eq!(ovl, upgrade_overlay(OLD_FORMAT_OVERLAY));
         assert!(overlay_uses_scale_processors(&ovl));
 
         // 2 回目は何も書き込まない (読み取り専用にして、書き込めば失敗するようにする)
@@ -2483,6 +2575,60 @@ mod tests {
         second.expect("second prepare must not write");
         assert_eq!(fs::read_to_string(&ovl_path).unwrap(), ovl);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 最初の版で作られたファイルが、テンプレートにある独自機能をすべて持つようになること。
+    /// テンプレートに機能を加えて移行を忘れると、ここで失敗する
+    #[test]
+    fn first_release_files_gain_every_feature() {
+        let root = template_copy("firstrelease");
+        let dir = shield_dir(&root);
+        let read = |name: &str| fs::read_to_string(dir.join(name)).unwrap();
+        let (new_km, new_ovl) = (read("m2r.keymap"), read("m2r_right.overlay"));
+        let old_km = include_str!("../tests/fixtures/v0.1/m2r.keymap");
+        let old_ovl = include_str!("../tests/fixtures/v0.1/m2r_right.overlay");
+        fs::write(dir.join("m2r.keymap"), old_km).unwrap();
+        fs::write(dir.join("m2r_right.overlay"), old_ovl).unwrap();
+        fs::write(dir.join("m2r.dtsi"), include_str!("../tests/fixtures/v0.1/m2r.dtsi")).unwrap();
+        // 既定のフォルダでは、prepare_for_build がこの同期も行う
+        crate::settings::ensure_zmk_config_template(&root).expect("sync");
+        prepare_for_build(&root).expect("prepare");
+        let (km, ovl) = (read("m2r.keymap"), read("m2r_right.overlay"));
+
+        let re = Regex::new(r"(?m)^\s*(\w+)\s*:\s*[\w@]+\s*\{").unwrap();
+        for (template, migrated) in [(&new_km, &km), (&new_ovl, &ovl)] {
+            for label in re.captures_iter(template) {
+                assert!(migrated.contains(&format!("{}:", &label[1])), "{} がありません", &label[1]);
+            }
+        }
+        // リスナーは、感度の数値も含めてテンプレートと同じ並びになる
+        let processors = |text: &str| -> Vec<String> {
+            Regex::new(r"input-processors\s*=\s*([^;]+);").unwrap()
+                .captures_iter(extract_named_block(text, "trackball_listener").unwrap())
+                .map(|c| c[1].to_string()).collect()
+        };
+        assert_eq!(processors(&ovl), processors(&new_ovl));
+        assert!(read("m2r.dtsi").contains("m2r-live.dtsi"));
+
+        // レイヤーの割り当ては変わらず、合計がテンプレートと同じ数になる
+        let spares = |t: &str| t.matches("    M2R_SPARE(").count();
+        let bindings = |t: &str| parse_keymap(t).into_iter().map(|l| l.bindings).collect::<Vec<_>>();
+        assert_eq!(bindings(&km), bindings(&remove_legacy_desk_combo(old_km)));
+        assert_eq!(parse_keymap(&km).len() + spares(&km), parse_keymap(&new_km).len() + spares(&new_km));
+
+        prepare_for_build(&root).expect("second");
+        assert_eq!((read("m2r.keymap"), read("m2r_right.overlay")), (km, ovl));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn overlay_upgrade_keeps_a_disabled_automouse() {
+        let off = OLD_FORMAT_OVERLAY.replace("        input-processors = <&zip_temp_layer 5 10000>;\n", "");
+        let upgraded = upgrade_overlay(&off);
+        assert!(!parse_trackball(&upgraded).automouse_enabled);
+        assert!(!upgraded.contains("zip_m2r_temp_layer"));
+        let on = parse_trackball(&upgrade_overlay(OLD_FORMAT_OVERLAY));
+        assert_eq!((on.automouse_enabled, on.automouse_layer, on.automouse_timeout_ms), (true, 5, 10000));
     }
 
     #[test]
@@ -2535,6 +2681,7 @@ mod tests {
     #[ignore]
     fn prepare_directory_from_env() {
         let dir = std::env::var("M2R_PREPARE_DIR").expect("M2R_PREPARE_DIR");
+        crate::settings::ensure_zmk_config_template(Path::new(&dir)).expect("sync");
         prepare_for_build(Path::new(&dir)).expect("prepare_for_build");
         let warning = prepare_rf_build(Path::new(&dir), &Path::new(&dir).join("rf-build")).expect("prepare_rf_build");
         println!("{warning:?}");

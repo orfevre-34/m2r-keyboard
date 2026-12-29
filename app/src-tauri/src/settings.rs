@@ -466,6 +466,10 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
 }
 
 pub fn app_data_dir() -> PathBuf {
+    // テストが利用者の本物の設定を書き換えないようにする
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("m2r-console-test-{}", std::process::id()));
+    }
     #[cfg(windows)]
     {
         let base = std::env::var_os("APPDATA")
@@ -500,8 +504,9 @@ pub fn default_zmk_config_dir() -> PathBuf {
 }
 
 /// 指定フォルダへ不足しているテンプレートファイルを展開する。
-/// ユーザー編集対象（keymap / overlay / conf）は上書きしないが、
 /// アプリ内蔵の Zephyr モジュール (config/m2r-layer-notify/) と m2r-live.dtsi は常に最新版へ同期する。
+/// conf はユーザーが変えた値を残して merge_conf で新しくする。keymap と overlay は上書きせず、
+/// 足りない機能だけを zmk_config::prepare_for_build で補う。
 pub fn ensure_zmk_config_template(dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dir)
         .map_err(|e| format!("zmk-config フォルダの作成に失敗しました: {e}"))?;
@@ -517,11 +522,13 @@ pub fn ensure_zmk_config_template(dir: &Path) -> Result<(), String> {
                     .map_err(|e| e.to_string())?;
             }
         }
-        if dst.exists() && (rel.ends_with("/m2r_right.overlay") || rel.ends_with("/m2r_right.conf")) {
+        if rel.ends_with(".conf") {
+            sync_conf(dir, rel, content)?;
+            continue;
+        }
+        if dst.exists() && rel.ends_with("/m2r_right.overlay") {
             let text = fs::read_to_string(&dst).map_err(|e| e.to_string())?;
-            if rel.ends_with(".conf") && text.contains("M2R USB live") && !text.contains("CONFIG_UART_CONSOLE=") {
-                fs::write(&dst, format!("{text}\nCONFIG_UART_CONSOLE=n\n")).map_err(|e| e.to_string())?;
-            } else if !text.contains("M2R USB live") {
+            if !text.contains("M2R USB live") {
                 let start = content.find("M2R USB live").ok_or("USB template missing")?;
                 let usb = &content[content[..start].rfind('\n').map_or(0, |i| i + 1)..];
                 fs::write(&dst, format!("{text}\n\n{usb}")).map_err(|e| e.to_string())?;
@@ -540,6 +547,103 @@ pub fn ensure_zmk_config_template(dir: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// 前回配った conf の控えを置くフォルダ。ユーザーが変えた値かどうかを、これとの比較で判断する
+const CONF_BASE_DIR: &str = ".m2r-base";
+
+/// conf の有効な行のキーと値。`# CONFIG_X is not set` は n とみなす
+fn conf_entry(line: &str) -> Option<(&str, &str)> {
+    let line = line.trim();
+    if let Some(key) = line.strip_prefix("# ").and_then(|l| l.strip_suffix(" is not set")) {
+        return key.starts_with("CONFIG_").then_some((key, "n"));
+    }
+    let (key, value) = line.split_once('=')?;
+    key.starts_with("CONFIG_").then_some((key.trim(), value.trim()))
+}
+
+fn conf_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    // 同じキーが複数あれば、Kconfig と同じく後の行が有効
+    text.lines().filter_map(conf_entry).filter(|(k, _)| *k == key).last().map(|(_, v)| v)
+}
+
+/// 1 つだけ選ぶ設定 (送信出力) の接頭辞。別の値が選ばれていれば、テンプレートの値を加えない
+const CONF_CHOICES: &[&str] = &["CONFIG_BT_CTLR_TX_PWR_"];
+
+/// ユーザーの conf へ、テンプレートの変更を取り込む。base は前回取り込んだテンプレート。
+///   - base と同じ値のキーは、新しい値にする。テンプレートからなくなったキーは消す
+///   - base と違う値のキーは、ユーザーが変えたものとして残す
+///   - ユーザーの conf にないキーは加える。base にあったキーは、ユーザーが消したものとして加えない
+/// base がない (この仕組みより前に作られた) ときは、ある値をすべて残し、ないキーだけを加える。
+fn merge_conf(user: &str, base: Option<&str>, template: &str) -> String {
+    let base = base.unwrap_or("");
+    let mut out = String::with_capacity(user.len() + 256);
+    for line in user.split_inclusive('\n') {
+        if let Some((key, value)) = conf_entry(line) {
+            if conf_value(base, key) == Some(value) {
+                match conf_value(template, key) {
+                    None => continue,
+                    Some(new) if new != value => {
+                        let eol = if line.ends_with("\r\n") { "\r\n" } else { "\n" };
+                        out.push_str(&format!("{key}={new}{eol}"));
+                        continue;
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        out.push_str(line);
+    }
+
+    let chosen = |key: &str| {
+        CONF_CHOICES.iter().any(|prefix| {
+            key.starts_with(prefix)
+                && out.lines().filter_map(conf_entry).any(|(k, v)| k.starts_with(prefix) && v == "y")
+        })
+    };
+    let missing: Vec<String> = template
+        .lines()
+        .filter_map(conf_entry)
+        .filter(|(key, _)| {
+            conf_value(&out, key).is_none() && conf_value(base, key).is_none() && !chosen(key)
+        })
+        .map(|(key, value)| format!("{key}={value}\n"))
+        .collect();
+    if !missing.is_empty() {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str("\n# M2R Console が追加した設定\n");
+        out.push_str(&missing.concat());
+    }
+    out
+}
+
+fn sync_conf(dir: &Path, rel: &str, template: &str) -> Result<(), String> {
+    let dst = dir.join(rel);
+    let name = dst.file_name().ok_or("conf のファイル名がありません")?;
+    let base_path = dir.join(CONF_BASE_DIR).join(name);
+    let write = |path: &Path, text: &str| -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("{rel} のフォルダを作れません: {e}"))?;
+        }
+        fs::write(path, text).map_err(|e| format!("{rel} を更新できません: {e}"))
+    };
+    if dst.exists() {
+        let user = fs::read_to_string(&dst).map_err(|e| format!("{rel} を読めません: {e}"))?;
+        let base = fs::read_to_string(&base_path).ok();
+        let merged = merge_conf(&user, base.as_deref(), template);
+        if merged != user {
+            write(&dst, &merged)?;
+        }
+        if base.as_deref() == Some(template) {
+            return Ok(());
+        }
+    } else {
+        write(&dst, template)?;
+    }
+    // conf を書けたときだけ控えを進める
+    write(&base_path, template)
 }
 
 /// 既定の %APPDATA%\m2r-console\zmk-config を用意してパスを返す
@@ -667,6 +771,42 @@ mod tests {
     }
 
     #[test]
+    fn conf_merge_keeps_user_values_and_follows_the_template() {
+        // 控えがないとき: ある値は残し、ないキーだけを加える
+        let first = merge_conf("CONFIG_A=1\r\n# CONFIG_B is not set", None, "CONFIG_A=2\nCONFIG_B=y\nCONFIG_C=y\n");
+        assert_eq!(first, "CONFIG_A=1\r\n# CONFIG_B is not set\n\n# M2R Console が追加した設定\nCONFIG_C=y\n");
+        // 控えがあるとき: 変えていない値は新しくし、変えた値 (B) と消したキー (C) はそのままにする
+        let base = "CONFIG_A=1\nCONFIG_B=1\nCONFIG_C=1\nCONFIG_D=1\n";
+        let user = "# note\nCONFIG_A=1\nCONFIG_B=9\nCONFIG_D=1\nCONFIG_MINE=y\n";
+        let next = "CONFIG_A=2\nCONFIG_B=2\nCONFIG_C=2\n";
+        let merged = merge_conf(user, Some(base), next);
+        assert_eq!(merged, "# note\nCONFIG_A=2\nCONFIG_B=9\nCONFIG_MINE=y\n");
+        assert_eq!(merge_conf(&merged, Some(next), next), merged);
+        // 送信出力は 1 つだけ選ぶ。ユーザーが選んだ値を優先する
+        let plus8 = "CONFIG_BT_CTLR_TX_PWR_PLUS_8=y\n";
+        let zero = "CONFIG_BT_CTLR_TX_PWR_0=y\n";
+        assert_eq!(merge_conf(zero, None, plus8), zero);
+        assert!(merge_conf(plus8, Some(plus8), zero).ends_with(zero));
+        assert!(!merge_conf(plus8, Some(plus8), zero).contains("PLUS_8"));
+    }
+
+    /// 最初の版で作られた conf が、今のテンプレートと同じ設定になること
+    #[test]
+    fn first_release_conf_catches_up_with_the_template() {
+        for (old, rel) in [
+            (include_str!("../tests/fixtures/v0.1/m2r_right.conf"), "config/boards/shields/m2r/m2r_right.conf"),
+            (include_str!("../tests/fixtures/v0.1/m2r_left.conf"), "config/boards/shields/m2r/m2r_left.conf"),
+        ] {
+            let template = ZMK_TEMPLATE_FILES.iter().find(|(r, _)| *r == rel).unwrap().1;
+            let merged = merge_conf(old, None, template);
+            for (key, value) in template.lines().filter_map(conf_entry) {
+                assert_eq!(conf_value(&merged, key), Some(value), "{rel}: {key}");
+            }
+            assert_eq!(merge_conf(&merged, Some(template), template), merged);
+        }
+    }
+
+    #[test]
     fn template_extraction_creates_files_and_preserves_existing() {
         let tmp = std::env::temp_dir().join(format!(
             "m2r-template-test-{}",
@@ -684,6 +824,8 @@ mod tests {
         fs::write(&km_path, "/* custom user keymap */").unwrap();
         let conf = tmp.join("config/boards/shields/m2r/m2r_right.conf");
         fs::write(&conf, "# custom").unwrap();
+        // 控えを作る前の版で展開されたフォルダを再現する
+        fs::remove_dir_all(tmp.join(CONF_BASE_DIR)).unwrap();
         // 以前の版の m2r-live.dtsi (Bluetooth OTA のノードがない) は、モジュールと一緒に更新する
         let live = tmp.join("config/boards/shields/m2r/m2r-live.dtsi");
         fs::write(&live, "/ { };").unwrap();

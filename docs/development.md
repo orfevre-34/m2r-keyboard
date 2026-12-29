@@ -35,6 +35,12 @@ pwsh -File firmware\zmk-config\build.ps1 -Clean   # west のボリュームを�
 
 `firmware/zmk-config/out/` に出力されます。M2R Console からビルドした場合も、2.4GHz に対応します。接続方法を切り替えるキーは、BT レイヤーの J と L が空いているときだけ追加されます。
 
+M2R Console は、利用者の PC に展開した zmk-config を、起動時とビルドの前に次のように更新します。
+
+- **内蔵モジュールと `m2r-live.dtsi`**:常に新しい版で上書きします。
+- **`conf`**:前回配った内容の控え(`.m2r-base/`)と比べ、利用者が変えていない値と、足りない項目だけを新しくします。
+- **`m2r.keymap` と `m2r_right.overlay`**:上書きしません。後から加えた機能は、ビルドの前に `app/src-tauri/src/zmk_config.rs` の `prepare_for_build` が補います。この 2 つに機能を加えたときは、移行処理も加えてください。忘れると `first_release_files_gain_every_feature` のテストが失敗します。
+
 2.4GHz の通信と更新の処理は、実機がなくても試せます。
 
 ```powershell
