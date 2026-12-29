@@ -240,7 +240,7 @@ export const KEY_CATEGORIES: KeyCategory[] = [
       { code: "&m2r_rf 5", label: "ドングル 4" },
       { code: "&m2r_rf 6", label: "ドングル 5" },
       { code: "&m2r_rf 0", label: "BT/ドングル切替" },
-      { code: "&m2r_rf 1", label: "ドングル登録" },
+      { code: "&m2r_rf 1", label: "ドングル再登録" },
       { code: "&bootloader", label: "Boot" },
       { code: "&studio_unlock", label: "Studio" },
     ],
@@ -621,7 +621,7 @@ export function formatBindingLabel(
     if (parts[1] === "OUT_BLE") return { main: "Wireless", sub: "OUT" };
   }
   if (trimmed === "&m2r_rf 0") return { main: "切替", sub: "BT/ドングル" };
-  if (trimmed === "&m2r_rf 1") return { main: "登録", sub: "ドングル" };
+  if (trimmed === "&m2r_rf 1") return { main: "再登録", sub: "ドングル" };
   if (/^&m2r_rf [2-6]$/.test(trimmed)) return { main: `${Number(trimmed.slice(-1)) - 1}`, sub: "ドングル" };
   if (trimmed === "&bootloader") return { main: "Boot", sub: "SYS" };
   if (trimmed === "&sys_reset") return { main: "Reset", sub: "SYS" };

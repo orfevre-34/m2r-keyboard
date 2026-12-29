@@ -1616,9 +1616,9 @@ pub fn prepare_for_build(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// BT レイヤーで切り替え (J)、組にし直す (L)、ドングル 1〜5 (下段、BT 1〜5 の真下) を置く位置
-const RF_KEYS: [(usize, &str); 7] = [
-    (18, "&m2r_rf 0"), (20, "&m2r_rf 1"),
+/// BT レイヤーで切り替え (J) とドングル 1〜5 (下段、BT 1〜5 の真下) を置く位置
+const RF_KEYS: [(usize, &str); 6] = [
+    (18, "&m2r_rf 0"),
     (29, "&m2r_rf 2"), (30, "&m2r_rf 3"), (31, "&m2r_rf 4"), (32, "&m2r_rf 5"), (33, "&m2r_rf 6"),
 ];
 /// 初期配列の BT_CLR はドングル 5 の位置にあるので、空いていれば 1 つ上へ移す
@@ -1640,7 +1640,7 @@ pub fn rf_overlay(keymap: &str) -> (String, Option<String>) {
         let mut bindings = bt.bindings.clone();
         let free = |b: &str| matches!(b, "&trans" | "&none");
         let (from, to) = BT_CLEAR_MOVE;
-        if !has(RF_KEYS[6].1) && bindings[from] == "&bt BT_CLR" && free(&bindings[to]) {
+        if !has(RF_KEYS[5].1) && bindings[from] == "&bt BT_CLR" && free(&bindings[to]) {
             bindings.swap(from, to);
         }
         for (pos, code) in RF_KEYS {
@@ -2482,8 +2482,7 @@ mod tests {
         let (overlay, warning) = rf_overlay(BUNDLED_KEYMAP);
         assert!(warning.is_none());
         let released = include_str!("../../../firmware/zmk-config/m2r-rf/m2r_rf.overlay")
-            .replace("&m2r_rf RF_TOG", "&m2r_rf 0")
-            .replace("&m2r_rf RF_PAIR", "&m2r_rf 1");
+            .replace("&m2r_rf RF_TOG", "&m2r_rf 0");
         let released = (1..=5).fold(released, |s, n| {
             s.replace(&format!("&m2r_rf RF_SEL_{n}"), &format!("&m2r_rf {}", n + 1))
         });
@@ -2503,7 +2502,7 @@ mod tests {
         // 左手の編集は残し、2.4GHz 用のキーだけを加える
         let (overlay, warning) = rf_overlay(&edit(&[(1, "&kp F7")]));
         let bt = overlay_bt_layer(&overlay);
-        assert_eq!((bt[1].as_str(), bt[18].as_str(), bt[20].as_str()), ("&kp F7", "&m2r_rf 0", "&m2r_rf 1"));
+        assert_eq!((bt[1].as_str(), bt[18].as_str(), bt[20].as_str()), ("&kp F7", "&m2r_rf 0", "&trans"));
         assert!(warning.is_none());
         assert_eq!((bt[21].as_str(), bt[29].as_str(), bt[33].as_str()), ("&bt BT_CLR", "&m2r_rf 2", "&m2r_rf 6"));
         // 移す先が使用中なら、BT_CLR も移す先も変えない
@@ -2516,7 +2515,7 @@ mod tests {
         // 別のキーへ割り当て済みなら、J には加えない
         let (overlay, warning) = rf_overlay(&edit(&[(18, "&kp A"), (2, "&m2r_rf 0"), (3, "&m2r_rf 1")]));
         let bt = overlay_bt_layer(&overlay);
-        assert_eq!((bt[18].as_str(), bt[20].as_str()), ("&kp A", "&trans"));
+        assert_eq!((bt[3].as_str(), bt[18].as_str()), ("&m2r_rf 1", "&kp A"));
         assert!(warning.is_none());
     }
 

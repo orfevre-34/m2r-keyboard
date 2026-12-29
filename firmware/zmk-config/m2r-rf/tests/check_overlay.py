@@ -12,7 +12,6 @@ KEYMAP = MODULE.parent / "config/boards/shields/m2r/m2r.keymap"
 OVERLAY = MODULE / "m2r_rf.overlay"
 EXPECTED = {
     18: "&m2r_rf RF_TOG",
-    20: "&m2r_rf RF_PAIR",
     21: "&bt BT_CLR",  # 33 から移す
     **{28 + n: f"&m2r_rf RF_SEL_{n}" for n in range(1, 6)},
 }

@@ -18,7 +18,7 @@ use ble::{
 use flasher::{Uf2Artifact, Uf2DriveInfo};
 use serde::Serialize;
 use settings::{load_settings, save_settings, set_autostart, AppSettings};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -103,6 +103,8 @@ struct AppState {
     active_osd: Mutex<Option<OsdNotice>>,
     /// 監視スレッドが最後に読んだドングルの状態
     dongle: Mutex<Option<dongle::DongleState>>,
+    /// 本体から読んだ、ドングル (`DongleState::id`) ごとの番号 (0〜4)
+    dongle_slots: Mutex<HashMap<u64, u8>>,
     /// 最後に使っていた経路 (切り替わりの通知に使う)
     last_link: Mutex<String>,
     pending_switch: Mutex<Option<(u8, std::time::Instant)>>,
@@ -1106,11 +1108,26 @@ fn switch_started(app: &AppHandle, state: &Arc<AppState>, target: u8) {
     show_osd_notice(app, state, switch_notice(target, theme));
 }
 
+const DONGLE_UP: &str = "接続完了";
+const DONGLE_WAIT: &str = "接続中";
+
+/// 番号が分からない間 (初めてつながった直後と、番号のない旧ファームウェア) は付けない
+fn dongle_title(slot: Option<u8>, what: &str) -> String {
+    slot.map_or_else(|| format!("ドングル{what}"), |n| format!("ドングル {} {what}", n + 1))
+}
+
+/// 表示中の接続の通知を、あとから分かった番号に直す
+fn renumber_dongle_notice(notice: &OsdNotice, old: Option<u8>, new: u8) -> Option<OsdNotice> {
+    let what = [DONGLE_UP, DONGLE_WAIT].into_iter().find(|w| notice.title == dongle_title(old, w))?;
+    Some(OsdNotice { title: dongle_title(Some(new), what), ..notice.clone() })
+}
+
 /// HID reports arrive before the slower BLE scan and Studio connection finish.
 /// Only link changes matter here, not battery, layer or game-mode updates.
 fn dongle_notice(
     prev: Option<dongle::DongleState>,
     next: Option<dongle::DongleState>,
+    slot: Option<u8>,
     settings: &AppSettings,
 ) -> Option<OsdNotice> {
     let links = |d: dongle::DongleState| (d.left, d.right);
@@ -1120,18 +1137,18 @@ fn dongle_notice(
     // seconds after it leaves; don't overwrite a new Bluetooth confirmation.
     let lost_right = prev.is_some_and(|d| d.right) && !next.is_some_and(|d| d.right);
     let (title, subtitle, label) = match next.map(links) {
-        _ if lost_right => ("ドングル接続を終了", "次の接続先を確認しています", "確認中"),
-        Some((true, true)) => ("ドングル接続完了", "左右ともドングルに接続しました", "接続中"),
-        Some((false, true)) => ("ドングル接続中", "右側を検出 · 左側を待っています", "右のみ"),
-        Some((true, false)) => ("ドングル接続中", "左側を検出 · 右側を待っています", "左のみ"),
-        Some((false, false)) if prev.is_none() => ("ドングルを認識しました", "キーボードの接続を待っています", "待機中"),
+        _ if lost_right => ("ドングル接続を終了".into(), "次の接続先を確認しています", "確認中"),
+        Some((true, true)) => (dongle_title(slot, DONGLE_UP), "左右とも接続しました", "接続中"),
+        Some((false, true)) => (dongle_title(slot, DONGLE_WAIT), "右側を検出 · 左側を待っています", "右のみ"),
+        Some((true, false)) => (dongle_title(slot, DONGLE_WAIT), "左側を検出 · 右側を待っています", "左のみ"),
+        Some((false, false)) if prev.is_none() => ("ドングルを認識しました".into(), "キーボードの接続を待っています", "待機中"),
         _ => return None,
     };
     let ready = next.is_some_and(|d| d.left && d.right);
     Some(OsdNotice {
         seq: 0,
         kind: "dongle".into(),
-        title: title.into(),
+        title,
         subtitle: subtitle.into(),
         os_label: None,
         state_kind: if ready { "connected" } else { "paired" }.into(),
@@ -1258,7 +1275,8 @@ fn start_dongle_watch(app: AppHandle, state: Arc<AppState>) {
         };
         if !expected_disconnect {
             let settings = state.settings.lock().unwrap().clone();
-            let notice = dongle_notice(prev, d, &settings).or_else(|| {
+            let slot = d.and_then(|d| state.dongle_slots.lock().unwrap().get(&d.id).copied());
+            let notice = dongle_notice(prev, d, slot, &settings).or_else(|| {
                 let status = state.status.lock().unwrap();
                 // 右手を USB で読んでいるときは、この後の poll_once が知らせる
                 if status.device_id == "usb" { return None; }
@@ -1329,6 +1347,15 @@ async fn poll_once(app: AppHandle, state: Arc<AppState>) -> KeyboardStatus {
     if route_changed() { return state.status.lock().unwrap().clone(); }
     let dongle_now = *state.dongle.lock().unwrap();
     apply_link(&mut status, dongle_now);
+    let registry = status.host_os.dongle.as_ref().and_then(|d| d.slots.as_ref());
+    if let (Some(d), Some(slots)) = (dongle_now.filter(|d| d.right), registry.filter(|s| s.active)) {
+        let old = state.dongle_slots.lock().unwrap().insert(d.id, slots.current);
+        if old != Some(slots.current) {
+            let shown = state.active_osd.lock().unwrap().clone();
+            let notice = shown.and_then(|n| renumber_dongle_notice(&n, old, slots.current));
+            if let Some(notice) = notice { show_osd_notice(&app, &state, notice); }
+        }
+    }
     if status.link_mode == "ble" && !dongle_now.is_some_and(|d| d.right) {
         let mut pending = state.pending_switch.lock().unwrap();
         if pending.is_some_and(|(t, _)| t == 2) { *pending = None; }
@@ -2557,6 +2584,7 @@ pub fn run() {
         osd_seq: AtomicU64::new(0),
         active_osd: Mutex::new(None),
         dongle: Mutex::new(None),
+        dongle_slots: Mutex::new(HashMap::new()),
         last_link: Mutex::new(String::new()),
         pending_switch: Mutex::new(None),
         update_cancel: Mutex::new(None),
@@ -2870,7 +2898,7 @@ mod link_tests {
         let cfg = AppSettings::default();
         let idle = dongle::DongleState { left: false, right: false, ..ON };
         let right = dongle::DongleState { left: false, ..ON };
-        let label = |a, b| dongle_notice(a, b, &cfg).unwrap().state_label;
+        let label = |a, b| dongle_notice(a, b, None, &cfg).unwrap().state_label;
         assert_eq!(label(None, Some(idle)), "待機中");
         assert_eq!(label(None, Some(ON)), "接続中");
         assert_eq!(label(Some(idle), Some(right)), "右のみ");
@@ -2879,12 +2907,21 @@ mod link_tests {
         let left = dongle::DongleState { right: false, ..ON };
         assert_eq!(label(Some(idle), Some(left)), "左のみ");
         assert_eq!(label(Some(ON), Some(left)), "確認中");
-        assert!(dongle_notice(Some(left), Some(idle), &cfg).is_none());
+        assert!(dongle_notice(Some(left), Some(idle), None, &cfg).is_none());
         assert_eq!(label(Some(idle), Some(ON)), "接続中");
         assert!(dongle_notice(Some(ON), Some(dongle::DongleState {
             left_battery: Some(5), layer: Some(3), game: true, ..ON
-        }), &cfg).is_none());
-        assert!(dongle_notice(Some(idle), None, &cfg).is_none());
+        }), None, &cfg).is_none());
+        assert!(dongle_notice(Some(idle), None, None, &cfg).is_none());
+        // 同じ状態でも、別のドングルへ移ったら番号を付けて知らせる
+        let moved = dongle_notice(Some(ON), Some(dongle::DongleState { id: 2, ..ON }), Some(1), &cfg).unwrap();
+        assert_eq!(moved.title, "ドングル 2 接続完了");
+        let unknown = dongle_notice(Some(idle), Some(right), None, &cfg).unwrap();
+        assert_eq!(unknown.title, "ドングル接続中");
+        let known = renumber_dongle_notice(&unknown, None, 0).unwrap();
+        assert_eq!((known.title.as_str(), known.subtitle.as_str()), ("ドングル 1 接続中", unknown.subtitle.as_str()));
+        assert_eq!(renumber_dongle_notice(&known, Some(0), 2).unwrap().title, "ドングル 3 接続中");
+        assert!(renumber_dongle_notice(&switch_notice(1, "dark".into()), None, 0).is_none());
     }
 
     #[test]
