@@ -10,7 +10,7 @@ export function DongleSlots({ status, busy, onBusy, notify }: {
   onBusy: (busy: boolean) => void;
   notify: (message: string) => void;
 }) {
-  const [devices, setDevices] = useState<DongleDevice[]>([]);
+  const [devices, setDevices] = useState<DongleDevice[] | null>(null);
   const [target, setTarget] = useState<Record<string, number>>({});
   const [adding, setAdding] = useState("");
   const slots = status.hostOs.dongle?.slots ?? null;
@@ -43,7 +43,7 @@ export function DongleSlots({ status, busy, onBusy, notify }: {
   };
 
   if (!slots) {
-    if (!status.connected || devices.length === 0) return null;
+    if (!status.connected || !devices?.length) return null;
     return (
       <div className="stage">
         <div className="section-row">
@@ -58,10 +58,10 @@ export function DongleSlots({ status, busy, onBusy, notify }: {
 
   const onDongle = Boolean(slots.active);
   const inSlot = (i: number) =>
-    slots.registered[i] ? devices.find(d => d.keyId !== null && d.keyId === slots.ids[i]) : undefined;
+    slots.registered[i] ? devices?.find(d => d.keyId !== null && d.keyId === slots.ids[i]) : undefined;
   const known = new Set(slots.ids.map((_, i) => inSlot(i)?.id));
   // 識別子を返さない古いドングルは、いまつながっているなら登録済みとして扱う
-  const others = devices.filter(d => !known.has(d.id) && !(d.keyId === null && d.right));
+  const others = (devices ?? []).filter(d => !known.has(d.id) && !(d.keyId === null && d.right));
   const free = slots.registered.findIndex(r => !r);
 
   return (
@@ -147,7 +147,7 @@ export function DongleSlots({ status, busy, onBusy, notify }: {
           </div>
         );
       })}
-      {devices.length === 0 && (
+      {devices?.length === 0 && (
         <div className="section-row">
           <span className="row-desc">登録するドングルを、この PC に挿してください</span>
         </div>

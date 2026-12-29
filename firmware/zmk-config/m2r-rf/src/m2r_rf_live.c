@@ -141,7 +141,8 @@ static void live_main(void) {
 #if IS_ENABLED(CONFIG_ZMK_STUDIO_RPC)
         if (op == 6) result = studio(data, used);
 #endif
-        if (op <= 5 && used <= 64 && !(op == 1 && used)) {
+        /* 2.4GHz の間に受け付ける操作は、ドングルの選択と登録(layer_gatt.c の M2R_CMD_USE_DONGLE)だけ */
+        if (op <= 5 && used <= 64 && !(op == 1 && used && data[0] != 0x06)) {
             result = m2r_live_request(op, data, used, response);
             if (used && result >= 0) result = 0;
         }
