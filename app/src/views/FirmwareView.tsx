@@ -89,13 +89,13 @@ export function FirmwareView({
           <div>
             <div className="section-row">
               <div className="row-label">
-                <span className="row-title">ZMK Studio での編集を有効にする</span>
+                <span className="row-title">本体を直接編集できるようにする（ZMK Studio 機能）</span>
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={studioEnabled}
-                aria-label="ZMK Studio を有効化"
+                aria-label="本体を直接編集できるようにする（ZMK Studio 機能）"
                 className="toggle"
                 onClick={() => onToggleStudio(!studioEnabled)}
               />

@@ -570,7 +570,7 @@ export function App() {
       if (snap.unlocked) {
         if (!dirty && !studioDirty) {
           applyStudioSnapshotToBundle(snap);
-          notify("ZMK Studio に接続し、キーボード本体からキーマップを読み込みました");
+          notify("本体に接続し、キーマップを読み込みました");
         } else {
           notify("PC の未保存の編集を維持しています。本体から読み込むとキーマップを置き換えます");
         }
@@ -620,7 +620,7 @@ export function App() {
         setStudioDirty(false);
         notify("キーボード本体のキーマップを画面へ読み込みました");
       } else {
-        notify("ZMK Studio がロック中です");
+        notify("本体の編集がロック中です");
       }
     } catch (e) {
       notify(`本体からの読み込みに失敗: ${String(e)}`);
@@ -656,7 +656,7 @@ export function App() {
       bundle?.macros ?? []
     );
     if (!resolved.ok) {
-      notify(`Studio 未対応: ${resolved.reason}`);
+      notify(`本体への反映に未対応: ${resolved.reason}`);
       return;
     }
 
@@ -678,7 +678,7 @@ export function App() {
       });
       notify(`キー #${keyPos} (${bindingCode}) をリアルタイム反映しました`);
     } catch (e) {
-      notify(`Studio 反映エラー: ${String(e)}`);
+      notify(`本体への反映エラー: ${String(e)}`);
     }
   };
 
@@ -846,7 +846,7 @@ export function App() {
       if (syncedCount > 0) detailParts.push(`${syncedCount} キー反映`);
 
       if (skippedCodes.length > 0) {
-        detailParts.push(`Studio 未対応 ${skippedCodes.length} 件スキップ`);
+        detailParts.push(`本体への反映に未対応 ${skippedCodes.length} 件スキップ`);
       }
       const suffix = detailParts.length > 0 ? `（${detailParts.join("・")}）` : "";
       notify(`キーマップ変更をキーボード本体へ保存しました${suffix}`);
@@ -867,7 +867,7 @@ export function App() {
         applyStudioSnapshotToBundle(snap);
         setStudioDirty(false);
       }
-      notify("未保存の Studio 変更を破棄し、本体の状態に戻しました");
+      notify("未保存の変更を破棄し、本体の状態に戻しました");
     } catch (e) {
       notify(String(e));
     } finally {
@@ -1399,7 +1399,6 @@ export function App() {
               layers={bundle.layers}
               macros={library?.macros ?? []}
               studio={studio}
-              studioAvailable={status.studioAvailable}
               studioBusy={studioBusy}
               outputTransport={
                 !usbLive && status.transportBt.available ? status.transportBt.selectedTransport : null

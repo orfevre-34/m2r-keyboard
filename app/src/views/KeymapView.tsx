@@ -36,7 +36,6 @@ interface KeymapViewProps {
   layers: KeymapLayer[];
   macros: KeymapMacro[];
   studio: StudioSnapshot | null;
-  studioAvailable: boolean;
   studioBusy: boolean;
   outputTransport: string | null;
   btBusy: boolean;
@@ -91,7 +90,6 @@ export function KeymapView({
   layers,
   macros,
   studio,
-  studioAvailable,
   studioBusy,
   outputTransport,
   btBusy,
@@ -293,7 +291,7 @@ export function KeymapView({
             <button
               key={l.studioId ?? l.id}
               draggable={movable && idx > 0}
-              title={idx === 0 ? "先頭固定" : live ? "ドラッグまたは右クリックで移動（右側を優先）" : "Studio 接続後に移動できます"}
+              title={idx === 0 ? "先頭固定" : live ? "ドラッグまたは右クリックで移動（右側を優先）" : "本体に接続すると移動できます"}
               onContextMenu={e => {
                 if (!movable || !idx) return;
                 e.preventDefault();
@@ -418,7 +416,7 @@ export function KeymapView({
                   className="btn btn-sm"
                   onClick={onSwitchToBle}
                   disabled={btBusy}
-                  title="ZMK Studio (BLE) は BLE 出力モード時のみ応答します"
+                  title="キーボードの出力先を Bluetooth に切り替えます"
                 >
                   <Bluetooth size={14} strokeWidth={1.5} />
                   Bluetooth へ切替
@@ -431,7 +429,7 @@ export function KeymapView({
                 disabled={studioBusy}
               >
                 <Radio size={14} strokeWidth={1.5} />
-                {studioAvailable ? "Studio 接続" : "Studio を試す"}
+                本体に接続
               </button>
             </>
           )}

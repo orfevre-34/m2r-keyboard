@@ -1012,7 +1012,7 @@ export function resolveStudioBinding(
 
   return {
     ok: false,
-    reason: `ZMK Studio ライブ反映に未対応のバインディングです (${trimmed})`,
+    reason: `本体への直接反映に未対応のバインディングです (${trimmed})`,
   };
 }
 

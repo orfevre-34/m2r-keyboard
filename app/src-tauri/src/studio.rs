@@ -388,11 +388,11 @@ fn check_meta_error(sub_field: u32, sub_bytes: &[u8]) -> Result<(), String> {
         if f == 2 {
             if let PbVal::Varint(code) = v {
                 let msg = match code {
-                    1 => "ZMK Studio がロックされています。キーボード側で Studio Unlock を実行してください。",
+                    1 => "本体の編集がロックされています。キーボード側で Studio Unlock を実行してください。",
                     2 => "このファームウェアは要求された RPC に対応していません。",
                     3 => "Studio メッセージのデコードに失敗しました。",
                     4 => "Studio メッセージのエンコードに失敗しました。",
-                    _ => "ZMK Studio がエラーを返しました。",
+                    _ => "キーボード本体がエラーを返しました。",
                 };
                 return Err(msg.to_string());
             }
@@ -719,7 +719,7 @@ mod ble_studio {
                             }
                         }
                     }
-                    return Err("ドングルから Studio の応答を取得できませんでした".into());
+                    return Err("ドングル経由で本体の応答を取得できませんでした".into());
                 }
                 Transport::Ble(ble) => for chunk in framed.chunks(20) { ble.write_chunk(chunk)?; },
                 Transport::Usb(port) => port.write_all(&framed).map_err(|e| e.to_string())?,
@@ -730,12 +730,12 @@ mod ble_studio {
             loop {
                 let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
                 if remain.is_zero() {
-                    return Err("ZMK Studio の応答がタイムアウトしました。キーボードの出力とライブ接続の種類を合わせてください。".into());
+                    return Err("本体の応答がタイムアウトしました。キーボードの出力とライブ接続の種類を合わせてください。".into());
                 }
                 let chunk = tokio::time::timeout(remain, self.rx.recv())
                     .await
-                    .map_err(|_| "ZMK Studio の応答がタイムアウトしました。キーボードの出力とライブ接続の種類を合わせてください。".to_string())?
-                    .ok_or_else(|| "ZMK Studio 接続が切断されました。".to_string())?;
+                    .map_err(|_| "本体の応答がタイムアウトしました。キーボードの出力とライブ接続の種類を合わせてください。".to_string())?
+                    .ok_or_else(|| "本体との接続が切断されました。".to_string())?;
 
                 for frame in self.decoder.push(&chunk) {
                     if let Some((rid, sf, sb)) = unwrap_response(&frame)? {

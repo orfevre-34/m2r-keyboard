@@ -87,7 +87,7 @@ pub fn studio_for_dongle(expected: &[u8]) -> Result<Box<dyn SerialPort>, String>
     if exchange(&mut *usb.port, 1, &[])? != expected {
         return Err("ドングルと USB の接続先が一致しません。右側の接続を確認してください".into());
     }
-    open(usb.studio.as_deref().ok_or("右側の USB Studio が利用できません")?)
+    open(usb.studio.as_deref().ok_or("右側の USB 接続では本体を編集できません")?)
 }
 
 pub fn studio_port() -> Result<Box<dyn SerialPort>, String> {
@@ -96,7 +96,7 @@ pub fn studio_port() -> Result<Box<dyn SerialPort>, String> {
         guard
             .as_ref()
             .and_then(|u| u.studio.as_deref())
-            .ok_or("Studio USB 未接続")?,
+            .ok_or("右側が USB で接続されていません")?,
     )
 }
 

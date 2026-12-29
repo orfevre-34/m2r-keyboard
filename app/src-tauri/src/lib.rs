@@ -1897,7 +1897,7 @@ async fn studio_connect(
         return Err("キーボードの出力を USB に切り替えてください".into());
     }
     if target_id != "usb" && is_usb_mode {
-        return Err("現在は USB 出力モードのため ZMK Studio (BLE) に接続できません。出力先を BLE へ切り替えてから接続してください。".into());
+        return Err("現在は USB 出力モードのため、Bluetooth では本体に接続できません。出力先を BLE へ切り替えてから接続してください。".into());
     }
 
     #[cfg(any(windows, target_os = "macos"))]
@@ -1918,7 +1918,7 @@ async fn studio_connect(
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        Err("ZMK Studio BLE はこのプラットフォームに未対応です。".into())
+        Err("本体の直接編集は、このプラットフォームに未対応です。".into())
     }
 }
 
@@ -1929,7 +1929,7 @@ async fn studio_refresh(state: State<'_, Arc<AppState>>) -> Result<StudioSnapsho
         let mut guard = state.studio.lock().await;
         let session = guard
             .as_mut()
-            .ok_or_else(|| "ZMK Studio に接続されていません。".to_string())?;
+            .ok_or_else(|| "本体に接続されていません。".to_string())?;
         session.fetch_snapshot().await
     }
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -1951,7 +1951,7 @@ async fn studio_set_binding(
         let mut guard = state.studio.lock().await;
         let session = guard
             .as_mut()
-            .ok_or_else(|| "ZMK Studio に接続されていません。".to_string())?;
+            .ok_or_else(|| "本体に接続されていません。".to_string())?;
         session.set_binding(layer_id, key_position, &binding).await
     }
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -1970,7 +1970,7 @@ async fn studio_edit_layers(
     #[cfg(any(windows, target_os = "macos"))]
     {
         let mut guard = state.studio.lock().await;
-        let session = guard.as_mut().ok_or("Studio に接続してください")?;
+        let session = guard.as_mut().ok_or("本体に接続してください")?;
         session.edit_layers(ids, edits).await
     }
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -1987,7 +1987,7 @@ async fn studio_save(state: State<'_, Arc<AppState>>) -> Result<(), String> {
         let mut guard = state.studio.lock().await;
         let session = guard
             .as_mut()
-            .ok_or_else(|| "ZMK Studio に接続されていません。".to_string())?;
+            .ok_or_else(|| "本体に接続されていません。".to_string())?;
         session.save_changes().await
     }
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -2004,7 +2004,7 @@ async fn studio_discard(state: State<'_, Arc<AppState>>) -> Result<(), String> {
         let mut guard = state.studio.lock().await;
         let session = guard
             .as_mut()
-            .ok_or_else(|| "ZMK Studio に接続されていません。".to_string())?;
+            .ok_or_else(|| "本体に接続されていません。".to_string())?;
         session.discard_changes().await
     }
     #[cfg(not(any(windows, target_os = "macos")))]
