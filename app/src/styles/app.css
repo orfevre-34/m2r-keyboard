@@ -86,6 +86,9 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --dur-fast: 140ms;
   --dur-med: 180ms;
+  /* メニューのアイコンだけで使う。終わりにわずかに行き過ぎてから止まる */
+  --ease-settle: cubic-bezier(0.3, 1.45, 0.5, 1);
+  --dur-icon: 380ms;
 
   accent-color: var(--accent);
 
@@ -427,6 +430,155 @@ input[type="number"]::-webkit-inner-spin-button {
 
 .nav-item.active svg {
   color: var(--accent);
+}
+
+/* メニューのアイコンの動き
+   画面を選んだときに一度だけ、その画面の働きを表す動きをする。
+   座標は viewBox (18 × 18) の単位。どの動きも、アイコンの元の形で終わる。 */
+@media (prefers-reduced-motion: no-preference) {
+  /* 動きの途中で枠の外に出る部品を切らない */
+  .nav-item.active svg {
+    overflow: visible;
+  }
+  .nav-item.active [class^="im-"] {
+    animation: var(--dur-icon) var(--ease-settle) backwards;
+  }
+
+  /* キーマップ: 左から順にキーを押す */
+  .nav-item.active .im-key {
+    animation-name: im-key;
+    animation-duration: 220ms;
+    animation-timing-function: var(--ease-out);
+  }
+  .nav-item.active .im-key:nth-child(2) { animation-delay: 50ms; }
+  .nav-item.active .im-key:nth-child(3) { animation-delay: 100ms; }
+  .nav-item.active .im-key:nth-child(4) { animation-delay: 150ms; }
+  .nav-item.active .im-space {
+    transform-origin: 9px 11.5px;
+    animation-name: im-widen;
+    animation-duration: 260ms;
+    animation-delay: 160ms;
+  }
+
+  /* マクロ: キーが押し込まれ、再生の印が進む */
+  .nav-item.active .im-press {
+    transform-origin: 9px 9px;
+    animation-name: im-press;
+  }
+  .nav-item.active .im-play {
+    animation-name: im-play;
+    animation-delay: 60ms;
+  }
+
+  /* バッテリー: 残量がたまる */
+  .nav-item.active .im-charge {
+    transform-origin: 3.8px 9px;
+    animation-name: im-charge;
+  }
+
+  /* トラックボール: ボールが転がり、つやが回る */
+  .nav-item.active .im-roll {
+    transform-origin: 9px 7.2px;
+    animation-name: im-roll;
+    animation-duration: 460ms;
+    animation-timing-function: var(--ease-out);
+  }
+
+  /* エンコーダー: 溝が送られ、矢印が上下に開く */
+  .nav-item.active .im-groove { animation-name: im-groove; }
+  .nav-item.active .im-up { animation-name: im-up; }
+  .nav-item.active .im-down { animation-name: im-down; }
+
+  /* LED: 光が広がる */
+  .nav-item.active .im-rays {
+    transform-origin: 9px 9px;
+    animation-name: im-rays;
+  }
+
+  /* タスクバー / メニューバー: 画面の端からバーが出る */
+  .nav-item.active .im-bar-bottom {
+    transform-origin: 9px 12px;
+    animation-name: im-bar-bottom;
+  }
+  .nav-item.active .im-bar-top {
+    transform-origin: 9px 6px;
+    animation-name: im-bar-top;
+  }
+
+  /* ビルド & 書込: 矢印が落ち、受けが沈む */
+  .nav-item.active .im-drop { animation-name: im-drop; }
+  .nav-item.active .im-tray {
+    animation-name: im-tray;
+    animation-duration: 280ms;
+    animation-delay: 100ms;
+    animation-timing-function: ease-in-out;
+  }
+
+  /* 設定: 2 つのつまみが逆向きに動く。線の長さもつまみに合わせて変える */
+  .nav-item.active .im-knob-right { animation-name: im-knob-right; }
+  .nav-item.active .im-knob-left { animation-name: im-knob-left; }
+  /* 伸び縮みしても線の端の丸みを変えない */
+  .nav-item.active [class^="im-rail"] { vector-effect: non-scaling-stroke; }
+  .nav-item.active .im-rail-left { transform-origin: 1.5px 9px; }
+  .nav-item.active .im-rail-right { transform-origin: 16.5px 9px; }
+  .nav-item.active .im-rail-grow { animation-name: im-rail-grow; }
+  .nav-item.active .im-rail-shrink { animation-name: im-rail-shrink; }
+}
+
+@keyframes im-key {
+  40% { transform: translateY(1.6px); }
+}
+@keyframes im-widen {
+  from { transform: scaleX(0.3); }
+}
+@keyframes im-press {
+  from { transform: scale(0.84); }
+}
+@keyframes im-play {
+  from { transform: translateX(-3px); opacity: 0; }
+}
+@keyframes im-charge {
+  from { transform: scaleX(0); }
+}
+@keyframes im-roll {
+  from { transform: rotate(-300deg); }
+}
+@keyframes im-groove {
+  from { transform: translateY(-2.5px); }
+}
+@keyframes im-up {
+  from { transform: translateY(2.5px); opacity: 0; }
+}
+@keyframes im-down {
+  from { transform: translateY(-2.5px); opacity: 0; }
+}
+@keyframes im-rays {
+  from { transform: scale(0.6); opacity: 0; }
+}
+@keyframes im-bar-bottom {
+  from { transform: translateY(2.5px) scaleX(0.3); opacity: 0; }
+}
+@keyframes im-bar-top {
+  from { transform: translateY(-2.5px) scaleX(0.3); opacity: 0; }
+}
+@keyframes im-drop {
+  from { transform: translateY(-4px); opacity: 0; }
+}
+@keyframes im-tray {
+  40% { transform: translateY(0.9px); }
+}
+/* つまみの移動量 3 に対し、線は 6.4 と 3.4 の間で伸び縮みする */
+@keyframes im-knob-right {
+  from { transform: translateX(-3px); }
+}
+@keyframes im-knob-left {
+  from { transform: translateX(3px); }
+}
+@keyframes im-rail-grow {
+  from { transform: scaleX(0.53125); }
+}
+@keyframes im-rail-shrink {
+  from { transform: scaleX(1.88235); }
 }
 
 .sidebar-footer {
