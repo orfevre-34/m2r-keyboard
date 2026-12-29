@@ -464,6 +464,26 @@ static int os_kp_release_encoded(uint32_t position, uint32_t win_code, uint32_t 
 
 #define DT_DRV_COMPAT m2r_behavior_os_kp
 
+#if IS_ENABLED(CONFIG_ZMK_BEHAVIOR_METADATA)
+/* これがないと、ZMK が Studio からの &os_kp の書き込みを INVALID_PARAMETERS で拒否する */
+static const struct behavior_parameter_value_metadata m2r_os_kp_win_values[] = {
+    {.display_name = "Windows", .type = BEHAVIOR_PARAMETER_VALUE_TYPE_HID_USAGE},
+};
+static const struct behavior_parameter_value_metadata m2r_os_kp_mac_values[] = {
+    {.display_name = "macOS", .type = BEHAVIOR_PARAMETER_VALUE_TYPE_HID_USAGE},
+};
+static const struct behavior_parameter_metadata_set m2r_os_kp_metadata_set = {
+    .param1_values = m2r_os_kp_win_values,
+    .param1_values_len = ARRAY_SIZE(m2r_os_kp_win_values),
+    .param2_values = m2r_os_kp_mac_values,
+    .param2_values_len = ARRAY_SIZE(m2r_os_kp_mac_values),
+};
+static const struct behavior_parameter_metadata m2r_os_kp_metadata = {
+    .sets_len = 1,
+    .sets = &m2r_os_kp_metadata_set,
+};
+#endif
+
 static int m2r_os_kp_pressed(struct zmk_behavior_binding *binding,
                              struct zmk_behavior_binding_event event) {
     return os_kp_press_encoded(event.position, binding->param1, binding->param2, event.timestamp);
@@ -477,6 +497,9 @@ static int m2r_os_kp_released(struct zmk_behavior_binding *binding,
 static const struct behavior_driver_api m2r_os_kp_driver_api = {
     .binding_pressed = m2r_os_kp_pressed,
     .binding_released = m2r_os_kp_released,
+#if IS_ENABLED(CONFIG_ZMK_BEHAVIOR_METADATA)
+    .parameter_metadata = &m2r_os_kp_metadata,
+#endif
 };
 
 #define M2R_OS_KP_INST(n)                                                                          \
@@ -514,6 +537,10 @@ static int m2r_os_kp_preset_released(struct zmk_behavior_binding *binding,
 static const struct behavior_driver_api m2r_os_kp_preset_driver_api = {
     .binding_pressed = m2r_os_kp_preset_pressed,
     .binding_released = m2r_os_kp_preset_released,
+#if IS_ENABLED(CONFIG_ZMK_BEHAVIOR_METADATA)
+    /* キーは DT で決まる。lt_desk_gesture(hold-tap)の検証にも使われる */
+    .get_parameter_metadata = zmk_behavior_get_empty_param_metadata,
+#endif
 };
 
 #define M2R_OS_KP_PRESET_INST(n)                                                                   \
