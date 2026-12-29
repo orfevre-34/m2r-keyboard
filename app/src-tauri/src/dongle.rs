@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DongleState {
+    /// どのドングルか (USB のシリアル番号から作る)。画面には渡さない
+    #[serde(skip)]
+    pub id: u64,
     /// 左右それぞれが、いまドングルとつながっているか
     pub left: bool,
     pub right: bool,
@@ -37,6 +40,7 @@ fn parse(b: &[u8]) -> Option<DongleState> {
     let flag = |n: u8| b[2] & (1 << n) != 0;
     let battery = |n: u8, v: u8| (flag(n) && v <= 100).then_some(v);
     Some(DongleState {
+        id: 0,
         left: flag(0),
         right: flag(1),
         paired: flag(2),
@@ -55,10 +59,20 @@ pub fn parse_output(b: u8) -> Option<(bool, bool)> {
     (b & 2 != 0).then_some((b & 4 != 0, b & 8 != 0))
 }
 
+/// `watch` が選んでいるドングルの `DongleState::id`。0 はなし
+#[cfg(any(windows, target_os = "macos"))]
+static ACTIVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(any(windows, target_os = "macos"))]
+fn active() -> u64 {
+    ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// ドングルを監視し、状態が変わるたびに `on_change` を呼ぶ。`None` はドングルなし、または
 /// 状態の読み取りに対応していないドングル。専用スレッドが終了まで動き続ける
 #[cfg(any(windows, target_os = "macos"))]
 pub fn watch(mut on_change: impl FnMut(Option<DongleState>) + Send + 'static) {
+    use std::collections::HashMap;
     use std::time::{Duration, Instant};
 
     std::thread::spawn(move || {
@@ -69,20 +83,23 @@ pub fn watch(mut on_change: impl FnMut(Option<DongleState>) + Send + 'static) {
                 return;
             }
         };
-        let mut device: Option<hidapi::HidDevice> = None;
+        let mut devices = Vec::new();
+        // それぞれのドングルに右手がつながった時刻
+        let mut arrived: HashMap<u64, Instant> = HashMap::new();
         let mut last = None;
         let mut retrying = false;
         let mut searched = Instant::now();
         loop {
-            // 右手がいないドングルを見ている間は、同じ PC の別のドングルへ移っていないかを探す
+            // 右手がいない間は、あとから挿したドングルも探す
             let idle = last.is_some_and(|d: DongleState| !d.right);
-            if device.is_none() || idle && searched.elapsed() >= Duration::from_secs(1) {
-                device = open(&mut api);
+            if devices.is_empty() || idle && searched.elapsed() >= Duration::from_secs(1) {
+                devices = open_all(&mut api);
+                devices.retain(|d| read_state(d).is_some());
                 searched = Instant::now();
             }
-            let state = device.as_ref().and_then(read_state);
-            if state.is_none() {
-                device = None;
+            let states: Vec<_> = devices.iter().filter_map(read_state).collect();
+            if states.is_empty() || states.len() < devices.len() {
+                devices.clear();
                 // A single missed HID read isn't a disconnect. Reopen once
                 // before announcing a change or starting a BLE scan.
                 if last.is_some() && !retrying {
@@ -92,6 +109,13 @@ pub fn watch(mut on_change: impl FnMut(Option<DongleState>) + Send + 'static) {
                 }
             }
             retrying = false;
+            let now = Instant::now();
+            arrived.retain(|id, _| states.iter().any(|d| d.id == *id && d.right));
+            for d in states.iter().filter(|d| d.right) {
+                arrived.entry(d.id).or_insert(now);
+            }
+            let state = newest(&states, |id| arrived.get(&id).copied());
+            ACTIVE.store(state.map_or(0, |d| d.id), std::sync::atomic::Ordering::Relaxed);
             if state != last {
                 last = state;
                 on_change(state);
@@ -99,26 +123,40 @@ pub fn watch(mut on_change: impl FnMut(Option<DongleState>) + Send + 'static) {
             // 見つからない間は、機器の列挙を繰り返さないように間隔を空ける
             std::thread::sleep(match state {
                 Some(d) if d.layer.is_some() => Duration::from_millis(40),
-                Some(_) => Duration::from_millis(200),
+                Some(_) => Duration::from_millis(100),
                 None => Duration::from_secs(1),
             });
         }
     });
 }
 
+/// キーボードが使っているドングル。別のドングルへ移っても、前のドングルは数秒間「接続中」の
+/// ままなので、右手が最後につながったものを選ぶ
+#[cfg(any(windows, target_os = "macos", test))]
+fn newest<T: Ord>(states: &[DongleState], arrived: impl Fn(u64) -> Option<T>) -> Option<DongleState> {
+    states.iter().copied().max_by_key(|d| (arrived(d.id), priority(Some(*d))))
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn open_all(api: &mut hidapi::HidApi) -> Vec<hidapi::HidDevice> {
+    if api.reset_devices().and_then(|_| api.add_devices(0x1d50, 0x615e)).is_err() {
+        return vec![];
+    }
+    api.device_list()
+        .filter(|d| d.usage_page() == 0xff52)
+        .filter_map(|d| api.open_path(d.path()).ok())
+        .collect()
+}
+
 #[cfg(any(windows, target_os = "macos"))]
 fn open(api: &mut hidapi::HidApi) -> Option<hidapi::HidDevice> {
-    api.reset_devices().ok()?;
-    api.add_devices(0x1d50, 0x615e).ok()?;
-    let mut found = Vec::new();
-    for d in api.device_list().filter(|d| d.usage_page() == 0xff52) {
-        if let Ok(device) = api.open_path(d.path()) {
-            found.push(device);
-        }
-    }
-    // 1 台なら状態を読まない。複数なら、キーボードが使っているドングルを選ぶ
+    let mut found = open_all(api);
+    // 1 台なら状態を読まない。複数なら、監視スレッドが選んだドングルを優先する
     if found.len() > 1 {
-        found.sort_by_cached_key(|d| std::cmp::Reverse(priority(read_state(d))));
+        found.sort_by_cached_key(|d| {
+            let state = read_state(d);
+            std::cmp::Reverse((state.is_some_and(|s| s.id == active()), priority(state)))
+        });
     }
     found.into_iter().next()
 }
@@ -128,7 +166,12 @@ fn read_state(d: &hidapi::HidDevice) -> Option<DongleState> {
     let mut buf = [0u8; 45];
     buf[0] = REPORT_ID;
     let n = d.get_feature_report(&mut buf).ok()?;
-    parse(&buf[..n.min(buf.len())])
+    let mut state = parse(&buf[..n.min(buf.len())])?;
+    let serial = d.get_device_info().ok()?.serial_number().unwrap_or_default().to_owned();
+    let mut hash = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&serial, &mut hash);
+    state.id = std::hash::Hasher::finish(&hash);
+    Some(state)
 }
 
 /// 大きいほど優先する。接続先を決めるのは右手なので、右手がいるものを先にする
@@ -161,7 +204,7 @@ fn describe(id: &str, b: &[u8]) -> Option<DongleDevice> {
     let tail: String = id.chars().skip(id.chars().count().saturating_sub(4)).collect();
     Some(DongleDevice {
         id: id.into(),
-        name: format!("ドングル {tail}"),
+        name: format!("ドングル ID {tail}"),
         left: st.left,
         right: st.right,
         paired: st.paired,
@@ -253,15 +296,17 @@ fn reports(id: u16, op: u8, data: &[u8]) -> Result<Vec<[u8; 45]>, String> {
 #[cfg(any(windows, target_os = "macos"))]
 pub fn request(op: u8, data: &[u8]) -> Result<Vec<u8>, String> {
     use std::{sync::Mutex, time::{Duration, Instant}};
-    static LINK: Mutex<(u16, Option<hidapi::HidDevice>)> = Mutex::new((0, None));
+    static LINK: Mutex<(u16, Option<(u64, hidapi::HidDevice)>)> = Mutex::new((0, None));
     let mut link = LINK.lock().unwrap();
     let id = link.0.wrapping_add(1).max(1);
     link.0 = id;
     let packets = reports(id, op, data)?;
-    // 前回のドングルは、キーボードが別のドングルへ移ると要求を拒否する。そのときは選び直す
-    let cached = link.1.take().filter(|d| d.send_feature_report(&packets[0]).is_ok());
+    // キーボードが別のドングルへ移ったら、選び直す
+    let target = active();
+    let cached = link.1.take()
+        .filter(|(id, d)| *id == target && d.send_feature_report(&packets[0]).is_ok());
     let dev = match cached {
-        Some(d) => d,
+        Some((_, d)) => d,
         None => {
             let d = open(&mut hidapi::HidApi::new().map_err(|e| e.to_string())?)
                 .ok_or("M2R ドングル未接続")?;
@@ -275,6 +320,9 @@ pub fn request(op: u8, data: &[u8]) -> Result<Vec<u8>, String> {
     let start = Instant::now();
     let mut result = Vec::new();
     while start.elapsed() < Duration::from_secs(if op == 6 { 10 } else { 2 }) {
+        if active() != target {
+            return Err("キーボードが別の接続先へ移りました".into());
+        }
         let mut b = [0; 45];
         b[0] = 6;
         let n = dev.get_feature_report(&mut b).map_err(|e| e.to_string())?;
@@ -285,7 +333,7 @@ pub fn request(op: u8, data: &[u8]) -> Result<Vec<u8>, String> {
         }
         result.extend_from_slice(&b[5..5 + size]);
         if b[3] == 1 {
-            link.1 = Some(dev);
+            link.1 = Some((target, dev));
             return Ok(result);
         }
         if size == 0 { std::thread::sleep(Duration::from_millis(3)); }
@@ -326,7 +374,7 @@ mod tests {
     fn describes_old_and_new_dongles() {
         let old = describe("2439646B15", &[5, 1, 0b111, 0, 0, 0, 0, 0, 0]).unwrap();
         assert!(old.right && old.paired && !old.pairing && !old.manageable);
-        assert_eq!((old.name.as_str(), old.key_id), ("ドングル 6B15", None));
+        assert_eq!((old.name.as_str(), old.key_id), ("ドングル ID 6B15", None));
         // Windows は、短い報告にも長いバッファーを返すことがある
         assert_eq!(describe("a", &[5, 1, 0b100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap().key_id, None);
         let new = describe("7C", &[5, 1, 0b1100, 0, 0, 0, 0, 0, 0, 1, 0x34, 0x12, 0]).unwrap();
@@ -343,6 +391,19 @@ mod tests {
         assert!(p(0b101) > p(0b100)); // 左手だけのもの > 待機中
         assert!(p(0b100) > p(0b1000)); // 登録済み > 未登録
         assert!(p(0b1000) > priority(None)); // 状態を読めない古いドングルは最後
+    }
+
+    #[test]
+    fn follows_the_latest_arrival() {
+        let d = |id, right, left| DongleState { id, right, left, paired: true, ..Default::default() };
+        let pick = |s: &[DongleState], at: [Option<u8>; 3]| newest(s, |id| at[id as usize]).map(|d| d.id);
+        // 移った直後は、前のドングル (1) も左右とも接続中のまま
+        let both = [d(1, true, true), d(2, true, false)];
+        assert_eq!(pick(&both, [None, Some(1), Some(2)]), Some(2));
+        assert_eq!(pick(&both, [None, Some(3), Some(2)]), Some(1));
+        // 右手がどこにもいなければ、左手がいるもの
+        assert_eq!(pick(&[d(1, false, true), d(2, false, false)], [None; 3]), Some(1));
+        assert_eq!(pick(&[], [None; 3]), None);
     }
 
     #[test]

@@ -1114,13 +1114,14 @@ fn dongle_notice(
     settings: &AppSettings,
 ) -> Option<OsdNotice> {
     let links = |d: dongle::DongleState| (d.left, d.right);
-    if prev.map(links) == next.map(links) { return None; }
+    let id = |d: dongle::DongleState| d.id;
+    if prev.map(links) == next.map(links) && prev.map(id) == next.map(id) { return None; }
     // The right half determines the mode. The left can linger for several
     // seconds after it leaves; don't overwrite a new Bluetooth confirmation.
     let lost_right = prev.is_some_and(|d| d.right) && !next.is_some_and(|d| d.right);
     let (title, subtitle, label) = match next.map(links) {
         _ if lost_right => ("ドングル接続を終了", "次の接続先を確認しています", "確認中"),
-        Some((true, true)) => ("ドングル接続完了", "左右とも 2.4 GHz で接続しました", "接続中"),
+        Some((true, true)) => ("ドングル接続完了", "左右ともドングルに接続しました", "接続中"),
         Some((false, true)) => ("ドングル接続中", "右側を検出 · 左側を待っています", "右のみ"),
         Some((true, false)) => ("ドングル接続中", "左側を検出 · 右側を待っています", "左のみ"),
         Some((false, false)) if prev.is_none() => ("ドングルを認識しました", "キーボードの接続を待っています", "待機中"),
@@ -1285,34 +1286,46 @@ async fn poll_once(app: AppHandle, state: Arc<AppState>) -> KeyboardStatus {
     let _poll = state.poll_lock.lock().await;
     let filter = state.settings.lock().unwrap().device_name_filter.clone();
     let on_dongle = (*state.dongle.lock().unwrap()).filter(|d| d.right);
-    let mut status = tokio::task::spawn_blocking(move || {
-        usb::poll().unwrap_or_else(|| match on_dongle {
-            Some(d) => {
-                let mut st = dongle_status(d);
-                if d.layer.is_some() {
-                    st.device_id = "dongle".into();
-                    st.layer_notify_available = true;
-                    st.game_mode = d.game;
-                    st.encoder_live_available = true;
-                    st.studio_available = d.studio;
-                    if let Ok(bytes) = dongle::request(3, &[]) {
-                        st.host_os = ble::parse_host_os_state(&bytes).unwrap_or_default();
-                    }
-                }
-                st
-            },
-            None => ble::poll_keyboard_status(&filter),
-        })
-    })
-        .await
-        .unwrap_or_default();
-
     // A scan started on the old route must not overwrite the new connection.
-    let route_changed = || state.dongle.lock().unwrap().is_some_and(|d| d.right) != on_dongle.is_some();
-    if route_changed() { return state.status.lock().unwrap().clone(); }
-    ensure_layer_subscription(&app, &state, &mut status).await;
-    maybe_auto_sync_host_os(&state, &mut status).await;
-    notify_dongle_host_os(&state, &mut status).await;
+    let route = |d: Option<dongle::DongleState>| d.filter(|d| d.right).map(|d| d.id);
+    let route_changed = || route(*state.dongle.lock().unwrap()) != route(on_dongle);
+    let mut gather = std::pin::pin!(async {
+        let mut status = tokio::task::spawn_blocking(move || {
+            usb::poll().unwrap_or_else(|| match on_dongle {
+                Some(d) => {
+                    let mut st = dongle_status(d);
+                    if d.layer.is_some() {
+                        st.device_id = "dongle".into();
+                        st.layer_notify_available = true;
+                        st.game_mode = d.game;
+                        st.encoder_live_available = true;
+                        st.studio_available = d.studio;
+                        if let Ok(bytes) = dongle::request(3, &[]) {
+                            st.host_os = ble::parse_host_os_state(&bytes).unwrap_or_default();
+                        }
+                    }
+                    st
+                },
+                None => ble::poll_keyboard_status(&filter),
+            })
+        })
+            .await
+            .unwrap_or_default();
+
+        if route_changed() { return status; }
+        ensure_layer_subscription(&app, &state, &mut status).await;
+        maybe_auto_sync_host_os(&state, &mut status).await;
+        notify_dongle_host_os(&state, &mut status).await;
+        status
+    });
+    // Bluetooth の検索には数秒かかる。途中で接続先が変わったら、結果を待たずに次の読み直しへ譲る
+    let mut status = loop {
+        match tokio::time::timeout(std::time::Duration::from_millis(50), gather.as_mut()).await {
+            Ok(status) => break status,
+            Err(_) if route_changed() => return state.status.lock().unwrap().clone(),
+            Err(_) => {}
+        }
+    };
     if route_changed() { return state.status.lock().unwrap().clone(); }
     let dongle_now = *state.dongle.lock().unwrap();
     apply_link(&mut status, dongle_now);
@@ -2776,6 +2789,7 @@ mod link_tests {
     use super::*;
 
     const ON: dongle::DongleState = dongle::DongleState {
+        id: 1,
         left: true,
         right: true,
         paired: true,

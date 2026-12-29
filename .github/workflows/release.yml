@@ -244,7 +244,7 @@ jobs:
 
           ## Firmware
 
-          - \`m2r_left.uf2\` / \`m2r_right.uf2\`: 左右用。Bluetooth と 2.4GHz ドングルの両方に対応(初回の起動は Bluetooth)
+          - \`m2r_left.uf2\` / \`m2r_right.uf2\`: 左右用。Bluetooth とドングルの両方に対応(初回の起動は Bluetooth)
           - \`settings_reset.uf2\`: 左右がつながらないときに、保存された接続情報を消す。使ったあとは左右用を書き込み直す
           - \`m2r_dongle.zip\`: nRF52840 ドングル(PCA10059)用。ドングルを使う場合は左右と同じリリースのものを書き込む
           - \`m2r_dongle_mdk.uf2\`: nRF52840 MDK USB Dongle(makerdiary / Seeed 102080028)用。ボタンを押したまま挿し、現れたドライブにコピーする

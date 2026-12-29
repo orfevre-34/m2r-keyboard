@@ -322,10 +322,10 @@ ZMK_SUBSCRIPTION(m2r_rf, zmk_activity_state_changed);
 #if IS_ENABLED(CONFIG_ZMK_BEHAVIOR_METADATA)
 static const struct behavior_parameter_value_metadata values[] = {
 #define VALUE(v, name) {.value = v, .display_name = name, .type = BEHAVIOR_PARAMETER_VALUE_TYPE_VALUE}
-    VALUE(M2R_RF_TOGGLE, "BLE / 2.4GHz"), VALUE(M2R_RF_REPAIR, "Pair Dongle"),
-    VALUE(M2R_RF_SELECT, "2.4GHz 1"),     VALUE(M2R_RF_SELECT + 1, "2.4GHz 2"),
-    VALUE(M2R_RF_SELECT + 2, "2.4GHz 3"), VALUE(M2R_RF_SELECT + 3, "2.4GHz 4"),
-    VALUE(M2R_RF_SELECT + 4, "2.4GHz 5"),
+    VALUE(M2R_RF_TOGGLE, "BLE / Dongle"), VALUE(M2R_RF_REPAIR, "Pair Dongle"),
+    VALUE(M2R_RF_SELECT, "Dongle 1"),     VALUE(M2R_RF_SELECT + 1, "Dongle 2"),
+    VALUE(M2R_RF_SELECT + 2, "Dongle 3"), VALUE(M2R_RF_SELECT + 3, "Dongle 4"),
+    VALUE(M2R_RF_SELECT + 4, "Dongle 5"),
 };
 static const struct behavior_parameter_metadata_set value_set = {
     .param1_values = values,

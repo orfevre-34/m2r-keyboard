@@ -1616,12 +1616,12 @@ pub fn prepare_for_build(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// BT レイヤーで切り替え (J)、組にし直す (L)、2.4G 1〜5 (下段、BT 1〜5 の真下) を置く位置
+/// BT レイヤーで切り替え (J)、組にし直す (L)、ドングル 1〜5 (下段、BT 1〜5 の真下) を置く位置
 const RF_KEYS: [(usize, &str); 7] = [
     (18, "&m2r_rf 0"), (20, "&m2r_rf 1"),
     (29, "&m2r_rf 2"), (30, "&m2r_rf 3"), (31, "&m2r_rf 4"), (32, "&m2r_rf 5"), (33, "&m2r_rf 6"),
 ];
-/// 初期配列の BT_CLR は 2.4G 5 の位置にあるので、空いていれば 1 つ上へ移す
+/// 初期配列の BT_CLR はドングル 5 の位置にあるので、空いていれば 1 つ上へ移す
 const BT_CLEAR_MOVE: (usize, usize) = (33, 21);
 
 /// 2.4GHz 対応ビルドに加える overlay を、ユーザーのキーマップから作る。
@@ -1660,7 +1660,7 @@ pub fn rf_overlay(keymap: &str) -> (String, Option<String>) {
         "/* M2R Console がビルドのたびに m2r.keymap から作る */\n/ {{\n    behaviors {{\n        m2r_rf: m2r_rf {{\n            compatible = \"m2r,behavior-rf\";\n            #binding-cells = <1>;\n        }};\n    }};\n{keymap_block}}};\n"
     );
     let warning = (!toggle_placed).then(|| {
-        "注意: BT レイヤーの J が使用中か、BT レイヤーがないため、Bluetooth と 2.4GHz の切り替えキーを置けませんでした。キーマップで「2.4G 切替」を空きキーに割り当ててください。".to_string()
+        "注意: BT レイヤーの J が使用中か、BT レイヤーがないため、Bluetooth とドングルの切り替えキーを置けませんでした。キーマップで「BT/ドングル切替」を空きキーに割り当ててください。".to_string()
     });
     (overlay, warning)
 }

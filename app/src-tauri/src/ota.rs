@@ -81,7 +81,7 @@ pub fn check(image: &[u8], side: u8, wireless: bool) -> Result<(), String> {
     match image_side(image) {
         Some(s) if s != side => Err(format!(
             "選んだファイルは{}用です。{}には書き込みません。", side_name(s), side_name(side))),
-        None if wireless => Err("選んだファイルは、2.4GHz での更新に対応していません。新しいファームウェアをビルドするか、新しい Release のファイルを選んでください。".into()),
+        None if wireless => Err("選んだファイルは、ドングルでの更新に対応していません。新しいファームウェアをビルドするか、新しい Release のファイルを選んでください。".into()),
         _ if wireless && image.len() > SLOT => Err(describe(2).into()),
         _ => Ok(()),
     }
@@ -90,14 +90,14 @@ pub fn check(image: &[u8], side: u8, wireless: bool) -> Result<(), String> {
 fn describe(err: u8) -> &'static str {
     match err {
         1 => "左右が違うファームウェアなので、受け付けませんでした。",
-        2 => "ファームウェアが大きすぎるため、2.4GHz では更新できません。USB で書き込んでください。",
+        2 => "ファームウェアが大きすぎるため、ドングルでは更新できません。USB で書き込んでください。",
         3 => "受信した内容が、XIAO で動くファームウェアではありません。",
-        4 => "2.4GHz での更新に対応していないファームウェアなので、受け付けませんでした。",
+        4 => "ドングルでの更新に対応していないファームウェアなので、受け付けませんでした。",
         5 => "受信した内容が元のファイルと一致しません。もう一度更新してください。",
         6 => "フラッシュへの書き込みに失敗しました。もう一度更新し、同じ結果なら USB で書き込んでください。",
         7 => "電池の残量が少ないため、入れ替えません。USB で給電するか、充電してからやり直してください。",
-        8 => "ブートローダーの設定により、2.4GHz では入れ替えられません。Bluetooth で更新するか、リセットを 2 回押して USB (UF2) で書き込んでください。次からは 2.4GHz で更新できます。",
-        9 => "動作中のファームウェアが大きすぎるため、2.4GHz では更新できません。USB で書き込んでください。",
+        8 => "ブートローダーの設定により、ドングルでは入れ替えられません。Bluetooth で更新するか、リセットを 2 回押して USB (UF2) で書き込んでください。次からはドングルで更新できます。",
+        9 => "動作中のファームウェアが大きすぎるため、ドングルでは更新できません。USB で書き込んでください。",
         _ => "原因の分からないエラーです。左右と Console の版をそろえてください。",
     }
 }
@@ -298,7 +298,7 @@ pub fn update_over_dongle(link: &mut dyn Link, image: &[u8], side: u8, session: 
     let sec = Duration::from_secs;
     let ms = Duration::from_millis;
     if !r.wait(sec(3), ms(300), cancel, |r| { r.send(POLL, &[]); }, |r| r.state.proto != 0)? {
-        return Err(format!("{name}のファームウェアは、2.4GHz での更新に対応していません。リセットを 2 回押し、USB で 1 回書き込んでください。次からは無線で更新できます。"));
+        return Err(format!("{name}のファームウェアは、ドングルでの更新に対応していません。リセットを 2 回押し、USB で 1 回書き込んでください。次からは無線で更新できます。"));
     }
     if r.state.proto != PROTO {
         return Err("左右のファームウェアと Console の版が合いません。Console を更新してください。".into());
@@ -461,7 +461,7 @@ impl Dongle {
         let device = crate::dongle::open_device()
             .ok_or("ドングルが見つかりません。この PC に挿してください。")?;
         let mut link = Self { device: Some(device), side, opened: Instant::now() };
-        link.read().ok_or("ドングルのファームウェアが、2.4GHz での更新に対応していません。先にドングルを更新してください。")?;
+        link.read().ok_or("ドングルのファームウェアが、ドングルでの更新に対応していません。先にドングルを更新してください。")?;
         Ok(link)
     }
 }

@@ -1,6 +1,6 @@
 /*
  * 2.4GHz 対応ビルド(build.ps1 -Rf)だけで追加する設定。
- * BT レイヤーの下段(BT 1〜5 の真下)に 2.4G 1〜5 を置き、右端にあった BT_CLR は 1 つ上へ移す。
+ * BT レイヤーの下段(BT 1〜5 の真下)にドングル 1〜5 を置き、右端にあった BT_CLR は 1 つ上へ移す。
  * J に RF_TOG(BLE / 2.4GHz の切り替え)、L に RF_PAIR(ドングルと組にし直す)を置く。
  * bindings は配列全体の置き換えになるので、m2r.keymap の bt_layer を変えたらここも合わせる
  * (tests/check_overlay.py が差を検査する)。

@@ -46,7 +46,7 @@ function UpdateProgress({ p, onCancel, onRetry }: {
       <div className="section-row">
         <div className="row-label">
           <span className="row-title" role="status">
-            {SIDE_LABEL[p.side]}（{p.method === "rf" ? "2.4GHz" : "Bluetooth"}）: {PHASE_LABEL[p.phase] ?? p.phase}
+            {SIDE_LABEL[p.side]}（{p.method === "rf" ? "ドングル" : "Bluetooth"}）: {PHASE_LABEL[p.phase] ?? p.phase}
             {running && percent !== null && ` ${percent}%`}
           </span>
           <span className="row-desc">{running ? detail : p.phase === "done" ? done : p.message}</span>
@@ -134,9 +134,9 @@ export function WirelessUpdate({ update, status, artifacts, busy, onBusy }: {
   const dongle = status.dongle;
   const blocked = busy || switching;
   const guide = !dongle
-    ? "2.4GHz で更新するには、この PC にドングルを挿してください。"
+    ? "ドングルで更新するには、この PC にドングルを挿してください。"
     : !dongle.right && status.connected
-      ? "キーボードは Bluetooth で動いています。2.4GHz で更新するには、接続をドングルに切り替えてください（BT レイヤーの 2.4G 1〜5 でも切り替わります）。"
+      ? "キーボードは Bluetooth で動いています。ドングルで更新するには、接続をドングルに切り替えてください（BT レイヤーの「ドングル 1〜5」でも切り替わります）。"
       : !dongle.right || !dongle.left
         ? `${!dongle.right ? "右" : "左"}がドングルにつながっていません。キーを押して接続を確かめてください。`
         : null;
@@ -182,7 +182,7 @@ export function WirelessUpdate({ update, status, artifacts, busy, onBusy }: {
               <button type="button" className="btn btn-sm"
                 disabled={blocked || !ready || !dongle?.[side]}
                 onClick={() => start(side, "rf")}>
-                <DongleIcon size={16} /> 2.4GHz で更新
+                <DongleIcon size={16} /> ドングルで更新
               </button>
               <button type="button" className="btn btn-sm" disabled={blocked || !ready || !status.connected}
                 onClick={() => { setPending({ side, method: "ota" }); dialogRef.current?.showModal(); }}>

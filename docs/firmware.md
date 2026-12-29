@@ -7,24 +7,24 @@
 | `m2r_left.uf2` | 左 |
 | `m2r_right.uf2` | 右 |
 | `settings_reset.uf2` | 左右。[左右がつながらないとき](build-guide/README.md#左右がつながらないとき)だけ使う |
-| `m2r_dongle.zip` | 2.4GHz ドングル(Nordic PCA10059。[RF.md](../firmware/zmk-config/RF.md)) |
-| `m2r_dongle_mdk.uf2` | 2.4GHz ドングル(nRF52840 MDK USB Dongle。[RF.md](../firmware/zmk-config/RF.md#mdk-usb-dongleseeed-102080028)) |
+| `m2r_dongle.zip` | ドングル(Nordic PCA10059。[RF.md](../firmware/zmk-config/RF.md)) |
+| `m2r_dongle_mdk.uf2` | ドングル(nRF52840 MDK USB Dongle。[RF.md](../firmware/zmk-config/RF.md#mdk-usb-dongleseeed-102080028)) |
 
-[最新の Release](https://github.com/orfevre-34/m2r-keyboard/releases/latest) からダウンロードできます。左右用は Bluetooth と 2.4GHz ドングルの両方に対応し、最初は Bluetooth で起動します。
+[最新の Release](https://github.com/orfevre-34/m2r-keyboard/releases/latest) からダウンロードできます。左右用は Bluetooth とドングルの両方に対応し、最初は Bluetooth で起動します。
 
 ## 更新する
 
-ふだんは 2.4GHz ドングル経由、ドングルを使えなければ Bluetooth で更新します。初回の書き込みと、動かなくなったときの復旧は USB で行います。
+ふだんはドングル経由、ドングルを使えなければ Bluetooth で更新します。初回の書き込みと、動かなくなったときの復旧は USB で行います。
 
 | 方法 | 使う場面 | 更新中の打鍵 |
 |---|---|---|
-| 2.4GHz ドングル | ふだんの更新 | 使える(最後の十数秒だけ、更新する側が止まる) |
+| ドングル | ふだんの更新 | 使える(最後の十数秒だけ、更新する側が止まる) |
 | Bluetooth | ドングルがないとき | 更新する側は使えない |
 | USB(UF2) | 初回、復旧 | 使えない |
 
 どちらの無線更新も、キー操作とリセットは要りません。左右とドングルは、同じ Release のものにそろえてください。
 
-### 2.4GHz ドングルで更新する
+### ドングルで更新する
 
 **必要なもの**
 
@@ -35,7 +35,7 @@
 
 1. アプリの **ビルド & 書込** を開く。左右がドングルにつながっていない場合は **ドングルへ切り替える** を押す
 2. ビルドしたファイルを使うか、**ファイルを選ぶ** で Release の `.uf2` を選ぶ
-3. 左か右の **2.4GHz で更新** を押す
+3. 左か右の **ドングルで更新** を押す
 4. 「完了」と表示されるまで、更新する側の電源を切らない
 
 転送中は、いつでも中止できます。中止しても、途中で無線が切れても、元のファームウェアで動き続けます。無線が切れた場合は、電源を切らずにもう一度始めると、続きから送ります。左右が違うファイルと、この方法に対応していないファイルは書き込みません。
@@ -75,14 +75,14 @@ USB ストレージを使えない場合は、リセットを 2 回押した状�
 | 接続方法 | 左 | 右 |
 |---|---|---|
 | Bluetooth | R | U |
-| 2.4GHz ドングル | T | Y |
+| ドングル | T | Y |
 
 キーは物理的な位置です。割り当てを変えていても、同じ場所を押してください。詳しくは [RF.md](../firmware/zmk-config/RF.md#操作) にあります。
 
 ## 主な機能
 
 - 左右の無線接続。左の電池残量は、右が受け取って PC に送る
-- ZMK Studio によるキーの割り当ての変更(Bluetooth / USB / 2.4GHz ドングル)
+- ZMK Studio によるキーの割り当ての変更(Bluetooth / USB / ドングル)
 - [ゲームモード](console.md#ゲームモード)：左エンコーダーを素早く2回押し、長押しによるレイヤー切り替えを一時停止
 - PMW3610 トラックボール。オートマウス、スクロール、4 方向ジェスチャーに対応
 - XIAO の LED による状態の表示

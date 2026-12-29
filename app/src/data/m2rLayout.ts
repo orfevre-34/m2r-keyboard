@@ -234,13 +234,13 @@ export const KEY_CATEGORIES: KeyCategory[] = [
       { code: "&bt BT_CLR", label: "BT Clr" },
       { code: "&bt BT_CLR_ALL", label: "全消去" },
       { code: "&out OUT_TOG", label: "USB/Wireless" },
-      { code: "&m2r_rf 2", label: "2.4G 1" },
-      { code: "&m2r_rf 3", label: "2.4G 2" },
-      { code: "&m2r_rf 4", label: "2.4G 3" },
-      { code: "&m2r_rf 5", label: "2.4G 4" },
-      { code: "&m2r_rf 6", label: "2.4G 5" },
-      { code: "&m2r_rf 0", label: "BLE/2.4G" },
-      { code: "&m2r_rf 1", label: "2.4G 登録" },
+      { code: "&m2r_rf 2", label: "ドングル 1" },
+      { code: "&m2r_rf 3", label: "ドングル 2" },
+      { code: "&m2r_rf 4", label: "ドングル 3" },
+      { code: "&m2r_rf 5", label: "ドングル 4" },
+      { code: "&m2r_rf 6", label: "ドングル 5" },
+      { code: "&m2r_rf 0", label: "BT/ドングル切替" },
+      { code: "&m2r_rf 1", label: "ドングル登録" },
       { code: "&bootloader", label: "Boot" },
       { code: "&studio_unlock", label: "Studio" },
     ],
@@ -620,9 +620,9 @@ export function formatBindingLabel(
     if (parts[1] === "OUT_USB") return { main: "USB", sub: "OUT" };
     if (parts[1] === "OUT_BLE") return { main: "Wireless", sub: "OUT" };
   }
-  if (trimmed === "&m2r_rf 0") return { main: "BLE/2.4G", sub: "切替" };
-  if (trimmed === "&m2r_rf 1") return { main: "2.4G", sub: "登録" };
-  if (/^&m2r_rf [2-6]$/.test(trimmed)) return { main: `2.4G ${Number(trimmed.slice(-1)) - 1}`, sub: "ドングル" };
+  if (trimmed === "&m2r_rf 0") return { main: "切替", sub: "BT/ドングル" };
+  if (trimmed === "&m2r_rf 1") return { main: "登録", sub: "ドングル" };
+  if (/^&m2r_rf [2-6]$/.test(trimmed)) return { main: `${Number(trimmed.slice(-1)) - 1}`, sub: "ドングル" };
   if (trimmed === "&bootloader") return { main: "Boot", sub: "SYS" };
   if (trimmed === "&sys_reset") return { main: "Reset", sub: "SYS" };
   if (trimmed === "&soft_off") return { main: "電源OFF", sub: "SYS" };
@@ -943,7 +943,7 @@ export function resolveStudioBinding(
 
   if (head === "&m2r_rf" && parts.length === 2 && /^[0-6]$/.test(parts[1])) {
     const bh = findExact(M2R_NODE_BY_LABEL.m2r_rf);
-    if (!bh) return { ok: false, reason: "2.4GHz ドングル対応のファームウェアが必要です（ビルド＆書込で反映されます）" };
+    if (!bh) return { ok: false, reason: "ドングル対応のファームウェアが必要です（ビルド＆書込で反映されます）" };
     return { ok: true, binding: { behaviorId: bh.id, param1: Number(parts[1]), param2: 0 } };
   }
 

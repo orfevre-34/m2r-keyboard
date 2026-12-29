@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Plus, Trash2 } from "lucide-react";
 import type { DongleDevice, KeyboardStatus } from "../types";
 
-/** 2.4GHz ドングルの登録と切り替え。番号は BT レイヤーの 2.4G 1〜5 のキーと同じ */
+/** 2.4GHz ドングルの登録と切り替え。番号は BT レイヤーの「ドングル 1〜5」のキーと同じ */
 export function DongleSlots({ status, busy, onBusy, notify }: {
   status: KeyboardStatus;
   busy: boolean;
@@ -29,7 +29,7 @@ export function DongleSlots({ status, busy, onBusy, notify }: {
     void refresh();
     const timer = setInterval(() => void refresh(), 2000);
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [refresh, status.linkMode, live?.current]);
 
   const run = async (command: string, args: Record<string, unknown>, done: string) => {
     onBusy(true);
@@ -46,12 +46,12 @@ export function DongleSlots({ status, busy, onBusy, notify }: {
   };
 
   if (!slots) {
-    if (!status.connected || !devices?.length) return null;
+    if (!status.connected || !status.hostOs.available || !devices?.length) return null;
     return (
       <div className="stage">
         <div className="section-row">
           <div className="row-label">
-            <span className="row-title">2.4GHz ドングル</span>
+            <span className="row-title">ドングル</span>
             <span className="row-desc">複数のドングルを登録するには、「ビルド & 書込」で左右のファームウェアを更新してください</span>
           </div>
         </div>
@@ -71,8 +71,8 @@ export function DongleSlots({ status, busy, onBusy, notify }: {
     <div className="stage">
       <div className="section-row">
         <div className="row-label">
-          <span className="row-title">2.4GHz ドングル</span>
-          <span className="row-desc">BT レイヤーの 2.4G 1〜5 のキーでも切り替えられます</span>
+          <span className="row-title">ドングル</span>
+          <span className="row-desc">BT レイヤーの「ドングル 1〜5」のキーでも切り替えられます</span>
         </div>
       </div>
 
@@ -83,7 +83,7 @@ export function DongleSlots({ status, busy, onBusy, notify }: {
           <div key={i} className="section-row wrap-row">
             <div className="row-label">
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <span className={`keycap${current ? " keycap-accent" : ""}`}>2.4G {i + 1}</span>
+                <span className={`keycap${current ? " keycap-accent" : ""}`}>ドングル {i + 1}</span>
                 {current && status.linkMode === "dongle" && (
                   <span className="status-chip" style={{ height: 22, padding: "0 4px" }}>
                     <span className="status-dot online" aria-hidden="true" />
@@ -98,15 +98,15 @@ export function DongleSlots({ status, busy, onBusy, notify }: {
             {registered && (
               <div className="row-control">
                 <button type="button" className="btn btn-sm" disabled={busy || current}
-                  onClick={() => run("select_dongle", { slot: i }, `2.4G ${i + 1} に切り替えています`)}>
+                  onClick={() => run("select_dongle", { slot: i }, `ドングル ${i + 1} に切り替えています`)}>
                   切替
                 </button>
                 <button type="button" className="btn btn-sm btn-ghost" disabled={busy || current}
                   title={current ? "使用中のドングルは解除できません。先に別の接続先へ切り替えてください" : undefined}
                   onClick={() => {
-                    if (window.confirm(`2.4G ${i + 1} の登録を解除しますか？使うには登録し直す必要があります。`)) {
+                    if (window.confirm(`ドングル ${i + 1} の登録を解除しますか？使うには登録し直す必要があります。`)) {
                       void run("forget_dongle", { slot: i, id: device?.manageable ? device.id : null },
-                        `2.4G ${i + 1} の登録を解除しました`);
+                        `ドングル ${i + 1} の登録を解除しました`);
                     }
                   }}>
                   <Trash2 size={14} strokeWidth={1.5} /> 解除
@@ -135,7 +135,7 @@ export function DongleSlots({ status, busy, onBusy, notify }: {
                 onChange={e => setTarget(t => ({ ...t, [d.id]: Number(e.target.value) }))}>
                 {slots.registered.map((r, i) => (
                   <option key={i} value={i}
-                    disabled={r}>2.4G {i + 1}{r ? "（登録済み）" : ""}</option>
+                    disabled={r}>{i + 1} 番{r ? "（登録済み）" : ""}</option>
                 ))}
               </select>
               <button type="button" className="btn btn-sm btn-primary"
@@ -143,7 +143,7 @@ export function DongleSlots({ status, busy, onBusy, notify }: {
                 onClick={() => {
                   setKept(slots);
                   setAdding(d.id);
-                  void run("register_dongle", { id: d.id, slot }, `${d.name} を 2.4G ${slot + 1} に登録しました`);
+                  void run("register_dongle", { id: d.id, slot }, `${d.name} を ${slot + 1} 番に登録しました`);
                 }}>
                 <Plus size={14} strokeWidth={1.5} /> {adding === d.id ? "登録中…" : "登録"}
               </button>
