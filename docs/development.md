@@ -33,7 +33,7 @@ pwsh -File firmware\zmk-config\build.ps1 -Rf      # 2.4GHz 対応とドングル
 pwsh -File firmware\zmk-config\build.ps1 -Clean   # west のボリュームを最初から作り直す
 ```
 
-`firmware/zmk-config/out/` に出力されます。M2R Console からビルドした場合も、2.4GHz に対応します。接続方法を切り替えるキーは、BT レイヤーの J と下段の 5 キー(ドングル 1〜5)が空いているときだけ追加されます。下段の右端の BT_CLR は 1 つ上へ移します。
+`firmware/zmk-config/out/` に出力されます。M2R Console からビルドした場合も、2.4GHz に対応します。接続方法を切り替えるキーは、BT レイヤーの下段の 5 キー(ドングル 1〜5)が空いているときだけ追加されます。下段の右端の BT_CLR は 1 つ上へ移します。
 
 M2R Console は、利用者の PC に展開した zmk-config を、起動時とビルドの前に次のように更新します。
 

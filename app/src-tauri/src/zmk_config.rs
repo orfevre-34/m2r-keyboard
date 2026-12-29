@@ -1616,12 +1616,11 @@ pub fn prepare_for_build(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// BT レイヤーで切り替え (J) とドングル 1〜5 (下段、BT 1〜5 の真下) を置く位置
-const RF_KEYS: [(usize, &str); 6] = [
-    (18, "&m2r_rf 0"),
+/// BT レイヤーでドングル 1〜5 を置く位置 (下段、BT 1〜5 の真下)
+const RF_KEYS: [(usize, &str); 5] = [
     (29, "&m2r_rf 2"), (30, "&m2r_rf 3"), (31, "&m2r_rf 4"), (32, "&m2r_rf 5"), (33, "&m2r_rf 6"),
 ];
-/// 初期配列の BT_CLR はドングル 5 の位置にあるので、空いていれば 1 つ上へ移す
+/// v0.20 までの初期配列の BT_CLR はドングル 5 の位置にあるので、空いていれば 1 つ上へ移す
 const BT_CLEAR_MOVE: (usize, usize) = (33, 21);
 
 /// 2.4GHz 対応ビルドに加える overlay を、ユーザーのキーマップから作る。
@@ -1635,20 +1634,21 @@ pub fn rf_overlay(keymap: &str) -> (String, Option<String>) {
     let has = |code: &str| layers.iter().any(|l| l.bindings.iter().any(|b| b == code));
 
     let mut keymap_block = String::new();
-    let mut toggle_placed = has(RF_KEYS[0].1);
+    // どれか 1 つあれば、ドングル接続に切り替えられる
+    let mut placed = has("&m2r_rf 0") || RF_KEYS.iter().any(|(_, code)| has(code));
     if let Some(bt) = layers.iter().find(|l| l.id == "bt_layer") {
         let mut bindings = bt.bindings.clone();
         let free = |b: &str| matches!(b, "&trans" | "&none");
         let (from, to) = BT_CLEAR_MOVE;
-        if !has(RF_KEYS[5].1) && bindings[from] == "&bt BT_CLR" && free(&bindings[to]) {
+        if !has(RF_KEYS[4].1) && bindings[from] == "&bt BT_CLR" && free(&bindings[to]) {
             bindings.swap(from, to);
         }
         for (pos, code) in RF_KEYS {
             if !has(code) && free(&bindings[pos]) {
                 bindings[pos] = code.to_string();
+                placed = true;
             }
         }
-        toggle_placed |= bindings[RF_KEYS[0].0] == RF_KEYS[0].1;
         if bindings != bt.bindings {
             keymap_block = format!(
                 "\n    keymap {{\n        bt_layer {{\n            bindings = <\n{}\n            >;\n        }};\n    }};\n",
@@ -1659,8 +1659,8 @@ pub fn rf_overlay(keymap: &str) -> (String, Option<String>) {
     let overlay = format!(
         "/* M2R Console がビルドのたびに m2r.keymap から作る */\n/ {{\n    behaviors {{\n        m2r_rf: m2r_rf {{\n            compatible = \"m2r,behavior-rf\";\n            #binding-cells = <1>;\n        }};\n    }};\n{keymap_block}}};\n"
     );
-    let warning = (!toggle_placed).then(|| {
-        "注意: BT レイヤーの J が使用中か、BT レイヤーがないため、Bluetooth とドングルの切り替えキーを置けませんでした。キーマップで「BT/ドングル切替」を空きキーに割り当ててください。".to_string()
+    let warning = (!placed).then(|| {
+        "注意: BT レイヤーの下段が使用中か、BT レイヤーがないため、ドングルに切り替えるキーを置けませんでした。キーマップで「ドングル 1」などを空きキーに割り当ててください。".to_string()
     });
     (overlay, warning)
 }
@@ -2141,7 +2141,7 @@ mod tests {
             "../../../firmware/zmk-config/config/boards/shields/m2r/m2r_right.overlay"
         );
         let cfg = parse_trackball(overlay);
-        assert_eq!((cfg.cpi, cfg.cpi_x, cfg.cpi_y), (1200, 800, 1100));
+        assert_eq!((cfg.cpi, cfg.cpi_x, cfg.cpi_y), (1600, 1500, 1500));
         assert_eq!(cfg.scroll_layers, vec![3, 6]);
         assert_eq!(cfg.scroll_scale_mul, 1);
         assert_eq!(cfg.scroll_scale_div, 12);
@@ -2150,7 +2150,9 @@ mod tests {
         assert_eq!(cfg.gestures.len(), 2);
         assert_eq!(cfg.gestures[0].id, "gesture_tab");
         assert_eq!(cfg.gestures[0].layers, vec![7]);
-        assert_eq!(cfg.gestures[0].up, "&os_kp LC(T) LG(T)");
+        assert_eq!(cfg.gestures[0].up, "&kp LC(LS(TAB))");
+        assert_eq!(cfg.gestures[0].right, "&os_kp LC(T) LG(T)");
+        assert!(!cfg.automouse_enabled);
         assert_eq!(update_trackball_overlay(overlay, &cfg), overlay);
 
         // 水平 1200 / 垂直 800・スクロール設定・ジェスチャ設定を変更して往復検証
@@ -2182,6 +2184,7 @@ mod tests {
         assert_eq!(parsed_off.gestures[0].up, "&kp LC(N)");
 
         custom.automouse_enabled = true;
+        custom.automouse_layer = 5;
         custom.automouse_timeout_ms = 4000;
         let on = update_trackball_overlay(&off, &custom);
         assert!(on.contains("<&zip_m2r_temp_layer 5 4000>, <&zip_m2r_cursor_scale 1200 800>;"));
@@ -2481,8 +2484,7 @@ mod tests {
     fn rf_overlay_matches_the_released_firmware_for_the_bundled_keymap() {
         let (overlay, warning) = rf_overlay(BUNDLED_KEYMAP);
         assert!(warning.is_none());
-        let released = include_str!("../../../firmware/zmk-config/m2r-rf/m2r_rf.overlay")
-            .replace("&m2r_rf RF_TOG", "&m2r_rf 0");
+        let released = include_str!("../../../firmware/zmk-config/m2r-rf/m2r_rf.overlay").to_string();
         let released = (1..=5).fold(released, |s, n| {
             s.replace(&format!("&m2r_rf RF_SEL_{n}"), &format!("&m2r_rf {}", n + 1))
         });
@@ -2500,22 +2502,26 @@ mod tests {
             render_keymap(&layers, true)
         };
         // 左手の編集は残し、2.4GHz 用のキーだけを加える
-        let (overlay, warning) = rf_overlay(&edit(&[(1, "&kp F7")]));
+        let (overlay, warning) = rf_overlay(&edit(&[(1, "&kp F20"), (18, "&trans"), (33, "&bt BT_CLR")]));
         let bt = overlay_bt_layer(&overlay);
-        assert_eq!((bt[1].as_str(), bt[18].as_str(), bt[20].as_str()), ("&kp F7", "&m2r_rf 0", "&trans"));
+        assert_eq!((bt[1].as_str(), bt[18].as_str(), bt[20].as_str()), ("&kp F20", "&trans", "&mkp MB2"));
         assert!(warning.is_none());
         assert_eq!((bt[21].as_str(), bt[29].as_str(), bt[33].as_str()), ("&bt BT_CLR", "&m2r_rf 2", "&m2r_rf 6"));
         // 移す先が使用中なら、BT_CLR も移す先も変えない
-        let bt = overlay_bt_layer(&rf_overlay(&edit(&[(21, "&kp B")])).0);
+        let bt = overlay_bt_layer(&rf_overlay(&edit(&[(21, "&kp B"), (33, "&bt BT_CLR")])).0);
         assert_eq!((bt[21].as_str(), bt[32].as_str(), bt[33].as_str()), ("&kp B", "&m2r_rf 5", "&bt BT_CLR"));
-        // J が使用中なら変えずに知らせる
-        let (overlay, warning) = rf_overlay(&edit(&[(18, "&kp A")]));
-        assert_eq!(overlay_bt_layer(&overlay)[18], "&kp A");
+        // 下段がすべて使用中なら変えずに知らせる
+        let full = [(29, "&kp A"), (30, "&kp A"), (31, "&kp A"), (32, "&kp A"), (33, "&kp A")];
+        let (overlay, warning) = rf_overlay(&edit(&full));
+        assert!(!overlay.contains("&m2r_rf "));
         assert!(warning.is_some());
-        // 別のキーへ割り当て済みなら、J には加えない
-        let (overlay, warning) = rf_overlay(&edit(&[(18, "&kp A"), (2, "&m2r_rf 0"), (3, "&m2r_rf 1")]));
+        // ほかのキーに切り替えを割り当て済みなら知らせない
+        let (_, warning) = rf_overlay(&edit(&[&full[..], &[(2, "&m2r_rf 0")]].concat()));
+        assert!(warning.is_none());
+        // 割り当て済みの番号は、下段に重ねて置かない
+        let (overlay, warning) = rf_overlay(&edit(&[(2, "&m2r_rf 2"), (18, "&m2r_rf 0")]));
         let bt = overlay_bt_layer(&overlay);
-        assert_eq!((bt[3].as_str(), bt[18].as_str()), ("&m2r_rf 1", "&kp A"));
+        assert_eq!((bt[2].as_str(), bt[18].as_str(), bt[29].as_str()), ("&m2r_rf 2", "&m2r_rf 0", "&trans"));
         assert!(warning.is_none());
     }
 
@@ -2542,7 +2548,7 @@ mod tests {
         }
         let bundled = include_str!("../../../firmware/zmk-config/config/boards/shields/m2r/m2r.keymap");
         assert!(!bundled.contains("combo_desk_gesture"));
-        assert!(bundled.contains("&kp O") && bundled.contains("&lt 6 P"));
+        assert!(bundled.contains("&kp O") && bundled.contains("&kp P"));
     }
 
     #[test]
@@ -2554,8 +2560,8 @@ mod tests {
         let template_keymap = fs::read_to_string(&km_path).unwrap();
         // 壊れたキーマップ: bt_layer の 1 キー目がノード名、2 キー目が引数なしの os_kp
         let broken = template_keymap.replacen(
-            "&trans      &trans      &trans      &trans      &trans                              &bt BT_SEL 0",
-            "&behavior_sensor_rotate_mouse_wheel_up_down &behavior_m2r_os_kp &behavior_m2r_os_app_switch &trans &trans                              &bt BT_SEL 0",
+            "&trans      &kp F7      &kp F8      &kp F9      &kp F12                             &bt BT_SEL 0",
+            "&behavior_sensor_rotate_mouse_wheel_up_down &behavior_m2r_os_kp &behavior_m2r_os_app_switch &kp F9 &kp F12                             &bt BT_SEL 0",
             1,
         );
         assert_ne!(broken, template_keymap);
@@ -2567,8 +2573,8 @@ mod tests {
         assert_eq!(
             km,
             template_keymap.replacen(
-                "&trans      &trans      &trans      &trans      &trans                              &bt BT_SEL 0",
-                "&trans &trans &os_app_switch &trans &trans                              &bt BT_SEL 0",
+                "&trans      &kp F7      &kp F8      &kp F9      &kp F12                             &bt BT_SEL 0",
+                "&trans &trans &os_app_switch &kp F9 &kp F12                             &bt BT_SEL 0",
                 1,
             )
         );
@@ -2618,13 +2624,15 @@ mod tests {
                 assert!(migrated.contains(&format!("{}:", &label[1])), "{} がありません", &label[1]);
             }
         }
-        // リスナーは、感度の数値も含めてテンプレートと同じ並びになる
+        // カーソルの設定は利用者の値のまま新しい書き方になり、残りはテンプレートと同じ並びになる
         let processors = |text: &str| -> Vec<String> {
             Regex::new(r"input-processors\s*=\s*([^;]+);").unwrap()
                 .captures_iter(extract_named_block(text, "trackball_listener").unwrap())
                 .map(|c| c[1].to_string()).collect()
         };
-        assert_eq!(processors(&ovl), processors(&new_ovl));
+        let (migrated, template) = (processors(&ovl), processors(&new_ovl));
+        assert_eq!(migrated[0], "<&zip_m2r_temp_layer 5 10000>, <&zip_m2r_cursor_scale 800 1100>");
+        assert_eq!(migrated[1..], template[1..]);
         assert!(read("m2r.dtsi").contains("m2r-live.dtsi"));
 
         // レイヤーの割り当ては変わらず、合計がテンプレートと同じ数になる

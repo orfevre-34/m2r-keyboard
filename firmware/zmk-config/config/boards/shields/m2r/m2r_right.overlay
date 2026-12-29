@@ -53,7 +53,7 @@
         reg = <0>;
         spi-max-frequency = <2000000>;
         irq-gpios = <&gpio1 1 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;  /* D13 */
-        cpi = <1200>;
+        cpi = <1600>;
         invert-y;
         evt-type = <INPUT_EV_REL>;
         x-input-code = <INPUT_REL_X>;
@@ -62,14 +62,14 @@
 };
 
 /*
- * オートマウスレイヤー (Layer 5) の除外キー:
+ * オートマウスレイヤー (Layer 5) の除外キー (初期設定ではオートマウスを使わない。M2R Console で有効にできる):
  *   J(18)=左クリック, K(19)=中クリック, L(20)=右クリック, M(30)=戻る, .(32)=進む,
- *   P(9)=スクロール, -(16)=タブジェスチャ, 左下Ctrl(34), Alt(36), 左親指右端(39)=Nav/スクロール
+ *   B(26)=仮想デスクトップ, Tab(27)=タブジェスチャ, 左下Ctrl(34), Alt(36), 左親指右端(39)=Nav/スクロール
  * これら以外のキー(文字・IME オン/オフ等)を押した瞬間に即 Base へ復帰する。
  */
 &zip_temp_layer {
     require-prior-idle-ms = <200>;
-    excluded-positions = <18 19 20 30 32 9 16 34 36 39>;
+    excluded-positions = <18 19 20 30 32 26 27 34 36 39>;
 };
 
 / {
@@ -94,7 +94,7 @@
         #input-processor-cells = <2>;
     };
 
-    /* Layer 7 (- ホールド): タブ操作ジェスチャ (カーソル停止 / Win・macOS 自動切替) */
+    /* Layer 7 (Tab ホールド): タブ操作ジェスチャ (カーソル停止 / Win・macOS 自動切替) */
     zip_gesture_tab: zip_gesture_tab {
         compatible = "zmk,input-processor-mouse-gesture";
         #input-processor-cells = <0>;
@@ -104,25 +104,25 @@
         always-active;
         suppress-movement;
 
-        tab_prev {
+        tab_close {
             pattern = <GESTURE_LEFT>;
+            bindings = <&os_kp LC(W) LG(W)>;
+        };
+        tab_new {
+            pattern = <GESTURE_RIGHT>;
+            bindings = <&os_kp LC(T) LG(T)>;
+        };
+        tab_prev {
+            pattern = <GESTURE_UP>;
             bindings = <&kp LC(LS(TAB))>;
         };
         tab_next {
-            pattern = <GESTURE_RIGHT>;
-            bindings = <&kp LC(TAB)>;
-        };
-        tab_new {
-            pattern = <GESTURE_UP>;
-            bindings = <&os_kp LC(T) LG(T)>;
-        };
-        tab_close {
             pattern = <GESTURE_DOWN>;
-            bindings = <&os_kp LC(W) LG(W)>;
+            bindings = <&kp LC(TAB)>;
         };
     };
 
-    /* Layer 8: 仮想デスクトップ＆タスクビュージェスチャ (Win・macOS 自動切替) */
+    /* Layer 8 (B ホールド): 仮想デスクトップ＆タスクビュージェスチャ (Win・macOS 自動切替) */
     zip_gesture_desk: zip_gesture_desk {
         compatible = "zmk,input-processor-mouse-gesture";
         #input-processor-cells = <0>;
@@ -159,21 +159,21 @@
     trackball_listener: trackball_listener {
         compatible = "zmk,input-listener";
         device = <&trackball>;
-        input-processors = <&zip_m2r_temp_layer 5 10000>, <&zip_m2r_cursor_scale 800 1100>;
+        input-processors = <&zip_m2r_cursor_scale 1500 1500>;
 
-        /* Layer 3 (左親指右端ホールド) / Layer 6 (P ホールド): 上下左右スクロール */
+        /* Layer 3 (左親指右端ホールド) / Layer 6: 上下左右スクロール */
         scroller {
             layers = <3 6>;
             input-processors = <&zip_xy_to_scroll_mapper>, <&zip_scroll_transform INPUT_TRANSFORM_Y_INVERT>, <&zip_m2r_os_scroll>, <&zip_m2r_scroll_scale 1 12>;
         };
 
-        /* Layer 7 (- ホールド): タブジェスチャ */
+        /* Layer 7 (Tab ホールド): タブジェスチャ */
         gesture_tab {
             layers = <7>;
             input-processors = <&zip_gesture_tab>;
         };
 
-        /* Layer 8: 仮想デスクトップジェスチャ */
+        /* Layer 8 (B ホールド): 仮想デスクトップジェスチャ */
         gesture_desk {
             layers = <8>;
             input-processors = <&zip_gesture_desk>;

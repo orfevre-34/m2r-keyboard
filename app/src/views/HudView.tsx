@@ -46,15 +46,15 @@ interface GestureGuide {
 const GESTURE_GUIDES: Record<number, GestureGuide> = {
   7: {
     title: "Tab Gesture",
-    trigger: "- ホールド + ボール",
-    up: ["新規タブ", "Ctrl+T"],
-    down: ["タブを閉じる", "Ctrl+W"],
-    left: ["前のタブ", "Ctrl+Shift+Tab"],
-    right: ["次のタブ", "Ctrl+Tab"],
+    trigger: "Tab ホールド + ボール",
+    up: ["前のタブ", "Ctrl+Shift+Tab"],
+    down: ["次のタブ", "Ctrl+Tab"],
+    left: ["タブを閉じる", "Ctrl+W"],
+    right: ["新規タブ", "Ctrl+T"],
   },
   8: {
     title: "Desk Gesture",
-    trigger: "レイヤーを有効にしてボールを操作",
+    trigger: "B ホールド + ボール",
     up: ["タスクビュー", "Win+Tab"],
     down: ["ウィンドウ最小化", "Win+↓"],
     left: ["左デスクトップ", "Win+Ctrl+←"],
@@ -67,9 +67,9 @@ const LAYER_HINTS: Record<number, string> = {
   1: "記号（右親指 Enter ホールド） — 各種記号・括弧 / 左エンコーダ回転で Alt+Tab ウィンドウスイッチャー（離して確定）",
   3: "ナビゲーション（左親指右端ホールド） — 矢印・タブ移動 / ボール操作でスクロール / 左エンコーダ高速スクロール",
   5: "マウス操作 — J: 左クリック  K: 中クリック  L: 右クリック  M: 戻る  .: 進む",
-  6: "スクロール（P ホールド） — ボール操作で上下左右スクロール（J/K/L クリック有効）",
-  7: "タブジェスチャ（- ホールド / カーソル停止） — ← 前のタブ  → 次のタブ  ↑ 新規タブ  ↓ タブを閉じる",
-  8: "仮想デスクトップ（ボール操作） — ←→ デスクトップ切替  ↑ タスクビュー  ↓ 最小化",
+  6: "スクロール — ボール操作で上下左右スクロール",
+  7: "タブジェスチャ（Tab ホールド / カーソル停止） — ↑ 前のタブ  ↓ 次のタブ  ← タブを閉じる  → 新規タブ",
+  8: "仮想デスクトップ（B ホールド） — ←→ デスクトップ切替  ↑ タスクビュー  ↓ 最小化",
 };
 
 function readStoredOpacity(): number {

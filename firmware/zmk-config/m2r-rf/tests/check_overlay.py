@@ -11,8 +11,6 @@ MODULE = Path(__file__).resolve().parent.parent
 KEYMAP = MODULE.parent / "config/boards/shields/m2r/m2r.keymap"
 OVERLAY = MODULE / "m2r_rf.overlay"
 EXPECTED = {
-    18: "&m2r_rf RF_TOG",
-    21: "&bt BT_CLR",  # 33 から移す
     **{28 + n: f"&m2r_rf RF_SEL_{n}" for n in range(1, 6)},
 }
 
@@ -32,7 +30,7 @@ for pos, (a, b) in enumerate(zip(base, overlay)):
     if pos in EXPECTED:
         if b != EXPECTED[pos]:
             errors.append(f"位置 {pos}: {b} は {EXPECTED[pos]} であるべき")
-        if a != ("&bt BT_CLR" if pos == 33 else "&trans"):
+        if a != "&trans":
             errors.append(f"位置 {pos}: keymap 側で {a} に使われている")
     elif a != b:
         errors.append(f"位置 {pos}: keymap は {a}、overlay は {b}")

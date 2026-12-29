@@ -2347,7 +2347,7 @@ async fn switch_to_dongle(state: State<'_, Arc<AppState>>) -> Result<(), String>
         return Ok(());
     }
     send_control(&state, dev_id, vec![ble::M2R_CMD_USE_DONGLE, 1]).await
-        .map_err(|e| format!("Console からは切り替えられません。BT レイヤーの J を押してください。({e})"))?;
+        .map_err(|e| format!("Console からは切り替えられません。BT レイヤーの「ドングル 1」などを押してください。({e})"))?;
     for _ in 0..60 {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         if state.dongle.lock().unwrap().is_some_and(|d| d.right) {

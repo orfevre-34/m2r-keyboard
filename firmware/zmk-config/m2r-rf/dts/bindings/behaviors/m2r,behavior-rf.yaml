@@ -1,5 +1,5 @@
 description: |
-  M2R の BLE / 2.4GHz の切り替え。引数は 0(RF_TOG: 切り替え)または 1(RF_PAIR: 組にし直す)。
+  M2R の BLE / 2.4GHz の切り替え。引数は m2r_rf.h の M2R_RF_*(0: 切り替え、1: 組にし直す、2〜6: 1〜5 番のドングルを使う)。
   右から左への鍵とモードの受け渡しにも使うので、ノード名は 8 文字以内にする。
 
 compatible: "m2r,behavior-rf"
