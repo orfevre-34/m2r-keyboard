@@ -77,7 +77,11 @@ function sensorCpiFor(cpiX: number, cpiY: number) {
   return Math.min(3200, Math.max(200, Math.ceil(Math.max(cpiX, cpiY) / 200) * 200));
 }
 
-/** 物理ボールを「上(-Y)」と「右(+X)」へ転がしたときのカーソル移動方向を計算 */
+/**
+ * センサーの生の移動量から、カーソルの移動方向 (右と下が正) を計算する。
+ * M2R の取り付け向きでは、右に転がすと生の値が +X、上に転がすと +Y になる。
+ * このため、上下を反転 (invert-y) した状態で上に転がすとカーソルが上に動く。
+ */
 function mapVector(dx: number, dy: number, cfg: TrackballConfig): [number, number] {
   let x = cfg.swapXy ? dy : dx;
   let y = cfg.swapXy ? dx : dy;
@@ -138,7 +142,7 @@ export function TrackballView({
 
   const maxCpi = Math.max(config.cpiX, config.cpiY, 1);
 
-  const [upX, upY] = mapVector(0, -1, config);
+  const [upX, upY] = mapVector(0, 1, config);
   const [rightX, rightY] = mapVector(1, 0, config);
 
   // 出力軸 (X=水平, Y=垂直) の感度比を矢印の長さに反映（最小 20px、最大 54px）
