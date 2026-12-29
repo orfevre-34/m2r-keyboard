@@ -1,3 +1,4 @@
+import { DongleSlots } from "../components/DongleSlots";
 import { Bluetooth, RefreshCw, Trash2, Usb } from "lucide-react";
 import type {
   AppSettings,
@@ -25,6 +26,8 @@ interface BatteryViewProps {
   onSetBtProfileHostOs: (slot: number, os: HostOsSlotValue) => void;
   onSetUsbHostOs: (os: HostOsSlotValue) => void;
   onSetDongleHostOs: (os: HostOsSlotValue) => void;
+  onBusy: (busy: boolean) => void;
+  notify: (message: string) => void;
 }
 
 function barColor(pct: number | null): string {
@@ -88,6 +91,8 @@ export function BatteryView({
   onSetBtProfileHostOs,
   onSetUsbHostOs,
   onSetDongleHostOs,
+  onBusy,
+  notify,
 }: BatteryViewProps) {
   const onDongle = status.linkMode === "dongle";
   const updatedStr =
@@ -282,7 +287,7 @@ export function BatteryView({
                   onClick={() => {
                     if (
                       window.confirm(
-                        "キーボード本体の全 Bluetooth 登録 (BT 0〜4) を削除します。この PC との接続も切断されます。よろしいですか？"
+                        "キーボード本体の全 Bluetooth 登録 (BT 1〜5) を削除します。この PC との接続も切断されます。よろしいですか？"
                       )
                     ) {
                       onClearAllBtProfiles();
@@ -302,7 +307,7 @@ export function BatteryView({
                   <div className="row-label">
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                       <span className={`keycap${slot.active ? " keycap-accent" : ""}`}>
-                        BT #{slot.index}
+                        BT #{slot.index + 1}
                       </span>
                       {slot.connected && (
                         <span className="status-chip" style={{ height: 22, padding: "0 4px" }}>
@@ -319,7 +324,7 @@ export function BatteryView({
                   </div>
                   <div className="row-control">
                     {ho.available && (
-                      <div className="segment" role="group" aria-label={`BT #${slot.index} ホスト OS`}>
+                      <div className="segment" role="group" aria-label={`BT #${slot.index + 1} ホスト OS`}>
                         <button
                           type="button"
                           className={`segment-btn${slotOs === "windows" ? " active" : ""}`}
@@ -341,7 +346,7 @@ export function BatteryView({
                     <input
                       className="input input-sm"
                       style={{ width: 132 }}
-                      aria-label={`BT #${slot.index} デバイス名`}
+                      aria-label={`BT #${slot.index + 1} デバイス名`}
                       placeholder="デバイス名"
                       value={memo}
                       onChange={(e) => updateProfileLabel(slot.index, e.target.value)}
@@ -360,8 +365,8 @@ export function BatteryView({
                       disabled={btBusy || !slot.paired}
                       onClick={() => {
                         const warn = slot.connected
-                          ? `BT #${slot.index} は現在接続中です。削除すると Bluetooth 接続が切断されます。よろしいですか？`
-                          : `BT #${slot.index} (${slot.address}) のペアリング登録を削除しますか？`;
+                          ? `BT #${slot.index + 1} は現在接続中です。削除すると Bluetooth 接続が切断されます。よろしいですか？`
+                          : `BT #${slot.index + 1} (${slot.address}) のペアリング登録を削除しますか？`;
                         if (window.confirm(warn)) {
                           onClearBtProfile(slot.index);
                         }
@@ -376,6 +381,8 @@ export function BatteryView({
           </>
         )}
       </div>
+
+      <DongleSlots status={status} busy={btBusy} onBusy={onBusy} notify={notify} />
 
       {/* 接続状態と GATT チャンネル */}
       <div className="stage">

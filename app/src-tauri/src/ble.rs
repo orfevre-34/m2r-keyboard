@@ -166,6 +166,33 @@ pub struct DongleHostOs {
     pub guess: String,
     /// 自動で最後に判定できた OS
     pub last: String,
+    /// ドングルの登録 (1 台しか登録できない v0.19 以前では None)
+    #[serde(default)]
+    pub slots: Option<DongleRegistry>,
+}
+
+/// 本体が覚えているドングル。形式は m2r_rf.h の `m2r_rf_slots_info`
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DongleRegistry {
+    /// 2.4GHz で起動しているか
+    pub active: bool,
+    pub registered: Vec<bool>,
+    pub current: u8,
+    /// 番号ごとの鍵の識別子。ドングルが返す値と一致すれば、その番号に登録されている
+    pub ids: Vec<u16>,
+}
+
+pub const DONGLE_SLOTS: u8 = 5;
+
+fn parse_dongle_registry(active: bool, b: &[u8]) -> Option<DongleRegistry> {
+    let b = b.get(..2 + 2 * DONGLE_SLOTS as usize)?;
+    Some(DongleRegistry {
+        active,
+        registered: (0..DONGLE_SLOTS).map(|i| b[0] & (1 << i) != 0).collect(),
+        current: b[1],
+        ids: b[2..].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect(),
+    })
 }
 
 /// キーボードの現在状態スナップショット
@@ -291,6 +318,10 @@ pub const M2R_CMD_CLEAR_PROFILE: u8 = 0x03;
 pub const M2R_CMD_CLEAR_ALL: u8 = 0x04;
 pub const M2R_CMD_OTA: u8 = 0x05;
 pub const M2R_CMD_USE_DONGLE: u8 = 0x06;
+/// `M2R_CMD_USE_DONGLE` の引数。番号 (0〜4) を足す。値は m2r_rf.h と同じ
+pub const DONGLE_SELECT: u8 = 2;
+pub const DONGLE_ADD: u8 = 10;
+pub const DONGLE_REMOVE: u8 = 20;
 
 pub const M2R_ENC_CMD_SET_LAYER: u8 = 0x01;
 pub const M2R_ENC_CMD_SET_SPEEDS: u8 = 0x02;
@@ -382,6 +413,7 @@ pub fn parse_host_os_state(bytes: &[u8]) -> Option<HostOsState> {
             notified: host_os_slot_code_to_str(notified),
             guess: host_os_slot_code_to_str(guess),
             last: host_os_slot_code_to_str(last),
+            slots: parse_dongle_registry(active & 1 != 0, &bytes[10 + count..]),
         }),
         _ => None,
     };
@@ -2491,9 +2523,18 @@ mod tests {
                 notified: "macos".into(),
                 guess: "windows".into(),
                 last: "macos".into(),
+                slots: None,
             })
         );
         assert_eq!(parse_host_os_state(&raw[..14]).unwrap().dongle, None);
+        // v0.20.0 以降: 1 番と 3 番に登録済みで、3 番を使用中
+        let mut raw = raw;
+        raw.extend([0b101, 2, 0x34, 0x12, 1, 0, 2, 0, 3, 0, 4, 0]);
+        let slots = parse_host_os_state(&raw).unwrap().dongle.unwrap().slots.unwrap();
+        assert!(slots.active);
+        assert_eq!(slots.registered, [true, false, true, false, false]);
+        assert_eq!((slots.current, slots.ids), (2, vec![0x1234, 1, 2, 3, 4]));
+        assert_eq!(parse_host_os_state(&raw[..20]).unwrap().dongle.unwrap().slots, None);
         assert_eq!(encode_host_os_set_dongle(M2R_HOST_OS_SLOT_AUTO), [5, 0]);
         assert_eq!(encode_host_os_notify_dongle(M2R_HOST_OS_SLOT_WINDOWS), [6, 1]);
 

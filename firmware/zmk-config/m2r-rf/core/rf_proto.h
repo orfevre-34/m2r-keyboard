@@ -70,6 +70,7 @@ struct rf_net {
     uint8_t sess[3][RF_KEY_LEN]; /* [station] セッション鍵の導出 */
     uint8_t base[3];             /* 無線アドレスのベース */
     uint8_t prefix[3];           /* [station] */
+    uint16_t id;                 /* rf_key_id */
 };
 
 struct rf_session {
@@ -86,8 +87,10 @@ struct rf_arq {
 bool rf_random(uint8_t *out, size_t len);
 
 void rf_net_init(struct rf_net *n, const uint8_t key[RF_KEY_LEN]);
+/* 鍵の短い識別子。M2R Console が、ドングルと番号の対応を鍵を見ずに調べるために使う */
+uint16_t rf_key_id(const uint8_t key[RF_KEY_LEN]);
 
-/* ドングルを何台まで登録できるか。BT_SEL 0〜4 で選ぶ */
+/* ドングルを何台まで登録できるか。m2r_rf の引数で選ぶ */
 #define RF_SLOTS 5
 /* 左右が持つ 1 つの鍵から、ドングルごとの鍵を作る。1〜4 番のドングルは、ほかの番号の
  * 鍵を計算できない。0 番は元の鍵のままにして 1 台だけの頃のペアリングを引き継ぐので、0 番のドングルだけは

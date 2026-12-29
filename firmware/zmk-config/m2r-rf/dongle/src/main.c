@@ -9,6 +9,7 @@
 #include <zephyr/random/random.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/storage/flash_map.h>
+#include <zephyr/sys/reboot.h>
 #include <zephyr/usb/class/usb_hid.h>
 #include <zephyr/usb/usb_device.h>
 
@@ -28,7 +29,7 @@
 
 enum { ID_KBD = 1, ID_CONSUMER, ID_MOUSE, ID_STATS, ID_STATUS };
 #define STATS_LEN 44
-#define STATUS_LEN 8
+#define STATUS_LEN 12
 #define ID_LIVE 6
 #define ID_HOST 7
 #define ID_OTA 8
@@ -282,7 +283,7 @@ static void poll_host(void) {
     irq_unlock(lock);
 }
 
-/* [版数 = 1, フラグ, 左の残量, 右の残量, 予約 4]
+/* [版数 = 1, フラグ, 左の残量, 右の残量, 右の状態 4, Console の命令に対応 = 1, 鍵の識別子 2, 予約]
  * フラグ: 0 左と接続、1 右と接続、2 鍵あり、3 ペアリング受付中、4 左の残量が有効、5 右の残量が有効 */
 static void fill_status(uint8_t *b) {
     bool left = prx.st[RF_LEFT].up, right = prx.st[RF_RIGHT].up;
@@ -294,7 +295,13 @@ static void fill_status(uint8_t *b) {
     b[2] = prx.left_battery;
     b[3] = prx.right_battery;
     memcpy(b + 4, live_status, sizeof(live_status));
+    b[8] = 1;
+    sys_put_le16(prx.have_net ? prx.net.id : 0, b + 9);
 }
+
+/* Console からの命令 [ID_STATUS][命令]。USB の処理中なので、main スレッドで実行する */
+enum { CMD_PAIR = 1, CMD_FORGET };
+static atomic_t command;
 
 static int on_get_report(const struct device *dev, struct usb_setup_packet *setup, int32_t *len,
                          uint8_t **data) {
@@ -413,6 +420,14 @@ static int on_set_report(const struct device *dev, struct usb_setup_packet *setu
                          uint8_t **data) {
     if (setup->wValue == ((3 << 8) | ID_OTA) && *len > 0 && (*data)[0] == ID_OTA) {
         return send_ota(*data, *len);
+    }
+    if (setup->wValue == ((3 << 8) | ID_STATUS) && *len >= 2 && (*data)[0] == ID_STATUS) {
+        if ((*data)[1] < CMD_PAIR || (*data)[1] > CMD_FORGET) {
+            return -EINVAL;
+        }
+        atomic_set(&command, (*data)[1]);
+        k_sem_give(&wake);
+        return 0;
     }
     if (setup->wValue != ((3 << 8) | ID_LIVE) || *len < 7 || (*data)[0] != ID_LIVE)
         return -ENOTSUP;
@@ -604,6 +619,22 @@ static void poll_ui(void) {
     gpio_pin_set_dt(&led_pair, prx.pairing && (blink & 4));
 }
 
+static void run_command(void) {
+    switch (atomic_clear(&command)) {
+    case CMD_PAIR:
+        if (!prx.pairing) {
+            rf_pair_begin(pair_ready);
+        }
+        break;
+    case CMD_FORGET: /* 鍵がなければ、起動した時点から受け付ける */
+        if (settings_delete(KEY_NAME) == 0) {
+            k_sleep(K_MSEC(100)); /* 命令への応答が PC に届くまで */
+            sys_reboot(SYS_REBOOT_COLD);
+        }
+        break;
+    }
+}
+
 int main(void) {
     struct onoff_client hf;
     bool have_key = false;
@@ -665,6 +696,7 @@ int main(void) {
         if (atomic_clear(&save_key)) {
             settings_save_one(KEY_NAME, new_key, sizeof(new_key));
         }
+        run_command();
         if (k_uptime_get() >= next_ui) {
             next_ui = k_uptime_get() + 50;
             poll_ui();

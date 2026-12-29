@@ -136,7 +136,7 @@ export function WirelessUpdate({ update, status, artifacts, busy, onBusy }: {
   const guide = !dongle
     ? "2.4GHz で更新するには、この PC にドングルを挿してください。"
     : !dongle.right && status.connected
-      ? "キーボードは Bluetooth で動いています。2.4GHz で更新するには、接続をドングルに切り替えてください（BT レイヤーの J でも切り替わります）。"
+      ? "キーボードは Bluetooth で動いています。2.4GHz で更新するには、接続をドングルに切り替えてください（BT レイヤーの 2.4G 1〜5 でも切り替わります）。"
       : !dongle.right || !dongle.left
         ? `${!dongle.right ? "右" : "左"}がドングルにつながっていません。キーを押して接続を確かめてください。`
         : null;

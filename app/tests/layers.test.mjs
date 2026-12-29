@@ -106,12 +106,12 @@ test("lt_desk_gesture のレイヤー参照も固定 ID で追従します", () 
 
 test("2.4GHz の切り替えキーを本体の割り当てと相互に変換する", () => {
   const behaviors = [{ id: 7, displayName: "m2r_rf" }];
-  for (const param1 of [0, 1]) {
+  for (const param1 of [0, 1, 2, 6]) {
     const code = "&m2r_rf " + param1;
     const binding = { behaviorId: 7, param1, param2: 0 };
     assert.deepEqual(layout.resolveStudioBinding(code, behaviors, []), { ok: true, binding });
     assert.deepEqual(layout.describeStudioBinding(binding, behaviors, []), { code, exact: true });
   }
   assert.equal(layout.resolveStudioBinding("&m2r_rf 0", [], []).ok, false);
-  assert.equal(layout.resolveStudioBinding("&m2r_rf 2", behaviors, []).ok, false);
+  assert.equal(layout.resolveStudioBinding("&m2r_rf 7", behaviors, []).ok, false);
 });

@@ -137,6 +137,89 @@ fn priority(d: Option<DongleState>) -> u8 {
     d.map_or(0, |d| 1 + (d.paired as u8) + 2 * (d.left as u8) + 4 * (d.right as u8))
 }
 
+/// この PC に挿してあるドングル
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DongleDevice {
+    /// USB のシリアル番号 (チップごとに違う)
+    pub id: String,
+    pub name: String,
+    pub left: bool,
+    pub right: bool,
+    pub paired: bool,
+    pub pairing: bool,
+    /// Console からペアリングの開始と登録の解除ができるか (v0.20.0 以降)
+    pub manageable: bool,
+    /// 登録先の番号を調べるための、鍵の識別子
+    pub key_id: Option<u16>,
+}
+
+#[cfg(any(windows, target_os = "macos", test))]
+fn describe(id: &str, b: &[u8]) -> Option<DongleDevice> {
+    let st = parse(b)?;
+    let manageable = b.get(9) == Some(&1) && b.len() >= 12;
+    let tail: String = id.chars().skip(id.chars().count().saturating_sub(4)).collect();
+    Some(DongleDevice {
+        id: id.into(),
+        name: format!("ドングル {tail}"),
+        left: st.left,
+        right: st.right,
+        paired: st.paired,
+        pairing: b[2] & 8 != 0,
+        manageable,
+        key_id: (manageable && st.paired).then(|| u16::from_le_bytes([b[10], b[11]])),
+    })
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn each<T>(mut f: impl FnMut(&str, &hidapi::HidDevice) -> Option<T>) -> Result<Vec<T>, String> {
+    let mut api = hidapi::HidApi::new().map_err(|e| e.to_string())?;
+    api.reset_devices().map_err(|e| e.to_string())?;
+    api.add_devices(0x1d50, 0x615e).map_err(|e| e.to_string())?;
+    let mut result = vec![];
+    for info in api.device_list().filter(|d| d.usage_page() == 0xff52) {
+        if let (Some(id), Ok(dev)) = (info.serial_number(), api.open_path(info.path())) {
+            result.extend(f(id, &dev));
+        }
+    }
+    Ok(result)
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+pub fn list() -> Result<Vec<DongleDevice>, String> {
+    let mut found = each(|id, dev| {
+        let mut buf = [0u8; 45];
+        buf[0] = REPORT_ID;
+        let n = dev.get_feature_report(&mut buf).ok()?;
+        describe(id, &buf[..n.min(buf.len())])
+    })?;
+    found.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(found)
+}
+
+pub const CMD_PAIR: u8 = 1;
+pub const CMD_FORGET: u8 = 2;
+
+/// 指定したドングルに、ペアリングの開始 (`CMD_PAIR`) か登録の消去 (`CMD_FORGET`) を命令する
+#[cfg(any(windows, target_os = "macos"))]
+pub fn command(target: &str, cmd: u8) -> Result<(), String> {
+    let mut report = [0u8; 13];
+    report[..2].copy_from_slice(&[REPORT_ID, cmd]);
+    each(|id, dev| (id == target).then(|| dev.send_feature_report(&report)))?
+        .pop()
+        .ok_or("ドングルが見つかりません。挿し直してください")?
+        .map_err(|e| format!("ドングルに命令を送れません: {e}"))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn list() -> Result<Vec<DongleDevice>, String> {
+    Ok(vec![])
+}
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn command(_: &str, _: u8) -> Result<(), String> {
+    Err("ドングル未対応".into())
+}
+
 /// 左右のファームウェアの更新 (ota.rs) 用に、別のハンドルで開く
 #[cfg(any(windows, target_os = "macos"))]
 pub fn open_device() -> Option<hidapi::HidDevice> {
@@ -174,13 +257,20 @@ pub fn request(op: u8, data: &[u8]) -> Result<Vec<u8>, String> {
     let mut link = LINK.lock().unwrap();
     let id = link.0.wrapping_add(1).max(1);
     link.0 = id;
-    let dev = match link.1.take() {
+    let packets = reports(id, op, data)?;
+    // 前回のドングルは、キーボードが別のドングルへ移ると要求を拒否する。そのときは選び直す
+    let cached = link.1.take().filter(|d| d.send_feature_report(&packets[0]).is_ok());
+    let dev = match cached {
         Some(d) => d,
-        None => open(&mut hidapi::HidApi::new().map_err(|e| e.to_string())?)
-            .ok_or("M2R ドングル未接続")?,
+        None => {
+            let d = open(&mut hidapi::HidApi::new().map_err(|e| e.to_string())?)
+                .ok_or("M2R ドングル未接続")?;
+            d.send_feature_report(&packets[0]).map_err(|e| e.to_string())?;
+            d
+        }
     };
-    for b in reports(id, op, data)? {
-        dev.send_feature_report(&b).map_err(|e| e.to_string())?;
+    for b in &packets[1..] {
+        dev.send_feature_report(b).map_err(|e| e.to_string())?;
     }
     let start = Instant::now();
     let mut result = Vec::new();
@@ -230,6 +320,20 @@ mod tests {
         assert_eq!(parts.len(), 2);
         assert_eq!(&parts[1][..8], &[6, 28, 1, 1, 23, 0, 134, 9]);
         assert!(reports(1, 2, &[0; 65]).is_err());
+    }
+
+    #[test]
+    fn describes_old_and_new_dongles() {
+        let old = describe("2439646B15", &[5, 1, 0b111, 0, 0, 0, 0, 0, 0]).unwrap();
+        assert!(old.right && old.paired && !old.pairing && !old.manageable);
+        assert_eq!((old.name.as_str(), old.key_id), ("ドングル 6B15", None));
+        // Windows は、短い報告にも長いバッファーを返すことがある
+        assert_eq!(describe("a", &[5, 1, 0b100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap().key_id, None);
+        let new = describe("7C", &[5, 1, 0b1100, 0, 0, 0, 0, 0, 0, 1, 0x34, 0x12, 0]).unwrap();
+        assert!(new.manageable && new.pairing);
+        assert_eq!(new.key_id, Some(0x1234));
+        let blank = describe("7C", &[5, 1, 0b1000, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]).unwrap();
+        assert_eq!((blank.paired, blank.key_id), (false, None));
     }
 
     #[test]

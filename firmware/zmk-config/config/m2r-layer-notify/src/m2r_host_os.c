@@ -277,6 +277,8 @@ size_t m2r_host_os_serialize_state(uint8_t *buf, size_t max_len) {
     d[2] = dongle_os.notified;
     d[3] = dongle_os.guess;
     d[4] = dongle_os.last;
+    BUILD_ASSERT(5 + M2R_RF_SLOTS_INFO_LEN == M2R_HOST_OS_DONGLE_SIZE);
+    m2r_rf_slots_info(&d[5]);
 #endif
     k_mutex_unlock(&os_mutex);
 

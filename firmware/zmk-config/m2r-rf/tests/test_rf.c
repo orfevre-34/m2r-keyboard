@@ -1184,6 +1184,7 @@ static void test_slots(double loss) {
         rf_slot_key(NET, i, keys[i]);
         for (uint8_t j = 0; j < i; j++) {
             CHECK(memcmp(keys[i], keys[j], 16), "番号ごとに鍵が違う %d %d", i, j);
+            CHECK(rf_key_id(keys[i]) != rf_key_id(keys[j]), "番号ごとに識別子が違う %d %d", i, j);
         }
     }
     CHECK(!memcmp(keys[0], NET, 16), "0 番は元の鍵(1 台だけの頃のドングルがそのまま使える)");
@@ -1205,6 +1206,7 @@ static void test_slots(double loss) {
     rf_prx_set_net(&S.d, keys[2]);
     run(1500000);
     CHECK(S.n[1].p.up && S.n[2].p.up, "2 番とつながる");
+    CHECK(S.d.net.id == rf_key_id(keys[2]), "ドングルの識別子が左右の計算と合う");
     CHECK(!memcmp(S.right_view, S.left_phys, 6), "押しているキーを送り直す");
     key(3, false);
     run(300000);

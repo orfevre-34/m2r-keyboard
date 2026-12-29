@@ -4,12 +4,14 @@ import type { KeyboardStatus } from "../types";
 
 /** 接続モードの表示名と補足。サイドバー・上部・バッテリー画面で同じ文言を使う */
 export function linkInfo(status: KeyboardStatus) {
-  const slot = status.transportBt.available ? ` #${status.transportBt.activeProfile}` : "";
+  const slot = status.transportBt.available ? ` #${status.transportBt.activeProfile + 1}` : "";
+  const registry = status.hostOs.dongle?.slots;
+  const dongleSlot = registry?.active ? ` #${registry.current + 1}` : "";
   switch (status.linkMode) {
     case "dongle":
       return {
         Icon: DongleIcon,
-        label: "ドングル",
+        label: `ドングル${dongleSlot}`,
         detail: status.dongle?.left ? "左右とも接続中" : "左手が未接続",
         tone: status.dongle?.left ? "online" : "warn",
       };

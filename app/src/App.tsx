@@ -413,7 +413,7 @@ export function App() {
         st.transportBt.selectedTransport === "usb"
           ? "USB モード"
           : st.transportBt.selectedTransport === "ble"
-          ? `BLE モード (BT #${st.transportBt.activeProfile})`
+          ? `BLE モード (BT #${st.transportBt.activeProfile + 1})`
           : "切替済み";
       notify(`出力モードを ${label} に切り替えました`);
     } catch (e) {
@@ -428,7 +428,7 @@ export function App() {
     try {
       const st = await invoke<KeyboardStatus>("select_bt_profile", { index });
       setStatus(st);
-      notify(`Bluetooth プロファイルを BT #${index} に切り替えました`);
+      notify(`Bluetooth プロファイルを BT #${index + 1} に切り替えました`);
     } catch (e) {
       notify(`BT プロファイル切替エラー: ${String(e)}`);
     } finally {
@@ -441,7 +441,7 @@ export function App() {
     try {
       const st = await invoke<KeyboardStatus>("clear_bt_profile", { index });
       setStatus(st);
-      notify(`BT #${index} のペアリング登録を削除しました`);
+      notify(`BT #${index + 1} のペアリング登録を削除しました`);
     } catch (e) {
       notify(`BT プロファイル削除エラー: ${String(e)}`);
     } finally {
@@ -468,7 +468,7 @@ export function App() {
       const st = await invoke<KeyboardStatus>("set_bt_profile_host_os", { slot, os });
       setStatus(st);
       const label = os === "macos" ? "macOS" : os === "windows" ? "Windows" : "未設定";
-      notify(`BT #${slot} のホスト OS を ${label} に設定しました（本体保存済み）`);
+      notify(`BT #${slot + 1} のホスト OS を ${label} に設定しました（本体保存済み）`);
     } catch (e) {
       notify(`ホスト OS 設定エラー: ${String(e)}`);
     } finally {
@@ -1472,6 +1472,8 @@ export function App() {
               onSetBtProfileHostOs={handleSetBtProfileHostOs}
               onSetUsbHostOs={handleSetUsbHostOs}
               onSetDongleHostOs={handleSetDongleHostOs}
+              onBusy={setBtBusy}
+              notify={notify}
             />
           )}
 

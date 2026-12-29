@@ -263,7 +263,8 @@ static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *at
         m2r_ota_restart();
         return len;
     case M2R_CMD_USE_DONGLE:
-        if (arg != 1) {
+        /* 1 は切り替え。2 以上は m2r_rf の引数と同じ(選ぶ 2〜6、登録 10〜14、解除 20〜24) */
+        if (arg < 1 || arg > 24 || (arg >= 10 ? arg % 10 > 4 : arg > 6)) {
             return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
         }
         if (!zmk_behavior_get_binding(RF_BEHAVIOR)) {
@@ -476,8 +477,9 @@ static void control_work_cb(struct k_work *work) {
         m2r_host_os_reset_all_bt_slots();
         break;
     case M2R_CMD_USE_DONGLE:
-        if (!m2r_rf_active()) { /* 切り替えキーを押したときと同じ処理 */
-            struct zmk_behavior_binding b = {.behavior_dev = RF_BEHAVIOR};
+        if (arg > 1 || !m2r_rf_active()) { /* キーを押したときと同じ処理 */
+            struct zmk_behavior_binding b = {.behavior_dev = RF_BEHAVIOR,
+                                             .param1 = arg == 1 ? 0 : arg};
             struct zmk_behavior_binding_event ev = {.timestamp = k_uptime_get()};
             (void)behavior_keymap_binding_pressed(&b, ev);
         }

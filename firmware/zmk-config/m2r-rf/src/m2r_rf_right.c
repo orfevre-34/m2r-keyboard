@@ -6,6 +6,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/random/random.h>
+#include <zephyr/settings/settings.h>
 #include <zmk/battery.h>
 #include <zmk/behavior.h>
 #include <zmk/ble.h>
@@ -290,7 +291,7 @@ static void wait_left(struct k_work *work) {
 }
 static K_WORK_DELAYABLE_DEFINE(wait_left_work, wait_left);
 
-static int go_rf(bool new_pair) {
+static int go_rf(uint8_t slot, bool pair) {
     uint32_t k[4];
 
     if (left_security() < BT_SECURITY_L2) {
@@ -302,15 +303,19 @@ static int go_rf(bool new_pair) {
     }
     next_cfg = m2r_rf_cfg;
     next_cfg.rf = 1;
-    next_cfg.flags |= M2R_RF_TRIAL;
-    if (new_pair || !(next_cfg.flags & M2R_RF_HAVE_KEY)) {
+    next_cfg.slot = slot;
+    next_cfg.flags = (next_cfg.flags & ~M2R_RF_PAIR_REQ) | M2R_RF_TRIAL;
+    /* 登録がすべて消えていれば鍵も作り直す。なくしたドングルを使えなくするため */
+    if (!(next_cfg.flags & M2R_RF_HAVE_KEY) ||
+        !(next_cfg.flags & (M2R_RF_PAIRED | M2R_RF_SLOTS_MASK))) {
         int err = sys_csrand_get(next_cfg.net_key, sizeof(next_cfg.net_key));
         if (err) {
             return err;
         }
-        /* 鍵が変わるので、ほかのドングルの登録も消える */
-        next_cfg.flags = M2R_RF_HAVE_KEY | M2R_RF_PAIR_REQ | M2R_RF_TRIAL;
-        next_cfg.slot = 0;
+        next_cfg.flags = M2R_RF_HAVE_KEY | M2R_RF_TRIAL;
+    }
+    if (pair) {
+        next_cfg.flags |= M2R_RF_PAIR_REQ;
     }
     memcpy(k, next_cfg.net_key, sizeof(k));
 
@@ -318,7 +323,7 @@ static int go_rf(bool new_pair) {
     const uint32_t step[3][2] = {
         {k[0], k[1]},
         {k[2], k[3]},
-        {m2r_rf_key_check(k), M2R_RF_SLOT_INFO(next_cfg.flags, next_cfg.slot)},
+        {m2r_rf_key_check(k), M2R_RF_SLOT_INFO(next_cfg.flags | M2R_RF_SLOT_FLAG(slot), slot)},
     };
     for (int i = 0; i < 3; i++) {
         struct zmk_behavior_binding b = {
@@ -340,12 +345,13 @@ static int go_rf(bool new_pair) {
 }
 
 /* ---------- ドングルの選択 ----------
- * 2.4GHz の間は BT_SEL n で n 番のドングルへ移る。再起動はしない。登録していない番号なら、その番号で
+ * 2.4GHz の間に別の番号を選ぶと、再起動せずにそのドングルへ移る。登録していない番号なら、その番号で
  * ペアリングを始め、20 秒で相手が見つからなければ元のドングルへ戻る */
 
 extern void m2r_host_os_dongle_switch(uint8_t from, uint8_t to);
 
 static uint8_t slot_target;
+static bool slot_pair;
 static int64_t slot_deadline;
 
 static void use_slot(uint8_t slot) {
@@ -354,7 +360,7 @@ static void use_slot(uint8_t slot) {
 }
 
 static void pair_over(struct k_work *work) {
-    if (!(m2r_rf_cfg.flags & M2R_RF_SLOT_FLAG(m2r_rf_slot()))) {
+    if (m2r_rf_slot() != m2r_rf_cfg.slot) {
         use_slot(m2r_rf_cfg.slot);
     }
 }
@@ -367,7 +373,7 @@ static void move_slot(struct k_work *work) {
         return;
     }
     use_slot(slot_target);
-    if (m2r_rf_cfg.flags & M2R_RF_SLOT_FLAG(slot_target)) {
+    if (!slot_pair) {
         m2r_rf_cfg.slot = slot_target;
         m2r_rf_save();
     } else {
@@ -377,18 +383,19 @@ static void move_slot(struct k_work *work) {
 }
 static K_WORK_DELAYABLE_DEFINE(move_slot_work, move_slot);
 
-static int select_slot(uint8_t slot) {
-    if (slot >= RF_SLOTS) {
-        return -EINVAL;
-    }
+static int select_slot(uint8_t slot, bool pair) {
     if (k_work_delayable_is_pending(&move_slot_work)) {
         return -EBUSY;
     }
     if (slot == m2r_rf_slot()) {
+        if (pair) {
+            m2r_rf_link_pair(true);
+        }
         return 0;
     }
     k_work_cancel_delayable(&pair_over_work);
     slot_target = slot;
+    slot_pair = pair || !(m2r_rf_cfg.flags & M2R_RF_SLOT_FLAG(slot));
     zmk_endpoint_clear_reports();
     if (left_linked) {
         struct m2r_rf_cmd c = {
@@ -404,24 +411,54 @@ static int select_slot(uint8_t slot) {
     return 0;
 }
 
-/* behavior_bt.c の BT_SEL が呼ぶ(CMakeLists.txt で差し替える) */
-int m2r_bt_select(uint8_t index) {
-    return m2r_rf_active() ? select_slot(index) : zmk_ble_prof_select(index);
-}
-
-int m2r_rf_on_behavior(uint32_t param1, uint32_t param2, uint32_t position) {
-    if (!m2r_rf_active()) {
-        return go_rf(param1 == 1);
-    }
-    if (param1 == 1) {
-        m2r_rf_link_pair(true);
-        return 0;
-    }
+static int leave_rf(void) {
     m2r_switch_start(2);
     m2r_live_status();
     m2r_rf_link_push(RF_REC_MODE_BLE, NULL, 0);
     k_work_schedule(&go_ble_work, K_SECONDS(2)); /* 左の返事がなくても右は戻る */
     return 0;
+}
+
+/* behavior_bt.c の BT_SEL が呼ぶ(CMakeLists.txt で差し替える)。2.4GHz の間は、その接続先の BLE へ戻る */
+int m2r_bt_select(uint8_t index) {
+    int err = zmk_ble_prof_select(index);
+
+    if (err || !m2r_rf_active()) {
+        return err;
+    }
+    /* ZMK は 60 秒後に保存する。その前に再起動するので、ここで保存する */
+    err = settings_save_one("ble/active_profile", &index, sizeof(index));
+    if (err) {
+        LOG_ERR("Bluetooth の接続先を保存できません (%d)", err);
+    }
+    return leave_rf();
+}
+
+static int remove_slot(uint8_t slot) {
+    if (m2r_rf_active() && (slot == m2r_rf_slot() || slot == m2r_rf_cfg.slot)) {
+        return -EBUSY;
+    }
+    m2r_rf_cfg.flags &= ~M2R_RF_SLOT_FLAG(slot);
+    return m2r_rf_save();
+}
+
+int m2r_rf_on_behavior(uint32_t param1, uint32_t param2, uint32_t position) {
+    if (param1 == M2R_RF_TOGGLE) {
+        return m2r_rf_active() ? leave_rf() : go_rf(m2r_rf_cfg.slot, false);
+    }
+    uint32_t base = param1 >= M2R_RF_REMOVE ? M2R_RF_REMOVE
+                    : param1 >= M2R_RF_ADD  ? M2R_RF_ADD
+                                            : M2R_RF_SELECT;
+    uint8_t slot = param1 == M2R_RF_REPAIR ? m2r_rf_slot() : MIN(param1 - base, RF_SLOTS);
+    bool pair = param1 == M2R_RF_REPAIR || base == M2R_RF_ADD;
+
+    if (slot >= RF_SLOTS) {
+        return -EINVAL;
+    }
+    if (base == M2R_RF_REMOVE) {
+        return remove_slot(slot);
+    }
+    return m2r_rf_active() ? select_slot(slot, pair) : go_rf(slot, pair);
 }
 
 /* ---------- 無線からの通知 ---------- */

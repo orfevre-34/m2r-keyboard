@@ -11,6 +11,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/reboot.h>
 #include <zephyr/fatal.h>
 #include <nrf.h>
@@ -45,6 +46,29 @@ void m2r_rf_use_slot(uint8_t s) {
 }
 
 void m2r_rf_current_key(uint8_t key[RF_KEY_LEN]) { rf_slot_key(m2r_rf_cfg.net_key, slot, key); }
+
+void m2r_rf_slots_info(uint8_t out[M2R_RF_SLOTS_INFO_LEN]) {
+    uint8_t key[RF_KEY_LEN];
+
+    memset(out, 0, M2R_RF_SLOTS_INFO_LEN);
+    out[1] = slot;
+    if (!(m2r_rf_cfg.flags & M2R_RF_HAVE_KEY)) {
+        return;
+    }
+    for (uint8_t i = 0; i < RF_SLOTS; i++) {
+        WRITE_BIT(out[0], i, m2r_rf_cfg.flags & M2R_RF_SLOT_FLAG(i));
+        rf_slot_key(m2r_rf_cfg.net_key, i, key);
+        sys_put_le16(rf_key_id(key), &out[2 + 2 * i]);
+    }
+}
+
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+/* いまの番号のドングルと、ペアリングせずにつながるか */
+static bool slot_ready(void) {
+    return (m2r_rf_cfg.flags & M2R_RF_SLOT_FLAG(m2r_rf_cfg.slot)) &&
+           !(m2r_rf_cfg.flags & M2R_RF_PAIR_REQ);
+}
+#endif
 
 static void reboot(struct k_work *work) { sys_reboot(SYS_REBOOT_WARM); }
 static K_WORK_DELAYABLE_DEFINE(reboot_work, reboot);
@@ -109,6 +133,13 @@ void m2r_rf_go_ble(uint32_t delay_ms) {
 
     c.rf = 0;
     c.flags &= ~M2R_RF_TRIAL;
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+    /* 登録できなかった番号を選んだままにしない */
+    c.flags &= ~M2R_RF_PAIR_REQ;
+    for (uint8_t i = 0; i < RF_SLOTS && !(c.flags & M2R_RF_SLOT_FLAG(c.slot)); i++) {
+        c.slot = (c.flags & M2R_RF_SLOT_FLAG(i)) ? i : c.slot;
+    }
+#endif
     if (m2r_rf_save_and_reboot(&c, delay_ms)) {
         fallback_reset();
     }
@@ -212,7 +243,7 @@ static int cfg_loaded(void) {
         m2r_rf_link_start();
 #if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
         static bool once;
-        if (!once && (m2r_rf_cfg.flags & (M2R_RF_PAIRED | M2R_RF_PAIR_REQ)) != M2R_RF_PAIRED) {
+        if (!once && !slot_ready()) {
             m2r_rf_link_pair(false);
         }
         once = true;
@@ -242,11 +273,14 @@ static void boot_mode(struct k_work *work) {
         break;
     case RF_BOOT_RF:
         /* ドングルと組になっていなければ、Bluetooth のままにする。左が知っているのは鍵の有無だけ */
-        if (active || !(c.flags & M2R_RF_HAVE_KEY) ||
-            (IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL) &&
-             (c.flags & (M2R_RF_PAIRED | M2R_RF_PAIR_REQ)) != M2R_RF_PAIRED)) {
+        if (active || !(c.flags & M2R_RF_HAVE_KEY)) {
             break;
         }
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+        if (!slot_ready()) {
+            break;
+        }
+#endif
         c.rf = 1;
         c.flags &= ~M2R_RF_TRIAL; /* 自分で選んだので、つながらなくても戻さない */
         m2r_rf_save_and_reboot(&c, 0);
@@ -287,8 +321,11 @@ ZMK_SUBSCRIPTION(m2r_rf, zmk_activity_state_changed);
 
 #if IS_ENABLED(CONFIG_ZMK_BEHAVIOR_METADATA)
 static const struct behavior_parameter_value_metadata values[] = {
-    {.value = 0, .display_name = "BLE / 2.4GHz", .type = BEHAVIOR_PARAMETER_VALUE_TYPE_VALUE},
-    {.value = 1, .display_name = "Pair Dongle", .type = BEHAVIOR_PARAMETER_VALUE_TYPE_VALUE},
+#define VALUE(v, name) {.value = v, .display_name = name, .type = BEHAVIOR_PARAMETER_VALUE_TYPE_VALUE}
+    VALUE(M2R_RF_TOGGLE, "BLE / 2.4GHz"), VALUE(M2R_RF_REPAIR, "Pair Dongle"),
+    VALUE(M2R_RF_SELECT, "2.4GHz 1"),     VALUE(M2R_RF_SELECT + 1, "2.4GHz 2"),
+    VALUE(M2R_RF_SELECT + 2, "2.4GHz 3"), VALUE(M2R_RF_SELECT + 3, "2.4GHz 4"),
+    VALUE(M2R_RF_SELECT + 4, "2.4GHz 5"),
 };
 static const struct behavior_parameter_metadata_set value_set = {
     .param1_values = values,

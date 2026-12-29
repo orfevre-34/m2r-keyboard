@@ -226,15 +226,20 @@ export const KEY_CATEGORIES: KeyCategory[] = [
       { code: "&to 1", label: "TO 1" },
       { code: "&trans", label: "▽" },
       { code: "&none", label: "×" },
-      { code: "&bt BT_SEL 0", label: "BT 0" },
-      { code: "&bt BT_SEL 1", label: "BT 1" },
-      { code: "&bt BT_SEL 2", label: "BT 2" },
-      { code: "&bt BT_SEL 3", label: "BT 3" },
-      { code: "&bt BT_SEL 4", label: "BT 4" },
+      { code: "&bt BT_SEL 0", label: "BT 1" },
+      { code: "&bt BT_SEL 1", label: "BT 2" },
+      { code: "&bt BT_SEL 2", label: "BT 3" },
+      { code: "&bt BT_SEL 3", label: "BT 4" },
+      { code: "&bt BT_SEL 4", label: "BT 5" },
       { code: "&bt BT_CLR", label: "BT Clr" },
       { code: "&bt BT_CLR_ALL", label: "全消去" },
       { code: "&out OUT_TOG", label: "USB/Wireless" },
-      { code: "&m2r_rf 0", label: "2.4G 切替" },
+      { code: "&m2r_rf 2", label: "2.4G 1" },
+      { code: "&m2r_rf 3", label: "2.4G 2" },
+      { code: "&m2r_rf 4", label: "2.4G 3" },
+      { code: "&m2r_rf 5", label: "2.4G 4" },
+      { code: "&m2r_rf 6", label: "2.4G 5" },
+      { code: "&m2r_rf 0", label: "BLE/2.4G" },
       { code: "&m2r_rf 1", label: "2.4G 登録" },
       { code: "&bootloader", label: "Boot" },
       { code: "&studio_unlock", label: "Studio" },
@@ -599,14 +604,14 @@ export function formatBindingLabel(
   }
   if (parts[0] === "&bt" && parts[1]) {
     if (parts[1] === "BT_SEL" && parts[2] !== undefined) {
-      return { main: `BT ${parts[2]}`, sub: "BLE" };
+      return { main: /^\d+$/.test(parts[2]) ? `BT ${Number(parts[2]) + 1}` : `BT ${parts[2]}`, sub: "BLE" };
     }
     if (parts[1] === "BT_CLR") return { main: "BT Clr", sub: "BLE" };
     if (parts[1] === "BT_CLR_ALL") return { main: "全消去", sub: "BLE" };
     if (parts[1] === "BT_NXT") return { main: "BT 次", sub: "BLE" };
     if (parts[1] === "BT_PRV") return { main: "BT 前", sub: "BLE" };
     if (parts[1] === "BT_DISC" && parts[2] !== undefined) {
-      return { main: `切断 ${parts[2]}`, sub: "BLE" };
+      return { main: /^\d+$/.test(parts[2]) ? `切断 ${Number(parts[2]) + 1}` : `切断 ${parts[2]}`, sub: "BLE" };
     }
     return { main: parts.slice(1).join(" "), sub: "BLE" };
   }
@@ -615,8 +620,9 @@ export function formatBindingLabel(
     if (parts[1] === "OUT_USB") return { main: "USB", sub: "OUT" };
     if (parts[1] === "OUT_BLE") return { main: "Wireless", sub: "OUT" };
   }
-  if (trimmed === "&m2r_rf 0") return { main: "2.4G", sub: "切替" };
+  if (trimmed === "&m2r_rf 0") return { main: "BLE/2.4G", sub: "切替" };
   if (trimmed === "&m2r_rf 1") return { main: "2.4G", sub: "登録" };
+  if (/^&m2r_rf [2-6]$/.test(trimmed)) return { main: `2.4G ${Number(trimmed.slice(-1)) - 1}`, sub: "ドングル" };
   if (trimmed === "&bootloader") return { main: "Boot", sub: "SYS" };
   if (trimmed === "&sys_reset") return { main: "Reset", sub: "SYS" };
   if (trimmed === "&soft_off") return { main: "電源OFF", sub: "SYS" };
@@ -788,7 +794,7 @@ const M2R_BEHAVIOR_BY_NODE: Record<string, StudioBehaviorSpec> = {
   behavior_m2r_os_kp: { label: "os_kp", args: ["hid", "hid"] },
   behavior_m2r_os_app_switch: { label: "os_app_switch", args: [] },
   behavior_lt_desk_gesture: { label: "lt_desk_gesture", args: ["layer", "zero"] },
-  // 2.4GHz ドングル (0: Bluetooth と切り替え、1: ドングルと組にし直す)
+  // 2.4GHz ドングル (0: Bluetooth と切り替え、1: ドングルと組にし直す、2〜6: 1〜5 番のドングルを使う)
   m2r_rf: { label: "m2r_rf", args: ["number"] },
 };
 
@@ -935,7 +941,7 @@ export function resolveStudioBinding(
     return { ok: true, binding: { behaviorId: bh.id, param1: layerId, param2: tapArg } };
   }
 
-  if (head === "&m2r_rf" && parts.length === 2 && /^[01]$/.test(parts[1])) {
+  if (head === "&m2r_rf" && parts.length === 2 && /^[0-6]$/.test(parts[1])) {
     const bh = findExact(M2R_NODE_BY_LABEL.m2r_rf);
     if (!bh) return { ok: false, reason: "2.4GHz ドングル対応のファームウェアが必要です（ビルド＆書込で反映されます）" };
     return { ok: true, binding: { behaviorId: bh.id, param1: Number(parts[1]), param2: 0 } };

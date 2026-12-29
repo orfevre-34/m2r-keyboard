@@ -113,6 +113,28 @@ export interface DongleHostOs {
   notified: HostOsSlotValue | string;
   guess: HostOsSlotValue | string;
   last: HostOsSlotValue | string;
+  /** ドングルの登録。1 台しか登録できない v0.19 以前のファームウェアでは null */
+  slots?: DongleRegistry | null;
+}
+
+/** 本体が覚えているドングル。配列の添字 0〜4 が、表示の 1〜5 番 */
+export interface DongleRegistry {
+  active: boolean;
+  registered: boolean[];
+  current: number;
+  ids: number[];
+}
+
+/** この PC に挿してあるドングル */
+export interface DongleDevice {
+  id: string;
+  name: string;
+  left: boolean;
+  right: boolean;
+  paired: boolean;
+  pairing: boolean;
+  manageable: boolean;
+  keyId: number | null;
 }
 
 /** 2.4GHz USB ドングルの状態 */

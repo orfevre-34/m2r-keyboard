@@ -372,8 +372,8 @@ fn detect_transport_bt_osd(
             ),
             "ble" if next.preferred_transport == "usb" => {
                 let sub = match memo {
-                    Some(m) => format!("BLE #{profile_idx} ({m}) で継続"),
-                    None => format!("BLE #{profile_idx} で継続"),
+                    Some(m) => format!("BLE #{} ({m}) で継続", profile_idx + 1),
+                    None => format!("BLE #{} で継続", profile_idx + 1),
                 };
                 (
                     "usb".to_string(),
@@ -387,10 +387,10 @@ fn detect_transport_bt_osd(
                 let (t, sub) = match memo {
                     Some(m) => (
                         format!("Bluetooth · {m}"),
-                        format!("BT #{profile_idx} へ切替"),
+                        format!("BT #{} へ切替", profile_idx + 1),
                     ),
                     None => (
-                        format!("Bluetooth · BT #{profile_idx}"),
+                        format!("Bluetooth · BT #{}", profile_idx + 1),
                         "ワイヤレスモードに切替".to_string(),
                     ),
                 };
@@ -415,10 +415,10 @@ fn detect_transport_bt_osd(
                     let (t, sub) = match memo {
                         Some(m) => (
                             format!("Bluetooth · {m}"),
-                            format!("BT #{profile_idx} · 接続待機中"),
+                            format!("BT #{} · 接続待機中", profile_idx + 1),
                         ),
                         None => (
-                            format!("Bluetooth · BT #{profile_idx}"),
+                            format!("Bluetooth · BT #{}", profile_idx + 1),
                             "接続待機中".to_string(),
                         ),
                     };
@@ -435,8 +435,8 @@ fn detect_transport_bt_osd(
     } else {
         // BT 接続先プロファイル切替
         let title = match memo {
-            Some(m) => format!("BT #{profile_idx} · {m}"),
-            None => format!("BT #{profile_idx}"),
+            Some(m) => format!("BT #{} · {m}", profile_idx + 1),
+            None => format!("BT #{}", profile_idx + 1),
         };
         let subtitle = if next.selected_transport == "usb" {
             "USB 出力中（BT 待機先を変更）".to_string()
@@ -1036,7 +1036,7 @@ fn link_label(status: &KeyboardStatus) -> String {
         "dongle" => "ドングル接続".into(),
         "usb" => "USB 接続".into(),
         "ble" if status.transport_bt.available => {
-            format!("Bluetooth 接続 #{}", status.transport_bt.active_profile)
+            format!("Bluetooth 接続 #{}", status.transport_bt.active_profile + 1)
         }
         "ble" => "Bluetooth 接続".into(),
         _ => "未接続".into(),
@@ -1153,7 +1153,7 @@ fn detect_link_osd(prev: &str, status: &KeyboardStatus, settings: &AppSettings) 
     let memo = settings.bt_profile_labels.get(&profile).map(|s| s.trim()).filter(|s| !s.is_empty());
     let subtitle = match next {
         "ble" if status.transport_bt.available => memo.map_or_else(
-            || format!("ドングル → Bluetooth #{profile}"),
+            || format!("ドングル → Bluetooth #{}", status.transport_bt.active_profile + 1),
             |name| format!("ドングル → {name}"),
         ),
         "ble" => "ドングル → Bluetooth".into(),
@@ -2318,6 +2318,76 @@ async fn switch_to_dongle(state: State<'_, Arc<AppState>>) -> Result<(), String>
 }
 
 #[tauri::command]
+async fn list_dongles() -> Result<Vec<dongle::DongleDevice>, String> {
+    tokio::task::spawn_blocking(dongle::list).await.map_err(|e| e.to_string())?
+}
+
+async fn dongle_slot_command(state: &Arc<AppState>, base: u8, slot: u8) -> Result<(), String> {
+    if slot >= ble::DONGLE_SLOTS {
+        return Err(format!("不正な番号です: {slot}"));
+    }
+    let dev_id = state.status.lock().unwrap().device_id.clone();
+    send_control(state, dev_id, vec![ble::M2R_CMD_USE_DONGLE, base + slot]).await
+}
+
+/// 登録済みのドングルに切り替える。Bluetooth で動いていれば、2.4GHz への切り替えを兼ねる
+#[tauri::command]
+async fn select_dongle(state: State<'_, Arc<AppState>>, slot: u8) -> Result<(), String> {
+    dongle_slot_command(state.inner(), ble::DONGLE_SELECT, slot).await
+}
+
+/// この PC に挿したドングルを、指定した番号に登録する。右手がつながるまで待つ
+#[tauri::command]
+async fn register_dongle(state: State<'_, Arc<AppState>>, id: String, slot: u8) -> Result<(), String> {
+    let state = state.inner().clone();
+    let find = |list: Vec<dongle::DongleDevice>| list.into_iter().find(|d| d.id == id);
+    let wait = std::time::Duration::from_millis(300);
+    let mut device = find(list_dongles().await?).ok_or("ドングルが見つかりません。挿し直してください")?;
+    if !device.pairing {
+        if !device.manageable {
+            return Err("ドングルのボタンを 3 秒長押しし、青の点滅を確かめてから「登録」を押してください".into());
+        }
+        let target = id.clone();
+        tokio::task::spawn_blocking(move || dongle::command(&target, dongle::CMD_PAIR))
+            .await
+            .map_err(|e| e.to_string())??;
+        for _ in 0..10 {
+            tokio::time::sleep(wait).await;
+            device = find(list_dongles().await?).unwrap_or(device);
+            if device.pairing { break; }
+        }
+        if !device.pairing {
+            return Err("ドングルがペアリングを始めません。挿し直してからやり直してください".into());
+        }
+    }
+    // どれが応答するか決められないので、受付中のドングルを 1 台にしてもらう
+    if list_dongles().await?.iter().filter(|d| d.pairing).count() > 1 {
+        return Err("ペアリングを受け付けているドングルが複数あります。登録する 1 台だけを挿してください".into());
+    }
+    dongle_slot_command(&state, ble::DONGLE_ADD, slot).await?;
+    // 2.4GHz の間は約 20 秒、Bluetooth からは再起動の時間も加えて待つ
+    for _ in 0..150 {
+        tokio::time::sleep(wait).await;
+        if find(list_dongles().await?).is_some_and(|d| d.paired && d.right) {
+            return Ok(());
+        }
+    }
+    Err("ドングルを登録できませんでした。キーボードをドングルの近くに置いてやり直してください".into())
+}
+
+/// 番号の登録を本体から消す。`id` のドングルがこの PC にあれば、ドングルの鍵も消す
+#[tauri::command]
+async fn forget_dongle(state: State<'_, Arc<AppState>>, slot: u8, id: Option<String>) -> Result<(), String> {
+    dongle_slot_command(state.inner(), ble::DONGLE_REMOVE, slot).await?;
+    if let Some(id) = id {
+        tokio::task::spawn_blocking(move || dongle::command(&id, dongle::CMD_FORGET))
+            .await
+            .map_err(|e| e.to_string())??;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn flash_uf2_file(
     state: State<'_, Arc<AppState>>,
     uf2_name: String,
@@ -2673,6 +2743,10 @@ pub fn run() {
             update_firmware,
             cancel_update,
             switch_to_dongle,
+            list_dongles,
+            select_dongle,
+            register_dongle,
+            forget_dongle,
             build_firmware,
             get_app_version,
             check_app_update,
@@ -2750,6 +2824,7 @@ mod link_tests {
                 notified: notified.into(),
                 guess: "auto".into(),
                 last: "macos".into(),
+                slots: None,
             }),
             ..Default::default()
         };
@@ -2906,7 +2981,7 @@ mod osd_tests {
         let to_ble = detect_transport_bt_osd(&usb0, &ble0, &ho, &cfg).expect("ble notice");
         assert_eq!(to_ble.kind, "ble");
         assert_eq!(to_ble.title, "Bluetooth · Work Win");
-        assert_eq!(to_ble.subtitle, "BT #0 へ切替");
+        assert_eq!(to_ble.subtitle, "BT #1 へ切替");
         assert_eq!(to_ble.state_kind, "connected");
         assert_eq!(to_ble.os_label.as_deref(), Some("Windows"));
     }
@@ -2920,6 +2995,7 @@ mod osd_tests {
             notified: "auto".into(),
             guess: "auto".into(),
             last: "macos".into(),
+            slots: None,
         });
         let label = |ho: &HostOsState, tr| resolve_osd_os_label(&sample_tb(tr, tr, 0), ho);
         assert_eq!(label(&ho, "ble").as_deref(), Some("macOS"));
@@ -2943,7 +3019,7 @@ mod osd_tests {
         let ble1 = sample_tb("ble", "ble", 1);
         let switched = detect_transport_bt_osd(&ble0, &ble1, &ho, &cfg).expect("bt1 notice");
         assert_eq!(switched.kind, "bt-profile");
-        assert_eq!(switched.title, "BT #1 · MacBook");
+        assert_eq!(switched.title, "BT #2 · MacBook");
         assert_eq!(switched.state_kind, "paired");
         assert_eq!(switched.os_label.as_deref(), Some("macOS"));
         assert_eq!(switched.profiles.len(), 5);

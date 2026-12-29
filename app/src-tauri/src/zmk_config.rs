@@ -1616,14 +1616,19 @@ pub fn prepare_for_build(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// BT レイヤーで切り替え (J) と組にし直す (L) を置く位置
-const RF_KEYS: [(usize, &str); 2] = [(18, "&m2r_rf 0"), (20, "&m2r_rf 1")];
+/// BT レイヤーで切り替え (J)、組にし直す (L)、2.4G 1〜5 (下段、BT 1〜5 の真下) を置く位置
+const RF_KEYS: [(usize, &str); 7] = [
+    (18, "&m2r_rf 0"), (20, "&m2r_rf 1"),
+    (29, "&m2r_rf 2"), (30, "&m2r_rf 3"), (31, "&m2r_rf 4"), (32, "&m2r_rf 5"), (33, "&m2r_rf 6"),
+];
+/// 初期配列の BT_CLR は 2.4G 5 の位置にあるので、空いていれば 1 つ上へ移す
+const BT_CLEAR_MOVE: (usize, usize) = (33, 21);
 
 /// 2.4GHz 対応ビルドに加える overlay を、ユーザーのキーマップから作る。
 /// 戻り値の 2 つ目は、切り替えキーを置けなかったときにビルドログへ出す注意。
 ///
 /// overlay の bindings は配列全体の置き換えになるため、今の BT レイヤーを写したうえで、
-/// 空いている (&trans / &none) J と L だけを変える。割り当て済みのキーは変えない。
+/// 空いている (&trans / &none) 位置だけを変える。BT_CLR のほかは、割り当て済みのキーを変えない。
 pub fn rf_overlay(keymap: &str) -> (String, Option<String>) {
     let re_comment = Regex::new(r"/\*[\s\S]*?\*/|//[^\n]*").unwrap();
     let layers = parse_keymap(&re_comment.replace_all(keymap, ""));
@@ -1633,8 +1638,13 @@ pub fn rf_overlay(keymap: &str) -> (String, Option<String>) {
     let mut toggle_placed = has(RF_KEYS[0].1);
     if let Some(bt) = layers.iter().find(|l| l.id == "bt_layer") {
         let mut bindings = bt.bindings.clone();
+        let free = |b: &str| matches!(b, "&trans" | "&none");
+        let (from, to) = BT_CLEAR_MOVE;
+        if !has(RF_KEYS[6].1) && bindings[from] == "&bt BT_CLR" && free(&bindings[to]) {
+            bindings.swap(from, to);
+        }
         for (pos, code) in RF_KEYS {
-            if !has(code) && matches!(bindings[pos].as_str(), "&trans" | "&none") {
+            if !has(code) && free(&bindings[pos]) {
                 bindings[pos] = code.to_string();
             }
         }
@@ -2474,6 +2484,9 @@ mod tests {
         let released = include_str!("../../../firmware/zmk-config/m2r-rf/m2r_rf.overlay")
             .replace("&m2r_rf RF_TOG", "&m2r_rf 0")
             .replace("&m2r_rf RF_PAIR", "&m2r_rf 1");
+        let released = (1..=5).fold(released, |s, n| {
+            s.replace(&format!("&m2r_rf RF_SEL_{n}"), &format!("&m2r_rf {}", n + 1))
+        });
         assert_eq!(overlay_bt_layer(&overlay), overlay_bt_layer(&released));
     }
 
@@ -2487,18 +2500,23 @@ mod tests {
             }
             render_keymap(&layers, true)
         };
-        // 左手の編集は残し、J と L だけを加える
+        // 左手の編集は残し、2.4GHz 用のキーだけを加える
         let (overlay, warning) = rf_overlay(&edit(&[(1, "&kp F7")]));
         let bt = overlay_bt_layer(&overlay);
         assert_eq!((bt[1].as_str(), bt[18].as_str(), bt[20].as_str()), ("&kp F7", "&m2r_rf 0", "&m2r_rf 1"));
         assert!(warning.is_none());
+        assert_eq!((bt[21].as_str(), bt[29].as_str(), bt[33].as_str()), ("&bt BT_CLR", "&m2r_rf 2", "&m2r_rf 6"));
+        // 移す先が使用中なら、BT_CLR も移す先も変えない
+        let bt = overlay_bt_layer(&rf_overlay(&edit(&[(21, "&kp B")])).0);
+        assert_eq!((bt[21].as_str(), bt[32].as_str(), bt[33].as_str()), ("&kp B", "&m2r_rf 5", "&bt BT_CLR"));
         // J が使用中なら変えずに知らせる
         let (overlay, warning) = rf_overlay(&edit(&[(18, "&kp A")]));
         assert_eq!(overlay_bt_layer(&overlay)[18], "&kp A");
         assert!(warning.is_some());
         // 別のキーへ割り当て済みなら、J には加えない
         let (overlay, warning) = rf_overlay(&edit(&[(18, "&kp A"), (2, "&m2r_rf 0"), (3, "&m2r_rf 1")]));
-        assert!(!overlay.contains("bt_layer"));
+        let bt = overlay_bt_layer(&overlay);
+        assert_eq!((bt[18].as_str(), bt[20].as_str()), ("&kp A", "&trans"));
         assert!(warning.is_none());
     }
 

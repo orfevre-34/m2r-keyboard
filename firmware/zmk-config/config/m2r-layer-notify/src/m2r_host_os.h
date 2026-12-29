@@ -16,7 +16,7 @@
 #define M2R_HOST_OS_MAX_PROFILES 8
 #define M2R_HOST_OS_HEADER_SIZE 5
 /* 2.4GHz 対応の構成だけが、BT スロットの後ろに付ける */
-#define M2R_HOST_OS_DONGLE_SIZE 5
+#define M2R_HOST_OS_DONGLE_SIZE 17 /* OS の 5 バイトと m2r_rf_slots_info の 12 バイト */
 #define M2R_HOST_OS_READ_BUF_MAX                                                                   \
     (M2R_HOST_OS_HEADER_SIZE + M2R_HOST_OS_MAX_PROFILES + M2R_HOST_OS_DONGLE_SIZE)
 

@@ -1,4 +1,4 @@
-"""m2r_rf.overlay の BT レイヤーが、m2r.keymap と J(RF_TOG)・L(RF_PAIR)の 2 キーだけ違うことを確かめる。
+"""m2r_rf.overlay の BT レイヤーが、2.4GHz 用のキー以外は m2r.keymap と同じことを確かめる。
 
 使い方: uv run --no-project python check_overlay.py
 """
@@ -10,7 +10,12 @@ from pathlib import Path
 MODULE = Path(__file__).resolve().parent.parent
 KEYMAP = MODULE.parent / "config/boards/shields/m2r/m2r.keymap"
 OVERLAY = MODULE / "m2r_rf.overlay"
-EXPECTED = {18: "&m2r_rf RF_TOG", 20: "&m2r_rf RF_PAIR"}
+EXPECTED = {
+    18: "&m2r_rf RF_TOG",
+    20: "&m2r_rf RF_PAIR",
+    21: "&bt BT_CLR",  # 33 から移す
+    **{28 + n: f"&m2r_rf RF_SEL_{n}" for n in range(1, 6)},
+}
 
 
 def bt_bindings(path: Path) -> list[str]:
@@ -28,9 +33,9 @@ for pos, (a, b) in enumerate(zip(base, overlay)):
     if pos in EXPECTED:
         if b != EXPECTED[pos]:
             errors.append(f"位置 {pos}: {b} は {EXPECTED[pos]} であるべき")
-        if a != "&trans":
+        if a != ("&bt BT_CLR" if pos == 33 else "&trans"):
             errors.append(f"位置 {pos}: keymap 側で {a} に使われている")
     elif a != b:
         errors.append(f"位置 {pos}: keymap は {a}、overlay は {b}")
-print("\n".join(errors) or "OK: 違いは J と L の 2 キーだけ")
+print("\n".join(errors) or "OK: 違いは 2.4GHz 用のキーだけ")
 sys.exit(bool(errors))

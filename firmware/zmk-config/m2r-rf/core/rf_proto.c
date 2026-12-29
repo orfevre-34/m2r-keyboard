@@ -28,8 +28,17 @@ static bool addr_ok(uint32_t a) {
     return longest <= 6 && edges <= 24;
 }
 
+uint16_t rf_key_id(const uint8_t key[RF_KEY_LEN]) {
+    uint8_t a[16];
+
+    derive(key, "m2r-id", 0, a);
+    return a[0] | (uint16_t)a[1] << 8;
+}
+
 void rf_net_init(struct rf_net *n, const uint8_t key[RF_KEY_LEN]) {
     uint8_t a[16];
+
+    n->id = rf_key_id(key);
 
     for (uint8_t st = 0; st < 3; st++) {
         derive(key, "m2r-auth", st, n->auth[st]);

@@ -19,6 +19,15 @@
 #define M2R_RF_SLOT_FLAG(slot) ((slot) ? BIT(3 + (slot)) : M2R_RF_PAIRED)
 BUILD_ASSERT(RF_SLOTS == 5);
 
+/* ビヘイビアの引数。キーに置くのは M2R_RF_SELECT まで。残りは M2R Console が送る(layer_gatt.c) */
+enum {
+    M2R_RF_TOGGLE = 0,  /* BLE / 2.4GHz */
+    M2R_RF_REPAIR = 1,  /* いまの番号のドングルと組にし直す */
+    M2R_RF_SELECT = 2,  /* +0〜4: その番号のドングルで 2.4GHz にする。未登録ならペアリングを始める */
+    M2R_RF_ADD = 10,    /* +0〜4: 登録済みでも、その番号でペアリングをやり直す */
+    M2R_RF_REMOVE = 20, /* +0〜4: 登録を消す。使用中の番号は消さない */
+};
+
 struct m2r_rf_cfg {
     uint8_t version;
     uint8_t rf; /* 1 なら次の起動から 2.4GHz */
@@ -36,6 +45,9 @@ uint8_t m2r_rf_slot(void);
 /* 番号を変えて、そのドングルにつなぎ直す。保存はしない */
 void m2r_rf_use_slot(uint8_t slot);
 void m2r_rf_current_key(uint8_t key[RF_KEY_LEN]);
+/* 登録の一覧(M2R Console 用): [登録済み(ビット 0〜4), 使う番号, 番号ごとの rf_key_id(LE)] */
+#define M2R_RF_SLOTS_INFO_LEN (2 + 2 * RF_SLOTS)
+void m2r_rf_slots_info(uint8_t out[M2R_RF_SLOTS_INFO_LEN]);
 void m2r_rf_trial_passed(void); /* 初めてつながったときに呼ぶ */
 /* 保存してから、delay_ms 後に再起動する。保存できなければ再起動しない */
 int m2r_rf_save_and_reboot(const struct m2r_rf_cfg *cfg, uint32_t delay_ms);
