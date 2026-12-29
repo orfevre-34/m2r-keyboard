@@ -3,7 +3,6 @@ import {
   Bluetooth,
   Download,
   Lock,
-  LockOpen,
   Plus,
   Radio,
   RotateCcw,
@@ -350,6 +349,7 @@ export function KeymapView({
           >
             <Plus size={14} strokeWidth={1.5} />
           </button>
+          {live && <span className="km-layer-room">あと {studio.availableLayers} 枚追加可</span>}
           {layers.length > 1 && (
             <button
               type="button"
@@ -367,14 +367,11 @@ export function KeymapView({
         <div className="km-actions">
           {studio?.connected ? (
             <>
-              <span className="status-chip">
-                {studio.unlocked ? (
-                  <LockOpen size={14} strokeWidth={1.5} />
-                ) : (
-                  <Lock size={14} strokeWidth={1.5} />
-                )}
-                {studio.unlocked ? "空き " + studio.availableLayers + " 枚" : "ロック中 (Q+P)"}
-              </span>
+              {!studio.unlocked && (
+                <span className="status-chip">
+                  <Lock size={14} strokeWidth={1.5} /> ロック中 (Q+P で解除)
+                </span>
+              )}
               {!studio.unlocked && (
                 <button
                   type="button"

@@ -1193,6 +1193,12 @@ button.status-chip:hover {
   flex: 1;
 }
 .km-layers > .btn { flex-shrink: 0; }
+.km-layer-room {
+  flex-shrink: 0;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
 
 .km-layer-strip {
   display: flex;
