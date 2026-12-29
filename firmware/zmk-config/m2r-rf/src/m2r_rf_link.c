@@ -201,10 +201,18 @@ static void on_record(void *ctx, const struct rf_rec *r) {
 #if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
 #define PAIR_DURATION_US 20000000 /* この間は打鍵が届かない */
 static bool pair_resume;
+static bool pair_wanted; /* 鍵の計算中に別のドングルへ移ったら、始めない */
 
 static void pair_ready(const uint8_t *pub) {
+    uint8_t key[RF_KEY_LEN];
+
+    m2r_rf_current_key(key);
     unsigned int lock = irq_lock();
-    rf_ptx_pair(&ptx, m2r_rf_cfg.net_key, pub, rf_now(), PAIR_DURATION_US, pair_resume);
+    if (pair_wanted) {
+        pair_wanted = false;
+        rf_ptx_pair(&ptx, key, pub, rf_now(), PAIR_DURATION_US, pair_resume);
+        rf_radio_set_net(&ptx.net);
+    }
     irq_unlock(lock);
     kick();
 }
@@ -234,6 +242,7 @@ struct rf_host m2r_rf_link_host(void) {
 
 void m2r_rf_link_pair(bool resume) {
     pair_resume = resume;
+    pair_wanted = true;
     rf_pair_begin(pair_ready);
 }
 #endif
@@ -263,9 +272,29 @@ void m2r_rf_link_start(void) {
     if (ptx.state != RF_PTX_OFF) {
         return;
     }
+    uint8_t key[RF_KEY_LEN];
+
+    m2r_rf_current_key(key);
     unsigned int lock = irq_lock();
-    rf_ptx_start(&ptx, m2r_rf_cfg.net_key, rf_now());
+    rf_ptx_start(&ptx, key, rf_now());
     rf_radio_set_net(&ptx.net);
+    irq_unlock(lock);
+    kick();
+}
+
+/* 送受信の途中でもよい。前のドングルからの返信は、鍵が違うので捨てられる */
+void m2r_rf_link_switch(void) {
+    uint8_t key[RF_KEY_LEN];
+
+    m2r_rf_current_key(key);
+    unsigned int lock = irq_lock();
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+    pair_wanted = false;
+#endif
+    if (ptx.state != RF_PTX_OFF) { /* 停止中なら、次の start が新しい鍵を使う */
+        rf_ptx_switch(&ptx, key, rf_now());
+        rf_radio_set_net(&ptx.net);
+    }
     irq_unlock(lock);
     kick();
 }
@@ -279,6 +308,7 @@ void m2r_rf_link_stop(void) {
 }
 
 bool m2r_rf_link_up(void) { return ptx.up; }
+bool m2r_rf_link_idle(void) { return !ptx.up || ptx.arq.q.count == 0; }
 bool m2r_rf_link_peer(void) { return ptx.up && ptx.peer; }
 
 void m2r_rf_link_push(uint8_t type, const void *data, uint8_t len) {

@@ -403,6 +403,25 @@ void m2r_host_os_dongle_report(uint16_t epoch, uint8_t os) {
 }
 #endif
 
+#if IS_ENABLED(CONFIG_M2R_RF)
+void m2r_host_os_dongle_switch(uint8_t from, uint8_t to) {
+    static uint8_t last[RF_SLOTS]; /* 再起動で消える。その後は推定か通知が届くまで、前の番号の値を使う */
+
+    if (from == to || from >= RF_SLOTS || to >= RF_SLOTS) {
+        return;
+    }
+    k_mutex_lock(&os_mutex, K_FOREVER);
+    last[from] = dongle_os.last;
+    if (last[to]) {
+        dongle_os.last = last[to];
+    }
+    dongle_os.epoch = 0;
+    dongle_os.notified = dongle_os.guess = RF_OS_UNKNOWN;
+    k_mutex_unlock(&os_mutex);
+    k_work_schedule(&os_persist_work, M2R_DONGLE_OS_SAVE_DELAY);
+}
+#endif
+
 static int m2r_host_os_sys_init(void) {
     k_mutex_init(&os_mutex);
     k_work_init_delayable(&os_persist_work, os_persist_work_cb);

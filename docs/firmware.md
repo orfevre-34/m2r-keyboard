@@ -7,7 +7,8 @@
 | `m2r_left.uf2` | 左 |
 | `m2r_right.uf2` | 右 |
 | `settings_reset.uf2` | 左右。[左右がつながらないとき](build-guide/README.md#左右がつながらないとき)だけ使う |
-| `m2r_dongle.zip` | 2.4GHz ドングル([RF.md](../firmware/zmk-config/RF.md)) |
+| `m2r_dongle.zip` | 2.4GHz ドングル(Nordic PCA10059。[RF.md](../firmware/zmk-config/RF.md)) |
+| `m2r_dongle_mdk.uf2` | 2.4GHz ドングル(nRF52840 MDK USB Dongle。[RF.md](../firmware/zmk-config/RF.md#mdk-usb-dongleseeed-102080028)) |
 
 [最新の Release](https://github.com/orfevre-34/m2r-keyboard/releases/latest) からダウンロードできます。左右用は Bluetooth と 2.4GHz ドングルの両方に対応し、最初は Bluetooth で起動します。
 

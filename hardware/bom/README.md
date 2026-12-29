@@ -49,7 +49,7 @@
 | 部品 | 最低数 | 目安 | 購入先 | 価格(税込) | メモ |
 |---|---:|---:|---|---|---|
 | キーキャップ<br>`17mm ピッチに入るもの(16.5mm 角以下)` | 42 | 42 | お好みのもの |  | スイッチの軸に合うもの。`keycap` を印刷するなら不要 |
-| 2.4GHz ドングル<br>`Nordic nRF52840 Dongle(PCA10059)` | 1 | 1 | [マルツ](https://www.marutsu.co.jp/GoodsListNavi.jsp?q=PCA10059)<br>代替:[DigiKey](https://www.digikey.jp/en/products/detail/nordic-semiconductor-asa/NRF52840-DONGLE/9491124) | 3,846 円 / 個 | Bluetooth だけで使うなら不要。確認日はマルツ・DigiKey とも在庫切れ(納期 16 週)。[Seeed の nRF52840 MDK USB Dongle](https://www.marutsu.co.jp/GoodsListNavi.jsp?q=102080028) は購入できるが、別の基板で、**今のファームウェアとケースは対応していない** |
+| 2.4GHz ドングル<br>`Nordic nRF52840 Dongle(PCA10059)` | 1 | 1 | [マルツ](https://www.marutsu.co.jp/GoodsListNavi.jsp?q=PCA10059)<br>代替:[DigiKey](https://www.digikey.jp/en/products/detail/nordic-semiconductor-asa/NRF52840-DONGLE/9491124) | 3,846 円 / 個 | Bluetooth だけで使うなら不要。確認日はマルツ・DigiKey とも在庫切れ(納期 16 週)。[Seeed の nRF52840 MDK USB Dongle](https://www.marutsu.co.jp/GoodsListNavi.jsp?q=102080028) も使える(v0.20.0 以降)。ただし**ケースは対応していない** |
 | MagSafe リングシール<br>`UGREEN メタルリング(MagSafe 対応)` | 2 | 2 | [Amazon](https://www.amazon.co.jp/dp/B0CC8D8GKQ) | 1,259 円 / 2 枚 | ケース裏の溝に貼ると、MagSafe スタンドに付けられる。左右に 1 枚ずつ。2 枚入り 1 袋。ほかの製品なら外径 57.4mm 以下のもの |
 | 滑り止めシール<br>`GRIPLUS スティック はがきサイズ` | 1 | 1 | [Amazon](https://www.amazon.co.jp/dp/B08C9Z2K4C) | 1,320 円 / 1 枚 | **おすすめ。** ケース裏の机に当たる所に貼ると、入力中にケースがずれにくい。カット済みなので、はがして貼るだけ |
 

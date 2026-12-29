@@ -1,0 +1,18 @@
+/* makerdiary nRF52840 MDK USB Dongle(Seeed 102080028)。UF2 ブートローダーが 0xF4000 から入っている。
+ * アプリは MBR の直後(0x1000)に置く。設定は fstab-stock.dtsi の 0xCC000 に保存する */
+#include "../common.dtsi"
+
+/ {
+    aliases {
+        m2r-button = &reset_button;
+        m2r-led-link = &led0_green;
+        m2r-led-pair = &led0_blue;
+    };
+};
+
+/* ボードの既定は、起動時に UICR を書き換えてボタン(P0.18)をリセット専用にする。SWD で全消去しない限り
+ * 戻せないので、書き換えずにペアリングのボタンとして使う */
+&uicr {
+    /delete-property/ gpio-as-nreset;
+    /delete-property/ nfct-pins-as-gpios;
+};

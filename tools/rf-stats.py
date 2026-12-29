@@ -28,6 +28,27 @@ FORMAT = "<4B HHI HHI 4I 4H"
 UNIT_MS = 0.05
 
 
+def find_dongle():
+    """キーボードの右手がつながっているドングルを優先して開く。"""
+    best = None
+    for info in hid.enumerate(VID, PID):
+        if info["usage_page"] != USAGE_PAGE:
+            continue
+        dev = hid.device()
+        dev.open_path(info["path"])
+        try:
+            linked = dev.get_feature_report(5, 9)[2] & 2
+        except (OSError, IndexError):
+            linked = 0
+        if best is None or linked:
+            if best:
+                best.close()
+            best = dev
+        else:
+            dev.close()
+    return best
+
+
 def latency(n, worst, total):
     return f"平均 {total / n * UNIT_MS:5.2f}ms 最大 {worst * UNIT_MS:6.2f}ms ({n} 件)" if n else "データなし"
 
@@ -37,11 +58,9 @@ def main():
     parser.add_argument("--interval", type=float, default=5, help="読み取る間隔(秒)")
     args = parser.parse_args()
 
-    found = [d for d in hid.enumerate(VID, PID) if d["usage_page"] == USAGE_PAGE]
-    if not found:
+    dev = find_dongle()
+    if not dev:
         raise SystemExit("ドングルが見つかりません")
-    dev = hid.device()
-    dev.open_path(found[0]["path"])
     before = before16 = None
     while True:
         data = bytes(dev.get_feature_report(REPORT_ID, 1 + struct.calcsize(FORMAT)))[1:]

@@ -49,6 +49,14 @@ void rf_net_init(struct rf_net *n, const uint8_t key[RF_KEY_LEN]) {
     }
 }
 
+void rf_slot_key(const uint8_t master[RF_KEY_LEN], uint8_t slot, uint8_t key[RF_KEY_LEN]) {
+    if (slot == 0) {
+        memcpy(key, master, RF_KEY_LEN);
+    } else {
+        derive(master, "m2r-slot", slot, key);
+    }
+}
+
 static void hs_tag(const struct rf_net *n, uint8_t st, const uint8_t *f, size_t len,
                    uint8_t tag[8]) {
     uint8_t mac[16];

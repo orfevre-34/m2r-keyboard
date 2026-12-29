@@ -62,6 +62,8 @@ void rf_ptx_init(struct rf_ptx *p, uint8_t station, const struct rf_ptx_cb *cb, 
                  uint32_t seed);
 void rf_ptx_start(struct rf_ptx *p, const uint8_t net_key[RF_KEY_LEN], int64_t now);
 void rf_ptx_stop(struct rf_ptx *p);
+/* 別の鍵のドングルへ移る。いまの接続は切断として扱い、送信待ちは次のドングルへ持ち越さない */
+void rf_ptx_switch(struct rf_ptx *p, const uint8_t net_key[RF_KEY_LEN], int64_t now);
 /* 時間内に終わらなければ、resume が true のとき通常の接続へ戻る */
 void rf_ptx_pair(struct rf_ptx *p, const uint8_t net_key[RF_KEY_LEN], const uint8_t pub[RF_PUB_LEN],
                  int64_t now, int64_t duration, bool resume);

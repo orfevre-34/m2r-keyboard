@@ -30,11 +30,21 @@ BUILD_ASSERT(sizeof(DT_NODE_FULL_NAME(DT_DRV_INST(0))) <= 9,
 
 struct m2r_rf_cfg m2r_rf_cfg = {.version = CFG_VERSION};
 static bool active, probing;
+static uint8_t slot;
 
 bool m2r_rf_active(void) { return active; }
 bool m2r_rf_probing(void) { return probing; }
 
 int m2r_rf_save(void) { return settings_save_one(CFG_KEY, &m2r_rf_cfg, sizeof(m2r_rf_cfg)); }
+
+uint8_t m2r_rf_slot(void) { return slot; }
+
+void m2r_rf_use_slot(uint8_t s) {
+    slot = s;
+    m2r_rf_link_switch();
+}
+
+void m2r_rf_current_key(uint8_t key[RF_KEY_LEN]) { rf_slot_key(m2r_rf_cfg.net_key, slot, key); }
 
 static void reboot(struct k_work *work) { sys_reboot(SYS_REBOOT_WARM); }
 static K_WORK_DELAYABLE_DEFINE(reboot_work, reboot);
@@ -161,6 +171,10 @@ static int m2r_rf_init(void) {
     if (err) {
         LOG_ERR("無線モードを読めないため BLE で起動します (%d)", err);
     }
+    if (m2r_rf_cfg.slot >= RF_SLOTS) {
+        m2r_rf_cfg.slot = 0;
+    }
+    slot = m2r_rf_cfg.slot;
     if (NRF_POWER->GPREGRET2 == FALLBACK_MAGIC) {
         NRF_POWER->GPREGRET2 = 0;
         if (!err && m2r_rf_cfg.rf) {

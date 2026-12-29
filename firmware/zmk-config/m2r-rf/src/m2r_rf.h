@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <zephyr/sys/util.h>
 
 #include "rf_ptx.h"
 
@@ -12,12 +13,17 @@
 #define M2R_RF_PAIRED 0x02   /* ドングルに鍵を渡し終えた(右だけが使う) */
 #define M2R_RF_PAIR_REQ 0x04 /* 次の起動時に、ドングルと組にし直す(右だけが使う) */
 #define M2R_RF_TRIAL BIT(3) /* 切り替えた直後。1 度もつながらなければ BLE に戻る */
+/* ドングルの番号ごとの、鍵を渡し終えた印。0 番は M2R_RF_PAIRED、1〜4 番はビット 4〜7。左は右から
+ * 知らされた 1〜4 番だけを持ち、右を探すときに使う */
+#define M2R_RF_SLOTS_MASK 0xF0
+#define M2R_RF_SLOT_FLAG(slot) ((slot) ? BIT(3 + (slot)) : M2R_RF_PAIRED)
+BUILD_ASSERT(RF_SLOTS == 5);
 
 struct m2r_rf_cfg {
     uint8_t version;
     uint8_t rf; /* 1 なら次の起動から 2.4GHz */
     uint8_t flags;
-    uint8_t reserved;
+    uint8_t slot; /* 使うドングルの番号。以前は予約(常に 0) */
     uint8_t net_key[RF_KEY_LEN];
 };
 extern struct m2r_rf_cfg m2r_rf_cfg;
@@ -25,6 +31,11 @@ extern struct m2r_rf_cfg m2r_rf_cfg;
 /* この起動が 2.4GHz モードか。起動中は変わらない */
 bool m2r_rf_active(void);
 int m2r_rf_save(void);
+/* いま使っているドングルの番号。登録中や、左が右を探している間は、保存した番号と違う */
+uint8_t m2r_rf_slot(void);
+/* 番号を変えて、そのドングルにつなぎ直す。保存はしない */
+void m2r_rf_use_slot(uint8_t slot);
+void m2r_rf_current_key(uint8_t key[RF_KEY_LEN]);
 void m2r_rf_trial_passed(void); /* 初めてつながったときに呼ぶ */
 /* 保存してから、delay_ms 後に再起動する。保存できなければ再起動しない */
 int m2r_rf_save_and_reboot(const struct m2r_rf_cfg *cfg, uint32_t delay_ms);
@@ -58,6 +69,10 @@ void m2r_rf_on_overflow(void);
 void m2r_rf_link_init(uint8_t station);
 void m2r_rf_link_start(void);
 void m2r_rf_link_stop(void);
+/* m2r_rf_current_key のドングルへ移る。ペアリング中なら中止する */
+void m2r_rf_link_switch(void);
+/* 送信待ちがないか、つながっていない */
+bool m2r_rf_link_idle(void);
 bool m2r_rf_link_up(void);
 /* もう片方もドングルとつながっているか */
 bool m2r_rf_link_peer(void);

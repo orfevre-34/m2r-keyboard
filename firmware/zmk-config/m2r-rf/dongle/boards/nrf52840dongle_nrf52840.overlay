@@ -1,0 +1,10 @@
+/* Nordic nRF52840 Dongle(PCA10059)と互換品 */
+#include "../common.dtsi"
+
+/ {
+    aliases {
+        m2r-button = &button0;
+        m2r-led-link = &led0_green;
+        m2r-led-pair = &led1_blue;
+    };
+};

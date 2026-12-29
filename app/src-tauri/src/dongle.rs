@@ -59,7 +59,7 @@ pub fn parse_output(b: u8) -> Option<(bool, bool)> {
 /// 状態の読み取りに対応していないドングル。専用スレッドが終了まで動き続ける
 #[cfg(any(windows, target_os = "macos"))]
 pub fn watch(mut on_change: impl FnMut(Option<DongleState>) + Send + 'static) {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     std::thread::spawn(move || {
         let mut api = match hidapi::HidApi::new() {
@@ -72,16 +72,15 @@ pub fn watch(mut on_change: impl FnMut(Option<DongleState>) + Send + 'static) {
         let mut device: Option<hidapi::HidDevice> = None;
         let mut last = None;
         let mut retrying = false;
+        let mut searched = Instant::now();
         loop {
-            if device.is_none() {
+            // 右手がいないドングルを見ている間は、同じ PC の別のドングルへ移っていないかを探す
+            let idle = last.is_some_and(|d: DongleState| !d.right);
+            if device.is_none() || idle && searched.elapsed() >= Duration::from_secs(1) {
                 device = open(&mut api);
+                searched = Instant::now();
             }
-            let state = device.as_ref().and_then(|d| {
-                let mut buf = [0u8; 45];
-                buf[0] = REPORT_ID;
-                let n = d.get_feature_report(&mut buf).ok()?;
-                parse(&buf[..n.min(buf.len())])
-            });
+            let state = device.as_ref().and_then(read_state);
             if state.is_none() {
                 device = None;
                 // A single missed HID read isn't a disconnect. Reopen once
@@ -111,11 +110,31 @@ pub fn watch(mut on_change: impl FnMut(Option<DongleState>) + Send + 'static) {
 fn open(api: &mut hidapi::HidApi) -> Option<hidapi::HidDevice> {
     api.reset_devices().ok()?;
     api.add_devices(0x1d50, 0x615e).ok()?;
-    let path = api
-        .device_list()
-        .find(|d| d.usage_page() == 0xff52)
-        .map(|d| d.path().to_owned())?;
-    api.open_path(&path).ok()
+    let mut found = Vec::new();
+    for d in api.device_list().filter(|d| d.usage_page() == 0xff52) {
+        if let Ok(device) = api.open_path(d.path()) {
+            found.push(device);
+        }
+    }
+    // 1 台なら状態を読まない。複数なら、キーボードが使っているドングルを選ぶ
+    if found.len() > 1 {
+        found.sort_by_cached_key(|d| std::cmp::Reverse(priority(read_state(d))));
+    }
+    found.into_iter().next()
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn read_state(d: &hidapi::HidDevice) -> Option<DongleState> {
+    let mut buf = [0u8; 45];
+    buf[0] = REPORT_ID;
+    let n = d.get_feature_report(&mut buf).ok()?;
+    parse(&buf[..n.min(buf.len())])
+}
+
+/// 大きいほど優先する。接続先を決めるのは右手なので、右手がいるものを先にする
+#[cfg(any(windows, target_os = "macos", test))]
+fn priority(d: Option<DongleState>) -> u8 {
+    d.map_or(0, |d| 1 + (d.paired as u8) + 2 * (d.left as u8) + 4 * (d.right as u8))
 }
 
 /// 左右のファームウェアの更新 (ota.rs) 用に、別のハンドルで開く
@@ -211,6 +230,15 @@ mod tests {
         assert_eq!(parts.len(), 2);
         assert_eq!(&parts[1][..8], &[6, 28, 1, 1, 23, 0, 134, 9]);
         assert!(reports(1, 2, &[0; 65]).is_err());
+    }
+
+    #[test]
+    fn prefers_the_dongle_in_use() {
+        let p = |flags| priority(parse(&[5, 1, flags, 0, 0, 0, 0, 0, 0]));
+        assert!(p(0b110) > p(0b101)); // 右手がいるもの > 左手だけのもの
+        assert!(p(0b101) > p(0b100)); // 左手だけのもの > 待機中
+        assert!(p(0b100) > p(0b1000)); // 登録済み > 未登録
+        assert!(p(0b1000) > priority(None)); // 状態を読めない古いドングルは最後
     }
 
     #[test]

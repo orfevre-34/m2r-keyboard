@@ -308,12 +308,18 @@ static int go_rf(bool new_pair) {
         if (err) {
             return err;
         }
+        /* 鍵が変わるので、ほかのドングルの登録も消える */
         next_cfg.flags = M2R_RF_HAVE_KEY | M2R_RF_PAIR_REQ | M2R_RF_TRIAL;
+        next_cfg.slot = 0;
     }
     memcpy(k, next_cfg.net_key, sizeof(k));
 
     left_accepted = false;
-    const uint32_t step[3][2] = {{k[0], k[1]}, {k[2], k[3]}, {m2r_rf_key_check(k), 0}};
+    const uint32_t step[3][2] = {
+        {k[0], k[1]},
+        {k[2], k[3]},
+        {m2r_rf_key_check(k), M2R_RF_SLOT_INFO(next_cfg.flags, next_cfg.slot)},
+    };
     for (int i = 0; i < 3; i++) {
         struct zmk_behavior_binding b = {
             .behavior_dev = DEVICE_DT_NAME(DT_INST(0, m2r_behavior_rf)),
@@ -331,6 +337,76 @@ static int go_rf(bool new_pair) {
     switch_deadline = k_uptime_get() + 8000;
     k_work_schedule(&wait_left_work, K_MSEC(50));
     return 0;
+}
+
+/* ---------- ドングルの選択 ----------
+ * 2.4GHz の間は BT_SEL n で n 番のドングルへ移る。再起動はしない。登録していない番号なら、その番号で
+ * ペアリングを始め、20 秒で相手が見つからなければ元のドングルへ戻る */
+
+extern void m2r_host_os_dongle_switch(uint8_t from, uint8_t to);
+
+static uint8_t slot_target;
+static int64_t slot_deadline;
+
+static void use_slot(uint8_t slot) {
+    m2r_host_os_dongle_switch(m2r_rf_slot(), slot);
+    m2r_rf_use_slot(slot);
+}
+
+static void pair_over(struct k_work *work) {
+    if (!(m2r_rf_cfg.flags & M2R_RF_SLOT_FLAG(m2r_rf_slot()))) {
+        use_slot(m2r_rf_cfg.slot);
+    }
+}
+static K_WORK_DELAYABLE_DEFINE(pair_over_work, pair_over);
+
+static void move_slot(struct k_work *work) {
+    /* キーの解放と左への指示を、いまのドングルが受け取るまで待つ */
+    if (!m2r_rf_link_idle() && k_uptime_get() < slot_deadline) {
+        k_work_schedule(k_work_delayable_from_work(work), K_MSEC(5));
+        return;
+    }
+    use_slot(slot_target);
+    if (m2r_rf_cfg.flags & M2R_RF_SLOT_FLAG(slot_target)) {
+        m2r_rf_cfg.slot = slot_target;
+        m2r_rf_save();
+    } else {
+        m2r_rf_link_pair(true);
+        k_work_reschedule(&pair_over_work, K_SECONDS(21));
+    }
+}
+static K_WORK_DELAYABLE_DEFINE(move_slot_work, move_slot);
+
+static int select_slot(uint8_t slot) {
+    if (slot >= RF_SLOTS) {
+        return -EINVAL;
+    }
+    if (k_work_delayable_is_pending(&move_slot_work)) {
+        return -EBUSY;
+    }
+    if (slot == m2r_rf_slot()) {
+        return 0;
+    }
+    k_work_cancel_delayable(&pair_over_work);
+    slot_target = slot;
+    zmk_endpoint_clear_reports();
+    if (left_linked) {
+        struct m2r_rf_cmd c = {
+            .param1 = M2R_RF_SLOT_INFO(m2r_rf_cfg.flags | M2R_RF_SLOT_FLAG(slot), slot),
+            .position = M2R_RF_STEP_SLOT,
+            .state = 1,
+        };
+        strncpy(c.behavior, DEVICE_DT_NAME(DT_INST(0, m2r_behavior_rf)), sizeof(c.behavior) - 1);
+        m2r_rf_link_push(RF_REC_CMD, &c, sizeof(c));
+    }
+    slot_deadline = k_uptime_get() + 200;
+    k_work_schedule(&move_slot_work, K_MSEC(5));
+    return 0;
+}
+
+/* behavior_bt.c の BT_SEL が呼ぶ(CMakeLists.txt で差し替える) */
+int m2r_bt_select(uint8_t index) {
+    return m2r_rf_active() ? select_slot(index) : zmk_ble_prof_select(index);
 }
 
 int m2r_rf_on_behavior(uint32_t param1, uint32_t param2, uint32_t position) {
@@ -430,7 +506,10 @@ void m2r_rf_on_event(const struct m2r_rf_event *ev) {
         on_record(&ev->rec);
         break;
     case M2R_RF_EV_PAIRED:
-        m2r_rf_cfg.flags = (m2r_rf_cfg.flags | M2R_RF_PAIRED) & ~M2R_RF_PAIR_REQ;
+        k_work_cancel_delayable(&pair_over_work);
+        m2r_rf_cfg.slot = m2r_rf_slot();
+        m2r_rf_cfg.flags |= M2R_RF_SLOT_FLAG(m2r_rf_cfg.slot);
+        m2r_rf_cfg.flags &= ~M2R_RF_PAIR_REQ;
         m2r_rf_save();
         break;
     }

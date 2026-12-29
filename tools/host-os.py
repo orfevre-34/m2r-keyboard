@@ -76,6 +76,27 @@ def show_right(dev):
           f"ドングルの推定 {OS.get(guess, guess)}、最後の判定 {OS.get(last, last) if last else 'なし'}")
 
 
+def find_dongle():
+    """キーボードの右手がつながっているドングルを優先して開く。"""
+    best = None
+    for info in hid.enumerate(VID, PID):
+        if info["usage_page"] != USAGE_PAGE:
+            continue
+        dev = hid.device()
+        dev.open_path(info["path"])
+        try:
+            linked = dev.get_feature_report(5, 9)[2] & 2
+        except (OSError, IndexError):
+            linked = 0
+        if best is None or linked:
+            if best:
+                best.close()
+            best = dev
+        else:
+            dev.close()
+    return best
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--watch", action="store_true", help="変化を監視して表示し続ける(挿し直しやスリープ復帰の確認用)")
@@ -86,11 +107,9 @@ def main():
     while True:
         try:
             if dev is None:
-                found = [d for d in hid.enumerate(VID, PID) if d["usage_page"] == USAGE_PAGE]
-                if not found:
+                dev = find_dongle()
+                if not dev:
                     raise OSError("ドングルが見つかりません")
-                dev = hid.device()
-                dev.open_path(found[0]["path"])
             state = read_host(dev)
         except (OSError, SystemExit) as e:
             if not args.watch:

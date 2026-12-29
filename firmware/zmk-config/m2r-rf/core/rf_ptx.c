@@ -60,6 +60,13 @@ void rf_ptx_start(struct rf_ptx *p, const uint8_t net_key[RF_KEY_LEN], int64_t n
 
 void rf_ptx_stop(struct rf_ptx *p) { p->state = RF_PTX_OFF; }
 
+void rf_ptx_switch(struct rf_ptx *p, const uint8_t net_key[RF_KEY_LEN], int64_t now) {
+    link_down(p);
+    p->alt = UINT8_MAX;
+    p->fail_since = 0;
+    rf_ptx_start(p, net_key, now);
+}
+
 void rf_ptx_pair(struct rf_ptx *p, const uint8_t net_key[RF_KEY_LEN], const uint8_t pub[RF_PUB_LEN],
                  int64_t now, int64_t duration, bool resume) {
     link_down(p);

@@ -68,3 +68,5 @@ int m2r_host_os_handle_write(const uint8_t *data, size_t len);
 
 /* ドングルが送ってきた、USB の列挙の番号と OS の推定 (0=不明) を反映する (m2r_rf_right.c が呼ぶ) */
 void m2r_host_os_dongle_report(uint16_t epoch, uint8_t os);
+/* 使うドングルを変えた。前のドングルの PC の通知と推定を捨て、移った先で最後に使った OS に戻す */
+void m2r_host_os_dongle_switch(uint8_t from, uint8_t to);

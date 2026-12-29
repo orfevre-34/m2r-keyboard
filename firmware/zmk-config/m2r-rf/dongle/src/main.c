@@ -540,9 +540,9 @@ static bool pump(void) {
 
 /* ---------- ペアリング ---------- */
 
-static const struct gpio_dt_spec button = GPIO_DT_SPEC_GET(DT_ALIAS(sw0), gpios);
-static const struct gpio_dt_spec led_link = GPIO_DT_SPEC_GET(DT_NODELABEL(led0_green), gpios);
-static const struct gpio_dt_spec led_pair = GPIO_DT_SPEC_GET(DT_NODELABEL(led1_blue), gpios);
+static const struct gpio_dt_spec button = GPIO_DT_SPEC_GET(DT_ALIAS(m2r_button), gpios);
+static const struct gpio_dt_spec led_link = GPIO_DT_SPEC_GET(DT_ALIAS(m2r_led_link), gpios);
+static const struct gpio_dt_spec led_pair = GPIO_DT_SPEC_GET(DT_ALIAS(m2r_led_pair), gpios);
 
 #define KEY_NAME "m2r_rf/net"
 static uint8_t new_key[RF_KEY_LEN];

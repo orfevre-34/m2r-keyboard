@@ -14,7 +14,8 @@
 
 .PARAMETER Rf
   2.4GHz(USB ドングル)と BLE を切り替えられる版をビルドする。既定の左右はビルドしない。
-  出力: m2r_rf_left.uf2, m2r_rf_right.uf2, m2r_dongle.hex, m2r_dongle.zip(Nordic DFU 用)。
+  出力: m2r_rf_left.uf2, m2r_rf_right.uf2, m2r_dongle.hex, m2r_dongle.zip(PCA10059 の Nordic DFU 用)、
+  m2r_dongle_mdk.uf2(makerdiary nRF52840 MDK USB Dongle 用)。
   zip の作成には uv が要る。書き込みの手順は RF.md を参照。
 
 .PARAMETER Console
@@ -116,12 +117,14 @@ cp /ws/build/$side/zephyr/zmk.uf2 /out/$outName
     Invoke-InContainer -Script $build -LogFile (Join-Path $outDir "build_$side.log")
 }
 
-# 3. ドングル(PCA10059 と互換品。書き込み済みの Nordic ブートローダーを残す)
+# 3. ドングル(PCA10059 と MDK USB Dongle。どちらも書き込み済みのブートローダーを残す)
 if ($Rf) {
     $build = @'
 west zephyr-export > /dev/null
 west build -p always -s /ws/m2r-rf/dongle -d /ws/build/dongle -b nrf52840dongle/nrf52840
 cp /ws/build/dongle/zephyr/zephyr.hex /out/m2r_dongle.hex
+west build -p always -s /ws/m2r-rf/dongle -d /ws/build/dongle_mdk -b nrf52840_mdk_usb_dongle/nrf52840
+cp /ws/build/dongle_mdk/zephyr/zephyr.uf2 /out/m2r_dongle_mdk.uf2
 '@
     Invoke-InContainer -Script $build -LogFile (Join-Path $outDir 'build_dongle.log')
 

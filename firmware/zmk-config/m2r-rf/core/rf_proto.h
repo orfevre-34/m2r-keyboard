@@ -87,6 +87,13 @@ bool rf_random(uint8_t *out, size_t len);
 
 void rf_net_init(struct rf_net *n, const uint8_t key[RF_KEY_LEN]);
 
+/* ドングルを何台まで登録できるか。BT_SEL 0〜4 で選ぶ */
+#define RF_SLOTS 5
+/* 左右が持つ 1 つの鍵から、ドングルごとの鍵を作る。1〜4 番のドングルは、ほかの番号の
+ * 鍵を計算できない。0 番は元の鍵のままにして 1 台だけの頃のペアリングを引き継ぐので、0 番のドングルだけは
+ * 計算できる */
+void rf_slot_key(const uint8_t master[RF_KEY_LEN], uint8_t slot, uint8_t key[RF_KEY_LEN]);
+
 size_t rf_make_hello(const struct rf_net *n, uint8_t st, const uint8_t r[8], uint8_t *f);
 bool rf_check_hello(const struct rf_net *n, uint8_t st, const uint8_t *f, uint8_t r[8]);
 size_t rf_make_welcome(const struct rf_net *n, uint8_t st, const uint8_t r[8], const uint8_t d[8],

@@ -97,6 +97,9 @@ jobs:
             -d /tmp/zmk-build -b nrf52840dongle/nrf52840
           mkdir -p "$GITHUB_WORKSPACE/out"
           cp /tmp/zmk-build/zephyr/zephyr.hex "$GITHUB_WORKSPACE/out/m2r_dongle.hex"
+          west build -p always -s "$GITHUB_WORKSPACE/firmware/zmk-config/m2r-rf/dongle" \
+            -d /tmp/zmk-build-mdk -b nrf52840_mdk_usb_dongle/nrf52840
+          cp /tmp/zmk-build-mdk/zephyr/zephyr.uf2 "$GITHUB_WORKSPACE/out/m2r_dongle_mdk.uf2"
 
       - name: Setup uv
         if: ${{ !matrix.shield }}

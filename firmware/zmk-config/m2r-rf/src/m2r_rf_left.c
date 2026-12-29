@@ -147,8 +147,62 @@ void m2r_rf_on_overflow(void) { send_state(); }
 static int64_t last_seen, last_touch = -TOUCH_MS;
 static uint64_t held_keys;
 
+/* 右が別のドングルへ移ったのに指示を受け取れなかったときは、登録済みのドングルを順に試す。
+ * ドングルが 1 台なら何もしない */
+#define SLOT_LOST_MS 1500
+#define SLOT_TRY_MS 300   /* つながらない番号に留まる時間 */
+#define SLOT_PEER_MS 1000 /* つながったドングルに右が来るのを待つ時間 */
+
+static void next_slot(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(slot_work, next_slot);
+static int64_t slot_since;
+
 static bool right_found(void) {
     return m2r_rf_active() ? m2r_rf_link_peer() : zmk_split_bt_peripheral_is_connected();
+}
+
+static bool slot_known(uint8_t slot) {
+    return slot == 0 || (m2r_rf_cfg.flags & M2R_RF_SLOT_FLAG(slot));
+}
+
+static void next_slot(struct k_work *work) {
+    int64_t now = k_uptime_get();
+    uint8_t slot = m2r_rf_slot();
+
+    if (m2r_rf_rebooting()) {
+        return;
+    }
+    k_work_schedule(&slot_work, K_MSEC(100));
+    if (right_found()) {
+        slot_since = now;
+        if (m2r_rf_cfg.slot != slot) {
+            m2r_rf_cfg.slot = slot;
+            m2r_rf_save();
+        }
+        return;
+    }
+    if (!(m2r_rf_cfg.flags & M2R_RF_SLOTS_MASK) || now - last_touch > TOUCH_MS ||
+        now - last_seen < SLOT_LOST_MS ||
+        now - slot_since < (m2r_rf_link_up() ? SLOT_PEER_MS : SLOT_TRY_MS)) {
+        return;
+    }
+    do {
+        slot = (slot + 1) % RF_SLOTS;
+    } while (!slot_known(slot));
+    slot_since = now;
+    m2r_rf_use_slot(slot);
+}
+
+static void set_slot(uint32_t info) {
+    uint8_t slot = info & 7;
+
+    if (slot >= RF_SLOTS) {
+        return;
+    }
+    m2r_rf_cfg.flags = (m2r_rf_cfg.flags & ~M2R_RF_SLOTS_MASK) | (info & M2R_RF_SLOTS_MASK);
+    m2r_rf_save(); /* 番号は、右が見つかってから保存する */
+    slot_since = last_seen = k_uptime_get();
+    m2r_rf_use_slot(slot);
 }
 
 static void follow(struct k_work *work) {
@@ -185,6 +239,9 @@ static K_WORK_DELAYABLE_DEFINE(follow_work, follow);
 
 static int follow_init(void) {
     k_work_schedule(&follow_work, K_SECONDS(1));
+    if (m2r_rf_active()) {
+        k_work_schedule(&slot_work, K_SECONDS(1));
+    }
     return 0;
 }
 SYS_INIT(follow_init, APPLICATION, 99);
@@ -218,7 +275,11 @@ int m2r_rf_on_behavior(uint32_t param1, uint32_t param2, uint32_t step) {
     static uint8_t have;
 
     if (m2r_rf_active()) {
-        return -EBUSY;
+        if (step != M2R_RF_STEP_SLOT) {
+            return -EBUSY;
+        }
+        set_slot(param1);
+        return 0;
     }
     if (step == M2R_RF_STEP_KEY0 || step == M2R_RF_STEP_KEY1) {
         int i = step == M2R_RF_STEP_KEY0 ? 0 : 2;
@@ -235,7 +296,8 @@ int m2r_rf_on_behavior(uint32_t param1, uint32_t param2, uint32_t step) {
     struct m2r_rf_cfg c = m2r_rf_cfg;
 
     c.rf = 1;
-    c.flags = M2R_RF_HAVE_KEY | M2R_RF_TRIAL;
+    c.flags = M2R_RF_HAVE_KEY | M2R_RF_TRIAL | (param2 & M2R_RF_SLOTS_MASK);
+    c.slot = (param2 & 7) < RF_SLOTS ? param2 & 7 : 0;
     memcpy(c.net_key, part, sizeof(c.net_key));
     memset(part, 0, sizeof(part));
     have = 0;

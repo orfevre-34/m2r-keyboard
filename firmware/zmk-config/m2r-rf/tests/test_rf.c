@@ -1166,6 +1166,51 @@ static void test_pairing(double loss) {
            (S.now - 4000000 - t0) / 1000.0, loss * 100);
 }
 
+/* ---------- 複数のドングル ---------- */
+
+static void switch_all(const uint8_t key[16]) {
+    for (int st = RF_LEFT; st <= RF_RIGHT; st++) {
+        while (S.n[st].ph != IDLE) {
+            run(STEP);
+        }
+        rf_ptx_switch(&S.n[st].p, key, S.now);
+    }
+}
+
+static void test_slots(double loss) {
+    uint8_t keys[RF_SLOTS][16];
+
+    for (uint8_t i = 0; i < RF_SLOTS; i++) {
+        rf_slot_key(NET, i, keys[i]);
+        for (uint8_t j = 0; j < i; j++) {
+            CHECK(memcmp(keys[i], keys[j], 16), "番号ごとに鍵が違う %d %d", i, j);
+        }
+    }
+    CHECK(!memcmp(keys[0], NET, 16), "0 番は元の鍵(1 台だけの頃のドングルがそのまま使える)");
+
+    sim_init(loss);
+    dongle_boot(true);
+    run(1000000);
+    CHECK(S.n[1].p.up && S.n[2].p.up, "0 番とつながる");
+
+    /* 左のキーを押したまま 2 番へ移る。模擬のドングルは 1 台なので、鍵を替えて 2 番に見立てる */
+    key(3, true);
+    run(200000);
+    switch_all(keys[2]);
+    CHECK(!S.n[1].p.up && !S.n[2].p.up, "移るときは切断として扱う");
+    int before = S.right_down_n;
+    run(1000000);
+    CHECK(!S.n[1].p.up && !S.n[2].p.up, "0 番のドングルとはつながらない");
+    CHECK(S.right_down_n == before + 1, "前の PC では押したままのキーをすべて離す");
+    rf_prx_set_net(&S.d, keys[2]);
+    run(1500000);
+    CHECK(S.n[1].p.up && S.n[2].p.up, "2 番とつながる");
+    CHECK(!memcmp(S.right_view, S.left_phys, 6), "押しているキーを送り直す");
+    key(3, false);
+    run(300000);
+    CHECK(!memcmp(S.pc, (uint8_t[8]){0}, 8), "離した状態が PC に届く");
+}
+
 /* ---------- 外部の干渉で、チャネルごとに損失が違う ---------- */
 
 
@@ -1521,6 +1566,8 @@ int main(void) {
     RUN(test_peer(0.1));
     RUN(test_pairing(0));
     RUN(test_pairing(0.2));
+    RUN(test_slots(0));
+    RUN(test_slots(0.1));
     RUN(test_bad_channels());
     RUN(test_hop_clean());
     RUN(test_update(RF_RIGHT, 317184, 0, 2000, false));

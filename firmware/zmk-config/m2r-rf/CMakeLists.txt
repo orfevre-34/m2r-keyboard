@@ -17,6 +17,10 @@ if(CONFIG_M2R_RF)
     # Select our Studio transport only for RPC, never for keyboard HID.
     set_property(SOURCE "${APPLICATION_SOURCE_DIR}/src/studio/rpc.c" TARGET_DIRECTORY app
                  APPEND PROPERTY COMPILE_DEFINITIONS zmk_endpoint_get_selected=m2r_rpc_endpoint)
+    # 2.4GHz の間は BT_SEL でドングルを選ぶ。Console からの BT プロファイルの操作は変えないので、
+    # 関数全体ではなくビヘイビアからの呼び出しだけを差し替える
+    set_property(SOURCE "${APPLICATION_SOURCE_DIR}/src/behaviors/behavior_bt.c" TARGET_DIRECTORY app
+                 APPEND PROPERTY COMPILE_DEFINITIONS zmk_ble_prof_select=m2r_bt_select)
     list(APPEND wraps
       zmk_hog_send_keyboard_report zmk_hog_send_consumer_report zmk_hog_send_mouse_report
       zmk_ble_active_profile_is_connected zmk_ble_clear_bonds zmk_ble_clear_all_bonds
