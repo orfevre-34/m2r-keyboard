@@ -132,6 +132,11 @@ export function KeymapView({
 
   const safeIdx = Math.min(activeLayer, Math.max(0, layers.length - 1));
   const layer = layers[safeIdx];
+  const strip = useRef<HTMLDivElement>(null);
+  // 追加・移動したレイヤーのタブがスクロールで隠れたままにならないようにする
+  useEffect(() => {
+    strip.current?.children[safeIdx]?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [safeIdx, layers.length]);
   const keyMeta = M2R_KEYS[selectedKey] ?? M2R_KEYS[0];
   const currentBinding = layer?.bindings[selectedKey] ?? "&trans";
 
@@ -286,53 +291,55 @@ export function KeymapView({
       </dialog>
       {/* 1 行固定ツールバー: 左に横スクロール可能なレイヤー切替、右に Studio / 保存アクション */}
       <div className="km-toolbar">
-        <div className="km-layer-strip" role="tablist" aria-label="レイヤー一覧">
-          {layers.map((l, idx) => (
-            <button
-              key={l.studioId ?? l.id}
-              draggable={movable && idx > 0}
-              title={idx === 0 ? "先頭固定" : live ? "ドラッグまたは右クリックで移動（右側を優先）" : "本体に接続すると移動できます"}
-              onContextMenu={e => {
-                if (!movable || !idx) return;
-                e.preventDefault();
-                setActiveLayer(idx);
-                menu.current?.showModal();
-              }}
-              onKeyDown={e => {
-                if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        <div className="km-layers">
+          <div ref={strip} className="km-layer-strip" role="tablist" aria-label="レイヤー一覧">
+            {layers.map((l, idx) => (
+              <button
+                key={l.studioId ?? l.id}
+                draggable={movable && idx > 0}
+                title={idx === 0 ? "先頭固定" : live ? "ドラッグまたは右クリックで移動（右側を優先）" : "本体に接続すると移動できます"}
+                onContextMenu={e => {
+                  if (!movable || !idx) return;
                   e.preventDefault();
-                  void move(idx, idx + (e.key === "ArrowRight" ? 1 : -1));
-                }
-              }}
-              onDragStart={e => {
-                setDrag(idx);
-                e.dataTransfer.effectAllowed = "move";
-                e.dataTransfer.setData("text/plain", String(idx));
-              }}
-              onDragOver={e => {
-                if (!idx || drag === null) return;
-                e.preventDefault();
-                setOver(idx);
-                e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
-              }}
-              onDrop={e => {
-                e.preventDefault();
-                if (drag !== null) void move(drag, idx);
-                setDrag(null);
-                setOver(null);
-              }}
-              onDragEnd={() => { setDrag(null); setOver(null); }}
-              data-drop={over === idx && drag !== null && drag !== idx ? (drag < idx ? "right" : "left") : undefined}
-              type="button"
-              role="tab"
-              aria-selected={idx === safeIdx}
-              className={`tab-btn${idx === safeIdx ? " active" : ""}`}
-              onClick={() => setActiveLayer(idx)}
-            >
-              <span className="tab-idx">{idx}</span>
-              <span>{l.displayName}</span>
-            </button>
-          ))}
+                  setActiveLayer(idx);
+                  menu.current?.showModal();
+                }}
+                onKeyDown={e => {
+                  if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+                    e.preventDefault();
+                    void move(idx, idx + (e.key === "ArrowRight" ? 1 : -1));
+                  }
+                }}
+                onDragStart={e => {
+                  setDrag(idx);
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", String(idx));
+                }}
+                onDragOver={e => {
+                  if (!idx || drag === null) return;
+                  e.preventDefault();
+                  setOver(idx);
+                  e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
+                }}
+                onDrop={e => {
+                  e.preventDefault();
+                  if (drag !== null) void move(drag, idx);
+                  setDrag(null);
+                  setOver(null);
+                }}
+                onDragEnd={() => { setDrag(null); setOver(null); }}
+                data-drop={over === idx && drag !== null && drag !== idx ? (drag < idx ? "right" : "left") : undefined}
+                type="button"
+                role="tab"
+                aria-selected={idx === safeIdx}
+                className={`tab-btn${idx === safeIdx ? " active" : ""}`}
+                onClick={() => setActiveLayer(idx)}
+              >
+                <span className="tab-idx">{idx}</span>
+                <span>{l.displayName}</span>
+              </button>
+            ))}
+          </div>
           <button
             type="button"
             className="btn btn-sm btn-ghost btn-icon"

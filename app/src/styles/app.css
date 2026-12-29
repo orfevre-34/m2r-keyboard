@@ -1184,13 +1184,23 @@ button.status-chip:hover {
 .km-layer-strip [data-drop=left] { box-shadow: inset 3px 0 currentColor; }
 .km-layer-strip [data-drop=right] { box-shadow: inset -3px 0 currentColor; }
 
+/* 追加・削除ボタンはスクロール領域の外に置き、常に見えるようにする */
+.km-layers {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.km-layers > .btn { flex-shrink: 0; }
+
 .km-layer-strip {
   display: flex;
   align-items: center;
   gap: 2px;
   overflow-x: auto;
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
   scrollbar-width: none;
 }
 
