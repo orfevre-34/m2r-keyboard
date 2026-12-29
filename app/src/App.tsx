@@ -69,6 +69,8 @@ import { LedView } from "./views/LedView";
 import { WidgetView } from "./views/WidgetView";
 import { SettingsView } from "./views/SettingsView";
 import { HoldTiming } from "./components/HoldTiming";
+import { parseAnsiLine, type AnsiStyle } from "./ansi";
+import type { BuildLogLine } from "./components/BuildLog";
 import { FirmwareView } from "./views/FirmwareView";
 import { useWirelessUpdate } from "./components/WirelessUpdate";
 
@@ -225,7 +227,10 @@ export function App() {
 
   const [drives, setDrives] = useState<Uf2DriveInfo[]>([]);
   const [artifacts, setArtifacts] = useState<Uf2Artifact[]>([]);
-  const [buildLogs, setBuildLogs] = useState<{ line: string; isError: boolean }[]>([]);
+  const [buildLogs, setBuildLogs] = useState<BuildLogLine[]>([]);
+  const buildLogId = useRef(0);
+  // 行をまたぐ色は、標準出力とエラー出力で別々に続ける
+  const buildLogStyle = useRef<{ out: AnsiStyle; err: AnsiStyle }>({ out: {}, err: {} });
   const [building, setBuilding] = useState(false);
   const [flashing, setFlashing] = useState(false);
   const wirelessUpdate = useWirelessUpdate();
@@ -317,7 +322,12 @@ export function App() {
     });
 
     const unlistenBuild = listen<BuildLogEvent>("build-log", (ev) => {
-      setBuildLogs((prev) => [...prev.slice(-250), { line: ev.payload.line, isError: ev.payload.isError }]);
+      const { line, isError } = ev.payload;
+      const stream = isError ? "err" : "out";
+      const { spans, end } = parseAnsiLine(line, buildLogStyle.current[stream]);
+      buildLogStyle.current[stream] = end;
+      const entry = { id: buildLogId.current++, isError, spans };
+      setBuildLogs((prev) => [...prev.slice(-250), entry]);
       if (ev.payload.finished) {
         setBuilding(false);
         refreshDrivesAndArtifacts();
@@ -1148,6 +1158,7 @@ export function App() {
       await handleSaveConfig();
     }
     setBuildLogs([]);
+    buildLogStyle.current = { out: {}, err: {} };
     setBuilding(true);
     try {
       await invoke("build_firmware", { shields });

@@ -7,6 +7,7 @@ import {
   Save,
   Usb,
 } from "lucide-react";
+import { BuildLog, type BuildLogLine } from "../components/BuildLog";
 import { FirmwareIcon } from "../components/Icons";
 import { WirelessUpdate, type WirelessUpdateState } from "../components/WirelessUpdate";
 import type { AppSettings, KeyboardStatus, Uf2Artifact, Uf2DriveInfo } from "../types";
@@ -20,7 +21,7 @@ interface FirmwareViewProps {
   dirty: boolean;
   drives: Uf2DriveInfo[];
   artifacts: Uf2Artifact[];
-  buildLogs: { line: string; isError: boolean }[];
+  buildLogs: BuildLogLine[];
   building: boolean;
   flashing: boolean;
   onToggleStudio: (v: boolean) => void;
@@ -272,13 +273,7 @@ export function FirmwareView({
           <span className="row-title">ビルドログ</span>
           {building && <span className="row-desc">ビルド中</span>}
         </div>
-        <div className="log-box" role="log" aria-live="polite">
-          {buildLogs.map((l, i) => (
-            <div key={i} style={{ color: l.isError ? "#fca5a5" : undefined }}>
-              {l.line}
-            </div>
-          ))}
-        </div>
+        <BuildLog lines={buildLogs} />
       </div>}
 
       {/* ネイティブ <dialog> による書き込み確認モーダル */}

@@ -2083,6 +2083,10 @@ button.status-chip:hover {
   word-break: break-all;
 }
 
+.log-error {
+  color: #fca5a5;
+}
+
 /* ---------- トースト ---------- */
 
 .toast {

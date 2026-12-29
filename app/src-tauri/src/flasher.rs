@@ -173,6 +173,22 @@ fn find_docker_binary() -> String {
     "docker".to_string()
 }
 
+/// ビルドの間、ターミナルの窓を開かない
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// ログを 1 行読む。UTF-8 でない文字があっても、そこで読み取りを止めない
+async fn next_log_line<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R) -> Option<String> {
+    let mut buf = Vec::new();
+    match reader.read_until(b'\n', &mut buf).await {
+        Ok(n) if n > 0 => {
+            let line = String::from_utf8_lossy(&buf);
+            Some(line.trim_end_matches(['\r', '\n']).to_string())
+        }
+        _ => None,
+    }
+}
+
 /// Docker ビルドを非同期実行し、ログをリアルタイムに UI へ配信する
 pub async fn run_build(
     app: AppHandle,
@@ -209,8 +225,9 @@ pub async fn run_build(
             .map(|s| format!("'{s}'"))
             .collect::<Vec<_>>()
             .join(",");
+        // 画面のない pwsh は既定の文字コードが UTF-8 とは限らないので、日本語のメッセージのために指定する
         let ps_cmd = format!(
-            "& '{}' -Console -ConfigRoot '{}' -RfModule '{}' -Shields @({})",
+            "[Console]::OutputEncoding = [Text.Encoding]::UTF8; & '{}' -Console -ConfigRoot '{}' -RfModule '{}' -Shields @({})",
             quote(rf_dir.join("build.ps1")),
             quote(config_root.clone()),
             quote(rf_dir.join("m2r-rf")),
@@ -231,6 +248,7 @@ pub async fn run_build(
             .args(["-NoProfile", "-Command", &ps_cmd])
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| format!("pwsh の起動に失敗しました: {e}"))?
     };
@@ -337,8 +355,8 @@ ls -lh "$OUT_DIR"/*.uf2
     let app_out = app.clone();
     let t_out = tokio::spawn(async move {
         if let Some(out) = stdout {
-            let mut lines = BufReader::new(out).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
+            let mut reader = BufReader::new(out);
+            while let Some(line) = next_log_line(&mut reader).await {
                 let _ = app_out.emit(
                     "build-log",
                     BuildLogEvent {
@@ -355,8 +373,8 @@ ls -lh "$OUT_DIR"/*.uf2
     let app_err = app.clone();
     let t_err = tokio::spawn(async move {
         if let Some(err) = stderr {
-            let mut lines = BufReader::new(err).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
+            let mut reader = BufReader::new(err);
+            while let Some(line) = next_log_line(&mut reader).await {
                 let _ = app_err.emit(
                     "build-log",
                     BuildLogEvent {
@@ -396,5 +414,20 @@ ls -lh "$OUT_DIR"/*.uf2
         Ok(())
     } else {
         Err("ビルドに失敗しました。ログを確認してください。".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_lines_survive_invalid_utf8() {
+        let mut reader = &b"a\r\n\r\n\x83\x8d\x83O\nend"[..];
+        assert_eq!(tauri::async_runtime::block_on(next_log_line(&mut reader)).as_deref(), Some("a"));
+        assert_eq!(tauri::async_runtime::block_on(next_log_line(&mut reader)).as_deref(), Some(""));
+        assert!(tauri::async_runtime::block_on(next_log_line(&mut reader)).unwrap().contains('O'));
+        assert_eq!(tauri::async_runtime::block_on(next_log_line(&mut reader)).as_deref(), Some("end"));
+        assert_eq!(tauri::async_runtime::block_on(next_log_line(&mut reader)), None);
     }
 }
