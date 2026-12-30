@@ -9,7 +9,8 @@
 | [`pcb-outline/`](pcb-outline) | メイン基板の外形・取り付け穴・キー位置(DXF / SVG) |
 | [`case/`](case) | 3D プリントする部品(STL / STEP)と印刷条件 |
 | [`bom/`](bom) | 部品表(正本は `bom.csv`) |
-| [`dongle-case/`](dongle-case) | 2.4GHz ドングルのケース |
+| [`dongle-case/`](dongle-case) | 2.4GHz ドングル(PCA10059)のケース |
+| [`dongle-case-mdk/`](dongle-case-mdk) | 2.4GHz ドングル(nRF52840 MDK USB Dongle)のケース |
 
 ## 公開していないもの
 

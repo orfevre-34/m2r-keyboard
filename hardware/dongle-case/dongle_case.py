@@ -104,11 +104,12 @@ def ridge(x0, x1, side, grow=0.0):
     return extrude(make_face(wire), x1 - x0 + 2 * grow, dir=(1, 0, 0))
 
 
-def logo(z0, z1):
-    """ロゴの m。丸が SW1 の真上に来るように置く。USB を左にしたとき正立する。"""
+def logo(z0, z1, at=SW1, flip=False):
+    """ロゴの m。丸が at (スイッチ) の真上に来るように置く。USB を左 (flip なら右) にしたとき正立する。"""
     svg = LOGO_SVG.read_text(encoding="utf-8")
     cx, cy, r = (float(re.search(rf'\b{k}="([\d.]+)"', svg.split("<circle")[1])[1]) for k in ("cx", "cy", "r"))
-    put = lambda p: (SW1[0] + (cx - p[0]) * LOGO_SCALE, SW1[1] + (p[1] - cy) * LOGO_SCALE)
+    k = -LOGO_SCALE if flip else LOGO_SCALE
+    put = lambda p: (at[0] + (cx - p[0]) * k, at[1] + (p[1] - cy) * k)
     tok = re.findall(r"[A-Za-z]|-?\d+(?:\.\d+)?", re.search(r'\bd="([^"]+)"', svg)[1])
     faces, edges, cmd, i = [], [], "", 0
     cur = start = (0.0, 0.0)
