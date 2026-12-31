@@ -6,6 +6,7 @@
 
 typedef void (*m2r_layer_cb_t)(uint8_t layer_idx);
 typedef void (*m2r_bytes_cb_t)(const uint8_t *data, size_t len);
+typedef void (*m2r_disconnect_cb_t)(uint64_t studio_session);
 
 static NSString *const kUuidBasService = @"180F";
 static NSString *const kUuidBatteryLevel = @"2A19";
@@ -18,6 +19,8 @@ static NSString *const kUuidM2rEncoderChar = @"7D2E0004-4D32-5200-8000-00805F9B3
 static NSString *const kUuidM2rHostOsChar = @"7D2E0005-4D32-5200-8000-00805F9B34FB";
 static NSString *const kUuidStudioService = @"00000000-0196-6107-C967-C5CFB1C2482A";
 static NSString *const kUuidStudioRpcChar = @"00000001-0196-6107-C967-C5CFB1C2482A";
+
+static NSString *const kStudioLinkLost = @"本体との接続が切断されました。";
 
 static char *m2r_strdup_ns(NSString *s) {
     if (!s) return NULL;
@@ -63,7 +66,7 @@ static BOOL uuidMatches(CBUUID *a, NSString *target) {
 @property (nonatomic, strong) NSCondition *stateCond;
 @property (nonatomic, assign) CBManagerState managerState;
 
-@property (nonatomic, strong) CBPeripheral *activePeripheral;
+@property (atomic, strong) CBPeripheral *activePeripheral; // bleQueue からも読む
 @property (nonatomic, assign) BOOL discoveredReady;
 @property (nonatomic, strong) NSCondition *connectCond;
 @property (nonatomic, assign) BOOL connectFinished;
@@ -82,8 +85,9 @@ static BOOL uuidMatches(CBUUID *a, NSString *target) {
 @property (nonatomic, assign) m2r_bytes_cb_t onStatusCb;
 @property (nonatomic, assign) m2r_bytes_cb_t onHostOsCb;
 @property (nonatomic, assign) m2r_bytes_cb_t onStudioCb;
-@property (nonatomic, assign) BOOL layerSubActive;
-@property (nonatomic, assign) BOOL studioSubActive;
+@property (nonatomic, assign) m2r_disconnect_cb_t onDisconnectCb;
+@property (atomic, assign) BOOL layerSubActive;
+@property (atomic, assign) uint64_t studioSession; // 購読中の Studio セッションの番号。なければ 0
 @end
 
 @implementation M2RBleManager
@@ -188,6 +192,35 @@ static BOOL uuidMatches(CBUUID *a, NSString *target) {
     [self.waiterLock unlock];
 }
 
+// 切断されると購読はすべて失われ、再接続しても戻らない。購読を無効にして、使っている側へ知らせる
+- (void)linkLost {
+    self.discoveredReady = NO;
+    self.layerSubActive = NO;
+    uint64_t session = self.studioSession;
+    self.studioSession = 0;
+    m2r_disconnect_cb_t cb = self.onDisconnectCb;
+    if (cb) cb(session);
+}
+
+// 切断の通知より後に登録した待ち合わせは、誰も終わらせない。要求を出す直前に bleQueue 上で確かめる
+- (BOOL)failWaitersIfDisconnected:(CBPeripheral *)peripheral {
+    if (peripheral.state == CBPeripheralStateConnected) return NO;
+    [self failAllWaitersWithError:[NSError errorWithDomain:@"M2RBle"
+                                                      code:-5
+                                                  userInfo:@{NSLocalizedDescriptionKey: @"Peripheral disconnected"}]];
+    return YES;
+}
+
+// session の購読が続いている間だけ opLock を取る。ほかの処理が再接続を待っていても、切断済みならすぐに NO を返す
+- (BOOL)lockForStudioSession:(uint64_t)session {
+    while (self.studioSession == session) {
+        if (![self.opLock lockBeforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]]) continue;
+        if (self.studioSession == session) return YES;
+        [self.opLock unlock];
+    }
+    return NO;
+}
+
 - (BOOL)ensureConnectedAndDiscoveredLocked:(CBPeripheral *)peripheral error:(NSString **)errOut {
     if (!peripheral) {
         if (errOut) *errOut = @"BLE デバイスが見つかりません。";
@@ -210,7 +243,7 @@ static BOOL uuidMatches(CBUUID *a, NSString *target) {
             [self.central cancelPeripheralConnection:oldP];
         });
         self.activePeripheral = nil;
-        self.discoveredReady = NO;
+        [self linkLost];
     }
 
     self.activePeripheral = peripheral;
@@ -273,8 +306,10 @@ static BOOL uuidMatches(CBUUID *a, NSString *target) {
     BOOL done = self.discoverDone;
     [self.discoverCond unlock];
 
-    if (!done) {
-        if (errOut) *errOut = @"GATT サービス探索がタイムアウトしました。";
+    if (!done || peripheral.state != CBPeripheralStateConnected) {
+        if (errOut) {
+            *errOut = done ? @"GATT サービス探索中に BLE が切断されました。" : @"GATT サービス探索がタイムアウトしました。";
+        }
         return NO;
     }
 
@@ -334,6 +369,7 @@ static BOOL uuidMatches(CBUUID *a, NSString *target) {
 
     CBPeripheral *p = self.activePeripheral;
     dispatch_async(self.bleQueue, ^{
+        if ([self failWaitersIfDisconnected:p]) return;
         [p readValueForCharacteristic:ch];
     });
 
@@ -374,6 +410,7 @@ static BOOL uuidMatches(CBUUID *a, NSString *target) {
 
     CBPeripheral *p = self.activePeripheral;
     dispatch_async(self.bleQueue, ^{
+        if ([self failWaitersIfDisconnected:p]) return;
         [p readValueForDescriptor:desc];
     });
 
@@ -408,6 +445,7 @@ static BOOL uuidMatches(CBUUID *a, NSString *target) {
 
     CBPeripheral *p = self.activePeripheral;
     dispatch_async(self.bleQueue, ^{
+        if ([self failWaitersIfDisconnected:p]) return;
         [p writeValue:data forCharacteristic:ch type:CBCharacteristicWriteWithResponse];
     });
 
@@ -451,6 +489,7 @@ static BOOL uuidMatches(CBUUID *a, NSString *target) {
 
     CBPeripheral *p = self.activePeripheral;
     dispatch_async(self.bleQueue, ^{
+        if ([self failWaitersIfDisconnected:p]) return;
         [p setNotifyValue:enabled forCharacteristic:ch];
     });
 
@@ -484,7 +523,7 @@ static BOOL uuidMatches(CBUUID *a, NSString *target) {
     [self.stateCond unlock];
 
     if (central.state != CBManagerStatePoweredOn) {
-        self.discoveredReady = NO;
+        if (self.activePeripheral) [self linkLost];
         [self failAllWaitersWithError:[NSError errorWithDomain:@"M2RBle"
                                                           code:-10
                                                       userInfo:@{NSLocalizedDescriptionKey: @"Bluetooth not powered on"}]];
@@ -514,7 +553,9 @@ static BOOL uuidMatches(CBUUID *a, NSString *target) {
 - (void)centralManager:(CBCentralManager *)central
     didDisconnectPeripheral:(CBPeripheral *)peripheral
                       error:(NSError *)error {
-    self.discoveredReady = NO;
+    // 別のデバイスへ移ったあとに届いた、前のデバイスの切断は無視する
+    if (![peripheral.identifier isEqual:self.activePeripheral.identifier]) return;
+    [self linkLost];
     [self.discoverCond lock];
     self.pendingDiscoverOps = 0;
     self.discoverDone = YES;
@@ -633,7 +674,7 @@ static BOOL uuidMatches(CBUUID *a, NSString *target) {
         }
     } else if (uuidMatches(characteristic.UUID, kUuidStudioRpcChar)) {
         m2r_bytes_cb_t cb = self.onStudioCb;
-        if (cb && self.studioSubActive) {
+        if (cb && self.studioSession) {
             cb((const uint8_t *)val.bytes, val.length);
         }
     }
@@ -737,6 +778,12 @@ void m2r_ble_set_host_os_callback(m2r_bytes_cb_t on_host_os) {
     @autoreleasepool {
         M2RBleManager *mgr = [M2RBleManager shared];
         mgr.onHostOsCb = on_host_os;
+    }
+}
+
+void m2r_ble_set_disconnect_callback(m2r_disconnect_cb_t on_disconnect) {
+    @autoreleasepool {
+        [M2RBleManager shared].onDisconnectCb = on_disconnect;
     }
 }
 
@@ -1016,6 +1063,11 @@ int m2r_ble_subscribe_layer(
     }
 }
 
+/// レイヤー・ステータス・ホスト OS の購読が続いているか。切断されると 0 になる
+int m2r_ble_layer_sub_active(void) {
+    return [M2RBleManager shared].layerSubActive;
+}
+
 void m2r_ble_unsubscribe_layer(void) {
     @autoreleasepool {
         M2RBleManager *mgr = [M2RBleManager shared];
@@ -1145,7 +1197,7 @@ int m2r_ble_write_char(
     }
 }
 
-int m2r_ble_subscribe_studio(const char *device_id, char **err_out) {
+int m2r_ble_subscribe_studio(const char *device_id, uint64_t session, char **err_out) {
     @autoreleasepool {
         M2RBleManager *mgr = [M2RBleManager shared];
         NSString *btErr = [mgr waitForPoweredOn:5.0];
@@ -1171,11 +1223,11 @@ int m2r_ble_subscribe_studio(const char *device_id, char **err_out) {
             return -1;
         }
 
-        mgr.studioSubActive = YES;
+        mgr.studioSession = session;
         NSError *nErr = nil;
         BOOL ok = [mgr setNotifySyncLocked:rpcCh enabled:YES timeout:5.0 error:&nErr];
         if (!ok) {
-            mgr.studioSubActive = NO;
+            mgr.studioSession = 0;
             [mgr.opLock unlock];
             m2r_set_err(err_out, [NSString stringWithFormat:@"Studio Indicate 購読失敗: %@", nErr.localizedDescription ?: @"timeout"]);
             return -1;
@@ -1186,11 +1238,39 @@ int m2r_ble_subscribe_studio(const char *device_id, char **err_out) {
     }
 }
 
-void m2r_ble_unsubscribe_studio(void) {
+/// Studio の要求を送る。再接続はせず、session の購読が失われていれば送らない
+int m2r_ble_write_studio(uint64_t session, const uint8_t *data, size_t len, char **err_out) {
     @autoreleasepool {
         M2RBleManager *mgr = [M2RBleManager shared];
-        mgr.studioSubActive = NO;
-        [mgr.opLock lock];
+        if (![mgr lockForStudioSession:session]) {
+            m2r_set_err(err_out, kStudioLinkLost);
+            return -1;
+        }
+        CBCharacteristic *rpcCh = [mgr findCharacteristicLocked:kUuidStudioService charUuid:kUuidStudioRpcChar];
+        NSError *wErr = nil;
+        BOOL ok = [mgr writeCharacteristicSyncLocked:rpcCh
+                                                data:[NSData dataWithBytes:data length:len]
+                                             timeout:5.0
+                                               error:&wErr];
+        BOOL lost = !rpcCh || mgr.studioSession != session;
+        [mgr.opLock unlock];
+
+        if (!ok) {
+            m2r_set_err(err_out, lost
+                ? kStudioLinkLost
+                : [NSString stringWithFormat:@"GATT 書き込みに失敗しました: %@", wErr.localizedDescription ?: @"timeout"]);
+            return -1;
+        }
+        return 0;
+    }
+}
+
+/// session の購読だけを解除する。切断済みか、新しいセッションに替わっていれば何もしない
+void m2r_ble_unsubscribe_studio(uint64_t session) {
+    @autoreleasepool {
+        M2RBleManager *mgr = [M2RBleManager shared];
+        if (![mgr lockForStudioSession:session]) return;
+        mgr.studioSession = 0;
         if (mgr.activePeripheral && mgr.activePeripheral.state == CBPeripheralStateConnected) {
             CBCharacteristic *rpcCh = [mgr findCharacteristicLocked:kUuidStudioService charUuid:kUuidStudioRpcChar];
             CBPeripheral *p = mgr.activePeripheral;

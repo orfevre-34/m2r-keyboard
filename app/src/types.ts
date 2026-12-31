@@ -166,6 +166,8 @@ export interface KeyboardStatus {
   encoderLiveAvailable: boolean;
   transportBt: TransportBtState;
   hostOs: HostOsState;
+  /** BLE が切断された回数。macOS の BLE 接続以外では 0 */
+  linkSeq: number;
   updatedAt: number;
   lastError: string | null;
 }

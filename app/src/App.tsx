@@ -64,6 +64,7 @@ import {
   type TrackballValues,
 } from "./trackballLiveSender";
 import { liveUnavailable } from "./liveUnavailable";
+import { NO_FAILURE, recordFailure, retryWaitMs } from "./studioRetry";
 import { EncoderView } from "./views/EncoderView";
 import { LedView } from "./views/LedView";
 import { WidgetView } from "./views/WidgetView";
@@ -131,6 +132,7 @@ const EMPTY_STATUS: KeyboardStatus = {
     usbOs: "auto",
     btOs: [],
   },
+  linkSeq: 0,
   updatedAt: 0,
   lastError: null,
 };
@@ -200,6 +202,10 @@ export function App() {
   const [studio, setStudio] = useState<StudioSnapshot | null>(null);
   const [studioDirty, setStudioDirty] = useState(false);
   const autoConnected = useRef("");
+  // 最後に本体へ接続したときの接続先。同じ接続先で linkSeq が進んだら、その接続は切断されている
+  const studioLink = useRef({ deviceId: "", linkSeq: 0 });
+  const studioRetry = useRef(NO_FAILURE);
+  const [retryTick, setRetryTick] = useState(0);
   const [studioBusy, setStudioBusy] = useState(false);
   const [encoderLive, setEncoderLiveRaw] = useState<EncoderLiveState | null>(null);
   const [encoderLiveBusy, setEncoderLiveBusy] = useState(false);
@@ -569,13 +575,16 @@ export function App() {
     []
   );
 
-  const handleStudioConnect = async () => {
+  const handleStudioConnect = async (auto = false) => {
     autoConnected.current = status.deviceId;
+    studioLink.current = { deviceId: status.deviceId, linkSeq: status.linkSeq };
+    if (!auto) studioRetry.current = NO_FAILURE;
     setStudioBusy(true);
     try {
       const snap = await invoke<StudioSnapshot>("studio_connect", {
         deviceId: status.deviceId || null,
       });
+      studioRetry.current = NO_FAILURE;
       setStudio(snap);
       if (snap.unlocked) {
         if (!dirty && !studioDirty) {
@@ -588,7 +597,14 @@ export function App() {
         notify("接続しました。キーボードで Q+P を同時押ししてロック解除してください（自動検知中）");
       }
     } catch (e) {
-      notify(String(e));
+      // 切断後の自動接続 (linkSeq が 0 でない) だけは、続けて失敗しても通知を繰り返さない
+      if (auto && status.linkSeq > 0) {
+        const { retry, notify: shouldNotify } = recordFailure(studioRetry.current, Date.now());
+        studioRetry.current = retry;
+        if (shouldNotify) notify(String(e));
+      } else {
+        notify(String(e));
+      }
     } finally {
       setStudioBusy(false);
     }
@@ -600,12 +616,23 @@ export function App() {
       if (studio && !studioBusy) setStudio(null);
       return;
     }
+    // 数秒で再接続しても本体側の購読は失われているので、画面の接続も破棄してつなぎ直す
+    if (!studioBusy && studioLink.current.deviceId === status.deviceId &&
+        studioLink.current.linkSeq !== status.linkSeq) {
+      autoConnected.current = "";
+      if (studio) setStudio(null);
+    }
     if (!bundle || !status.studioAvailable || !status.deviceId || studioBusy || dirty ||
         studioDirty || autoConnected.current === status.deviceId) return;
+    const wait = status.linkSeq > 0 ? retryWaitMs(studioRetry.current, Date.now()) : 0;
+    if (wait > 0) {
+      const id = window.setTimeout(() => setRetryTick((n) => n + 1), wait);
+      return () => window.clearTimeout(id);
+    }
     autoConnected.current = status.deviceId;
-    void handleStudioConnect();
-  }, [status.connected, status.deviceId, status.studioAvailable, status.transportBt.selectedTransport,
-      studioBusy, dirty, studioDirty, bundle, studio]);
+    void handleStudioConnect(true);
+  }, [status.connected, status.deviceId, status.linkSeq, status.studioAvailable,
+      status.transportBt.selectedTransport, studioBusy, dirty, studioDirty, bundle, studio, retryTick]);
 
   const handleStudioRefresh = useCallback(async () => {
     try {
@@ -1429,7 +1456,7 @@ export function App() {
               onOpenEncoder={() => setTab("encoder")}
               onSaveConfig={handleSaveConfig}
               onSwitchToBle={() => handleSetOutputTransport("ble")}
-              onStudioConnect={handleStudioConnect}
+              onStudioConnect={() => void handleStudioConnect()}
               onStudioRefresh={handleStudioRefresh}
               onStudioPull={handleStudioPull}
               onStudioSetKey={handleStudioSetKey}

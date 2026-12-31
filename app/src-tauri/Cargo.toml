@@ -1,6 +1,6 @@
 [package]
 name = "m2r-console"
-version = "0.21.0"
+version = "0.21.1"
 description = "M2R Split Keyboard Console & Taskbar Battery Widget"
 edition = "2021"
 
@@ -49,6 +49,9 @@ windows = { version = "0.61", features = [
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 hidapi = { version = "2.6", features = ["macos-shared-device"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 
 [profile.release]
 panic = "abort"

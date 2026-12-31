@@ -231,6 +231,10 @@ pub struct KeyboardStatus {
     /// 2.4GHz ドングルの状態 (挿さっていなければ None)
     #[serde(default)]
     pub dongle: Option<crate::dongle::DongleState>,
+    /// BLE が切断された回数。数秒で再接続すると connected の変化に現れないため、画面側の接続し直しに使う。
+    /// macOS の BLE 接続以外では 0 のまま
+    #[serde(default)]
+    pub link_seq: u32,
     /// 最終更新 UNIX 秒
     pub updated_at: u64,
     /// 直近の取得エラー（なければ None）
@@ -253,10 +257,6 @@ pub fn now_unix_sec() -> u64 {
         .unwrap_or(0)
 }
 
-/// ZMK Studio BLE Service UUID: 00000000-0196-6107-c967-c5cfb1c2482a
-pub const ZMK_STUDIO_SERVICE_UUID_STR: &str = "00000000-0196-6107-c967-c5cfb1c2482a";
-/// ZMK Studio BLE RPC Characteristic UUID: 00000001-0196-6107-c967-c5cfb1c2482a
-pub const ZMK_STUDIO_RPC_CHAR_UUID_STR: &str = "00000001-0196-6107-c967-c5cfb1c2482a";
 /// M2R アクティブレイヤー通知 BLE Service UUID
 pub const M2R_LAYER_SERVICE_UUID_STR: &str = "7d2e0000-4d32-5200-8000-00805f9b34fb";
 /// M2R アクティブレイヤー通知 BLE Characteristic UUID
@@ -1602,8 +1602,9 @@ pub use win_ble::LayerSubscription;
 pub mod macos_ble {
     use super::*;
     use std::ffi::{c_char, CStr, CString};
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
     use std::sync::{Mutex, OnceLock};
-    use tokio::sync::mpsc;
+    use tokio::sync::{mpsc, Notify};
 
     type LayerCbFn = extern "C" fn(u8);
     type BytesCbFn = extern "C" fn(*const u8, usize);
@@ -1617,6 +1618,7 @@ pub mod macos_ble {
             on_studio: Option<BytesCbFn>,
         );
         fn m2r_ble_set_host_os_callback(on_host_os: Option<BytesCbFn>);
+        fn m2r_ble_set_disconnect_callback(on_disconnect: Option<extern "C" fn(u64)>);
         fn m2r_ble_list_devices(err_out: *mut *mut c_char) -> *mut c_char;
         fn m2r_ble_poll_status(name_filter: *const c_char) -> *mut c_char;
         fn m2r_ble_subscribe_layer(
@@ -1628,6 +1630,7 @@ pub mod macos_ble {
             out_status_len: *mut usize,
             err_out: *mut *mut c_char,
         ) -> i32;
+        fn m2r_ble_layer_sub_active() -> i32;
         fn m2r_ble_unsubscribe_layer();
         fn m2r_ble_read_char(
             device_id: *const c_char,
@@ -1645,8 +1648,9 @@ pub mod macos_ble {
             len: usize,
             err_out: *mut *mut c_char,
         ) -> i32;
-        fn m2r_ble_subscribe_studio(device_id: *const c_char, err_out: *mut *mut c_char) -> i32;
-        fn m2r_ble_unsubscribe_studio();
+        fn m2r_ble_subscribe_studio(device_id: *const c_char, session: u64, err_out: *mut *mut c_char) -> i32;
+        fn m2r_ble_write_studio(session: u64, data: *const u8, len: usize, err_out: *mut *mut c_char) -> i32;
+        fn m2r_ble_unsubscribe_studio(session: u64);
     }
 
     type BoxLayerCb = Box<dyn Fn(u8) + Send + Sync + 'static>;
@@ -1655,8 +1659,12 @@ pub mod macos_ble {
     static LAYER_CB: OnceLock<Mutex<Option<BoxLayerCb>>> = OnceLock::new();
     static STATUS_CB: OnceLock<Mutex<Option<BoxStatusCb>>> = OnceLock::new();
     static HOST_OS_CB: OnceLock<Mutex<Option<BoxStatusCb>>> = OnceLock::new();
-    static STUDIO_TX: OnceLock<Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>> = OnceLock::new();
+    /// 購読中の Studio セッションの番号と、応答の送り先
+    static STUDIO_TX: Mutex<Option<(u64, mpsc::UnboundedSender<Vec<u8>>)>> = Mutex::new(None);
     static CALLBACKS_INIT: OnceLock<()> = OnceLock::new();
+    static LINK_SEQ: AtomicU32 = AtomicU32::new(0);
+    /// BLE が切断されたことを、復旧の処理 (lib.rs) へ知らせる
+    pub static DISCONNECTED: Notify = Notify::const_new();
 
     fn layer_slot() -> &'static Mutex<Option<BoxLayerCb>> {
         LAYER_CB.get_or_init(|| Mutex::new(None))
@@ -1670,8 +1678,13 @@ pub mod macos_ble {
         HOST_OS_CB.get_or_init(|| Mutex::new(None))
     }
 
-    fn studio_slot() -> &'static Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>> {
-        STUDIO_TX.get_or_init(|| Mutex::new(None))
+    /// session の送り先を破棄する。応答を待っている側は、すぐに切断エラーで終わる
+    fn close_studio_tx(session: u64) {
+        if let Ok(mut slot) = STUDIO_TX.lock() {
+            if slot.as_ref().is_some_and(|(id, _)| *id == session) {
+                *slot = None;
+            }
+        }
     }
 
     extern "C" fn on_layer_trampoline(layer_idx: u8) {
@@ -1711,11 +1724,18 @@ pub mod macos_ble {
             return;
         }
         let bytes = unsafe { std::slice::from_raw_parts(data, len).to_vec() };
-        if let Ok(guard) = studio_slot().lock() {
-            if let Some(tx) = guard.as_ref() {
+        if let Ok(guard) = STUDIO_TX.lock() {
+            if let Some((_, tx)) = guard.as_ref() {
                 let _ = tx.send(bytes);
             }
         }
+    }
+
+    /// bleQueue 上で呼ばれるので、待つ処理や opLock を取る処理は行わない
+    extern "C" fn on_disconnect_trampoline(studio_session: u64) {
+        LINK_SEQ.fetch_add(1, Ordering::SeqCst);
+        close_studio_tx(studio_session);
+        DISCONNECTED.notify_one();
     }
 
     fn ensure_callbacks_registered() {
@@ -1726,6 +1746,7 @@ pub mod macos_ble {
                 Some(on_studio_trampoline),
             );
             m2r_ble_set_host_os_callback(Some(on_host_os_trampoline));
+            m2r_ble_set_disconnect_callback(Some(on_disconnect_trampoline));
         });
     }
 
@@ -1790,6 +1811,8 @@ pub mod macos_ble {
     pub fn poll_keyboard_status(name_filter: &str) -> KeyboardStatus {
         ensure_callbacks_registered();
         let now = now_unix_sec();
+        // 確認の途中で切断されたときは、次の確認で伝える
+        let link_seq = LINK_SEQ.load(Ordering::SeqCst);
         let c_filter = CString::new(name_filter).unwrap_or_else(|_| CString::new("").unwrap());
         let json_ptr = unsafe { m2r_ble_poll_status(c_filter.as_ptr()) };
         let Some(json) = (unsafe { take_c_string(json_ptr) }) else {
@@ -1817,6 +1840,7 @@ pub mod macos_ble {
             channels: raw.channels,
             studio_available: raw.studio_available,
             encoder_live_available: raw.encoder_live_available,
+            link_seq,
             updated_at: now,
             last_error: raw.last_error,
             ..Default::default()
@@ -1953,26 +1977,39 @@ pub mod macos_ble {
         )
     }
 
+    /// 購読を始め、そのセッションの番号を返す。切断されるとこの番号は無効になり、再接続しても戻らない
     pub fn subscribe_studio(
         device_id: &str,
         tx: mpsc::UnboundedSender<Vec<u8>>,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
+        static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
         ensure_callbacks_registered();
-        *studio_slot().lock().unwrap() = Some(tx);
         let c_dev = CString::new(device_id).map_err(|e| e.to_string())?;
+        let session = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
+        *STUDIO_TX.lock().unwrap() = Some((session, tx));
         let mut err_ptr: *mut c_char = std::ptr::null_mut();
-        let rc = unsafe { m2r_ble_subscribe_studio(c_dev.as_ptr(), &mut err_ptr) };
+        let rc = unsafe { m2r_ble_subscribe_studio(c_dev.as_ptr(), session, &mut err_ptr) };
         let err = unsafe { take_c_string(err_ptr) };
         if rc != 0 {
-            *studio_slot().lock().unwrap() = None;
+            close_studio_tx(session);
             return Err(err.unwrap_or_else(|| "ZMK Studio Indicate 購読に失敗しました。".into()));
+        }
+        Ok(session)
+    }
+
+    pub fn write_studio(session: u64, payload: &[u8]) -> Result<(), String> {
+        let mut err_ptr: *mut c_char = std::ptr::null_mut();
+        let rc = unsafe { m2r_ble_write_studio(session, payload.as_ptr(), payload.len(), &mut err_ptr) };
+        let err = unsafe { take_c_string(err_ptr) };
+        if rc != 0 {
+            return Err(err.unwrap_or_else(|| "GATT 書き込みに失敗しました。".into()));
         }
         Ok(())
     }
 
-    pub fn unsubscribe_studio() {
-        *studio_slot().lock().unwrap() = None;
-        unsafe { m2r_ble_unsubscribe_studio() };
+    pub fn unsubscribe_studio(session: u64) {
+        close_studio_tx(session);
+        unsafe { m2r_ble_unsubscribe_studio(session) };
     }
 
     pub struct LayerSubscription {
@@ -1992,8 +2029,9 @@ pub mod macos_ble {
     }
 
     impl LayerSubscription {
+        /// 切断で購読が失われたあとは false を返し、次の確認で購読し直させる
         pub fn has_status(&self) -> bool {
-            self.has_status_ch
+            self.has_status_ch && unsafe { m2r_ble_layer_sub_active() } != 0
         }
 
         pub fn has_encoder(&self) -> bool {
@@ -2094,6 +2132,21 @@ pub mod macos_ble {
                 initial_host_os,
             ))
         }
+    }
+
+    #[test]
+    fn disconnect_closes_only_that_studio_session() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        *STUDIO_TX.lock().unwrap() = Some((7, tx));
+        // 古いセッションの切断や破棄では、新しいセッションの送り先を消さない
+        on_disconnect_trampoline(6);
+        close_studio_tx(6);
+        on_studio_trampoline([1u8].as_ptr(), 1);
+        assert_eq!(rx.try_recv(), Ok(vec![1]));
+        let before = LINK_SEQ.load(Ordering::SeqCst);
+        on_disconnect_trampoline(7);
+        assert_eq!(rx.try_recv(), Err(mpsc::error::TryRecvError::Disconnected));
+        assert_eq!(LINK_SEQ.load(Ordering::SeqCst), before + 1);
     }
 }
 

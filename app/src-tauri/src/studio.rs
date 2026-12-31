@@ -380,7 +380,27 @@ fn unwrap_response(frame: &[u8]) -> Result<Option<(u32, u32, Vec<u8>)>, String> 
     Ok(None)
 }
 
-fn check_meta_error(sub_field: u32, sub_bytes: &[u8]) -> Result<(), String> {
+/// 要求の失敗。本体がエラーを返したときは通信が続いているので、続けてほかの要求を送れる
+enum CallError {
+    Device(String),
+    Link(String),
+}
+
+impl From<String> for CallError {
+    fn from(e: String) -> Self {
+        Self::Link(e)
+    }
+}
+
+impl From<CallError> for String {
+    fn from(e: CallError) -> Self {
+        match e {
+            CallError::Device(e) | CallError::Link(e) => e,
+        }
+    }
+}
+
+fn check_meta_error(sub_field: u32, sub_bytes: &[u8]) -> Result<(), CallError> {
     if sub_field != 2 {
         return Ok(());
     }
@@ -394,7 +414,7 @@ fn check_meta_error(sub_field: u32, sub_bytes: &[u8]) -> Result<(), String> {
                     4 => "Studio メッセージのエンコードに失敗しました。",
                     _ => "キーボード本体がエラーを返しました。",
                 };
-                return Err(msg.to_string());
+                return Err(CallError::Device(msg.to_string()));
             }
         }
     }
@@ -579,38 +599,28 @@ mod platform_transport {
 
 #[cfg(target_os = "macos")]
 mod platform_transport {
-    use crate::ble::{macos_ble, ZMK_STUDIO_RPC_CHAR_UUID_STR, ZMK_STUDIO_SERVICE_UUID_STR};
+    use crate::ble::macos_ble;
     use tokio::sync::mpsc;
 
     pub struct StudioTransport {
-        device_id: String,
+        session: u64,
     }
 
     impl Drop for StudioTransport {
         fn drop(&mut self) {
-            macos_ble::unsubscribe_studio();
+            macos_ble::unsubscribe_studio(self.session);
         }
     }
 
     impl StudioTransport {
         pub fn connect(device_id: &str) -> Result<(Self, mpsc::UnboundedReceiver<Vec<u8>>), String> {
             let (tx, rx) = mpsc::unbounded_channel::<Vec<u8>>();
-            macos_ble::subscribe_studio(device_id, tx)?;
-            Ok((
-                Self {
-                    device_id: device_id.to_string(),
-                },
-                rx,
-            ))
+            let session = macos_ble::subscribe_studio(device_id, tx)?;
+            Ok((Self { session }, rx))
         }
 
         pub fn write_chunk(&self, chunk: &[u8]) -> Result<(), String> {
-            macos_ble::write_char_raw(
-                &self.device_id,
-                ZMK_STUDIO_SERVICE_UUID_STR,
-                ZMK_STUDIO_RPC_CHAR_UUID_STR,
-                chunk,
-            )
+            macos_ble::write_studio(self.session, chunk)
         }
     }
 }
@@ -626,6 +636,8 @@ mod ble_studio {
         Ble(StudioTransport),
         Dongle,
         Usb(Box<dyn serialport::SerialPort>),
+        #[cfg(test)]
+        Fake(Box<dyn FnMut(&[u8]) -> Result<(), String> + Send>),
     }
 
     fn dongle_uses_usb(status: &[u8]) -> Result<bool, String> {
@@ -702,7 +714,7 @@ mod ble_studio {
             Ok(())
         }
 
-        async fn call(&mut self, build: impl FnOnce(u32) -> Vec<u8>) -> Result<(u32, Vec<u8>), String> {
+        async fn call(&mut self, build: impl FnOnce(u32) -> Vec<u8>) -> Result<(u32, Vec<u8>), CallError> {
             let req_id = self.next_req_id;
             self.next_req_id = self.next_req_id.wrapping_add(1).max(1);
             let framed = frame_encode(&build(req_id));
@@ -719,10 +731,12 @@ mod ble_studio {
                             }
                         }
                     }
-                    return Err("ドングル経由で本体の応答を取得できませんでした".into());
+                    return Err("ドングル経由で本体の応答を取得できませんでした".to_string().into());
                 }
                 Transport::Ble(ble) => for chunk in framed.chunks(20) { ble.write_chunk(chunk)?; },
                 Transport::Usb(port) => port.write_all(&framed).map_err(|e| e.to_string())?,
+                #[cfg(test)]
+                Transport::Fake(send) => send(&framed)?,
             }
 
             // 応答フレームをタイムアウト付きで待機 (get_keymap / save_changes での NVS 書き込みを考慮して 10 秒)
@@ -730,7 +744,7 @@ mod ble_studio {
             loop {
                 let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
                 if remain.is_zero() {
-                    return Err("本体の応答がタイムアウトしました。キーボードの出力とライブ接続の種類を合わせてください。".into());
+                    return Err("本体の応答がタイムアウトしました。キーボードの出力とライブ接続の種類を合わせてください。".to_string().into());
                 }
                 let chunk = tokio::time::timeout(remain, self.rx.recv())
                     .await
@@ -831,27 +845,31 @@ mod ble_studio {
                 if seen.contains_key(&bid) {
                     continue;
                 }
-                if let Ok((_, det_bytes)) = self.call(|id| req_behavior_details(id, bid)).await {
-                    let mut name = format!("Behavior #{bid}");
-                    for (f, v) in parse_fields(&det_bytes)? {
-                        if f == 2 {
-                            if let PbVal::Bytes(dmsg) = v {
-                                for (df, dv) in parse_fields(dmsg)? {
-                                    if df == 2 {
-                                        if let PbVal::Bytes(s) = dv {
-                                            name = String::from_utf8_lossy(s).to_string();
-                                        }
+                let det_bytes = match self.call(|id| req_behavior_details(id, bid)).await {
+                    Ok((_, bytes)) => bytes,
+                    // 本体が返したエラーは、その behavior だけを飛ばす。通信のエラーでは読み込みを中止する
+                    Err(CallError::Device(_)) => continue,
+                    Err(e) => return Err(e.into()),
+                };
+                let mut name = format!("Behavior #{bid}");
+                for (f, v) in parse_fields(&det_bytes)? {
+                    if f == 2 {
+                        if let PbVal::Bytes(dmsg) = v {
+                            for (df, dv) in parse_fields(dmsg)? {
+                                if df == 2 {
+                                    if let PbVal::Bytes(s) = dv {
+                                        name = String::from_utf8_lossy(s).to_string();
                                     }
                                 }
                             }
                         }
                     }
-                    seen.insert(bid, true);
-                    behaviors.push(StudioBehavior {
-                        id: bid,
-                        display_name: name,
-                    });
                 }
+                seen.insert(bid, true);
+                behaviors.push(StudioBehavior {
+                    id: bid,
+                    display_name: name,
+                });
             }
 
             let (layers, available_layers) = self.keymap().await?;
@@ -993,6 +1011,104 @@ mod ble_studio {
             println!("USB: {}, layers: {}, behaviors: {}", matches!(session.transport, Transport::Usb(_)), snap.layers.len(), snap.behaviors.len());
             assert!(snap.unlocked && !snap.behaviors.is_empty() && !snap.layers.is_empty());
         });
+    }
+
+    #[cfg(test)]
+    mod link_tests {
+        use super::*;
+
+        /// 要求への返し方
+        enum Reply { Ok(u32, Vec<u8>), DeviceError, SendError, Disconnect, Silent }
+
+        /// ロック解除済みで behavior を 3 件持つ本体を模し、behavior 詳細への返し方だけを差し替えて読み込む。
+        /// 結果と、送った要求 (サブシステム, 項目) の一覧を返す
+        fn read_fake_snapshot(details: impl Fn(usize) -> Reply + Send + 'static) -> (Result<StudioSnapshot, String>, Vec<(u32, u32)>) {
+            let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let (tx, rx) = mpsc::unbounded_channel();
+            let (log, mut tx, mut asked) = (sent.clone(), Some(tx), 0);
+            let device = move |framed: &[u8]| {
+                let request = FrameDecoder::default().push(framed).remove(0);
+                let fields = parse_fields(&request)?;
+                let [(1, PbVal::Varint(id)), (subsystem, PbVal::Bytes(body))] = fields[..] else { panic!("{fields:?}") };
+                let field = parse_fields(body)?[0].0;
+                log.lock().unwrap().push((subsystem, field));
+                let reply = match (subsystem, field) {
+                    (3, 1) => Reply::Ok(3, vec![10, 5, 10, 3, b'M', b'2', b'R']),
+                    (3, 2) => Reply::Ok(3, vec![16, 1]),
+                    (4, 1) => Reply::Ok(4, vec![10, 5, 10, 3, 1, 2, 3]),
+                    (4, 2) => { asked += 1; details(asked) }
+                    (5, 1) => Reply::Ok(5, vec![10, 4, 10, 2, 18, 0]),
+                    other => panic!("想定外の要求: {other:?}"),
+                };
+                let (subsystem, body) = match reply {
+                    Reply::Ok(subsystem, body) => (subsystem, body),
+                    Reply::DeviceError => (2, vec![16, 2]),
+                    Reply::SendError => return Err("GATT 書き込みに失敗しました".into()),
+                    Reply::Disconnect => { tx = None; return Ok(()); }
+                    Reply::Silent => return Ok(()),
+                };
+                let mut frame = Vec::new();
+                write_bytes_field(&mut frame, 1, &encode_request(id as u32, subsystem, &body));
+                if let Some(tx) = &tx { let _ = tx.send(frame_encode(&frame)); }
+                Ok(())
+            };
+            let mut session = StudioSession {
+                follow_dongle: false,
+                transport: Transport::Fake(Box::new(device)),
+                rx,
+                decoder: FrameDecoder::default(),
+                next_req_id: 1,
+            };
+            // 応答待ちの 10 秒は、時刻だけを進めて待たない
+            let result = tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true)
+                .build().unwrap().block_on(session.fetch_snapshot());
+            let sent = sent.lock().unwrap().clone();
+            (result, sent)
+        }
+
+        const DETAIL: (u32, u32) = (4, 2);
+
+        #[test]
+        fn device_error_skips_only_that_behavior() {
+            let (result, sent) = read_fake_snapshot(|n| match n {
+                2 => Reply::DeviceError,
+                n => Reply::Ok(4, vec![18, 5, 8, n as u8, 18, 1, b'A']),
+            });
+            let snap = result.unwrap();
+            assert_eq!(snap.behaviors.iter().map(|b| b.id).collect::<Vec<_>>(), [1, 3]);
+            assert_eq!(sent, [(3, 1), (3, 2), (4, 1), DETAIL, DETAIL, DETAIL, (5, 1)]);
+        }
+
+        #[test]
+        fn link_errors_stop_reading_behaviors() {
+            for (reply, message) in [
+                ((|| Reply::SendError) as fn() -> Reply, "書き込みに失敗"),
+                (|| Reply::Disconnect, "切断されました"),
+                (|| Reply::Silent, "タイムアウト"),
+            ] {
+                let (result, sent) = read_fake_snapshot(move |_| reply());
+                // 通信できなくなったあとは、残りの behavior もキーマップも要求しない
+                assert_eq!(sent, [(3, 1), (3, 2), (4, 1), DETAIL], "{message}");
+                let err = result.unwrap_err();
+                assert!(err.contains(message), "{err}");
+            }
+        }
+
+        #[test]
+        fn closed_receiver_fails_without_waiting() {
+            let started = std::time::Instant::now();
+            let mut session = StudioSession {
+                follow_dongle: false,
+                transport: Transport::Fake(Box::new(|_| Ok(()))),
+                rx: mpsc::unbounded_channel().1,
+                decoder: FrameDecoder::default(),
+                next_req_id: 1,
+            };
+            let err = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap()
+                .block_on(session.save_changes()).unwrap_err();
+            assert!(err.contains("切断されました"), "{err}");
+            assert!(started.elapsed() < Duration::from_secs(1));
+        }
     }
 }
 

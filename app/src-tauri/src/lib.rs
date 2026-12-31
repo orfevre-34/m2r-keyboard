@@ -1300,6 +1300,30 @@ fn start_dongle_watch(app: AppHandle, state: Arc<AppState>) {
     });
 }
 
+/// BLE が切断されたら、OS が再接続するのを待って状態を読み直す。購読のやり直しは poll_once の中で行い、
+/// 画面側は KeyboardStatus::link_seq の変化を見て Studio へ接続し直す
+#[cfg(target_os = "macos")]
+fn start_ble_recovery(app: AppHandle, state: Arc<AppState>) {
+    use std::time::Duration;
+    tauri::async_runtime::spawn(async move {
+        loop {
+            ble::macos_ble::DISCONNECTED.notified().await;
+            let id = state.status.lock().unwrap().device_id.clone();
+            if matches!(id.as_str(), "" | "usb" | "dongle") { continue; }
+            // 戻るまでは画面を未接続にしない。戻らなければ、定期の状態確認 (30 秒ごと) に任せる
+            for delay in [500, 500, 1000, 1500, 2500, 3000, 4000, 4000, 4500] {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+                if state.dongle.lock().unwrap().is_some_and(|d| d.right) { break; }
+                let devices = tokio::task::spawn_blocking(ble::list_paired_ble_devices).await;
+                let back = matches!(devices, Ok(Ok(list)) if list.iter().any(|d| d.id == id));
+                if back && poll_once(app.clone(), state.clone()).await.connected { break; }
+            }
+            // 切断が続くときに、短い間隔で確認を繰り返さない
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    });
+}
+
 async fn poll_once(app: AppHandle, state: Arc<AppState>) -> KeyboardStatus {
     let _poll = state.poll_lock.lock().await;
     let filter = state.settings.lock().unwrap().device_name_filter.clone();
@@ -2696,6 +2720,8 @@ pub fn run() {
             );
 
             start_dongle_watch(handle.clone(), app_state.clone());
+            #[cfg(target_os = "macos")]
+            start_ble_recovery(handle.clone(), app_state.clone());
 
             // バックグラウンド BLE バッテリー定期ポーリング（併せて OS タスクバーテーマ変化へトレイアイコンを追従）
             let h_poll = handle.clone();
