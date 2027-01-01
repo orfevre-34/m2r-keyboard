@@ -1,5 +1,7 @@
 /* Central only. Keep the Studio keymap intact; select a behavior at key-down. */
 #include <string.h>
+#include <zephyr/settings/settings.h>
+#include "m2r_layout.h"
 #include <zephyr/device.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
@@ -13,9 +15,74 @@
 #include <zmk/keymap.h>
 #include <dt-bindings/zmk/keys.h>
 
-static atomic_t game;
+/* 0 = normal, 1 = game, 2 = alternate alphabet. Only the assignment persists. */
+static atomic_t mode;
+static struct k_spinlock layout_lock;
+static uint8_t assignment[M2R_ASSIGN_SIZE] = "\0ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+#define ASSIGN_KEY "m2r/double"
 
-bool m2r_game_active(void) { return atomic_get(&game) != 0; }
+uint8_t m2r_mode(void) { return atomic_get(&mode); }
+
+static void notify_mode(void) {
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+    extern void m2r_game_changed(void);
+    m2r_game_changed();
+#endif
+#if IS_ENABLED(CONFIG_M2R_RF)
+    extern void m2r_live_status(void);
+    m2r_live_status();
+#endif
+}
+
+static bool valid_assignment(const uint8_t *data) {
+    uint32_t seen = 0;
+    if (data[0] > 1) return false;
+    for (int i = 1; i < M2R_ASSIGN_SIZE; i++) {
+        if (data[i] < 'A' || data[i] > 'Z') return false;
+        seen |= BIT(data[i] - 'A');
+    }
+    return seen == BIT(26) - 1;
+}
+
+static void apply_assignment(const uint8_t *data) {
+    k_spinlock_key_t key = k_spin_lock(&layout_lock);
+    memcpy(assignment, data, sizeof(assignment));
+    atomic_set(&mode, 0);
+    k_spin_unlock(&layout_lock, key);
+}
+
+static int load_assignment(const char *name, size_t len, settings_read_cb read_cb, void *arg) {
+    uint8_t data[M2R_ASSIGN_SIZE];
+    if (len != sizeof(data) || read_cb(arg, data, len) != len || !valid_assignment(data)) {
+        return -EINVAL;
+    }
+    apply_assignment(data);
+    return 0;
+}
+SETTINGS_STATIC_HANDLER_DEFINE(m2r_double, ASSIGN_KEY, NULL, load_assignment, NULL, NULL);
+
+int m2r_assignment_save(const uint8_t *data, size_t len) {
+    if (len != M2R_ASSIGN_SIZE || !valid_assignment(data)) return -EINVAL;
+    int err = settings_save_one(ASSIGN_KEY, data, len);
+    if (err) return err;
+    apply_assignment(data);
+    notify_mode();
+    return 0;
+}
+
+void m2r_assignment_read(uint8_t *out) {
+    k_spinlock_key_t key = k_spin_lock(&layout_lock);
+    memcpy(out, assignment, sizeof(assignment));
+    k_spin_unlock(&layout_lock, key);
+}
+
+/* ZMK encodes the HID page and modifiers above the usage. Only plain letters match. */
+static void remap_letter(uint32_t *code) {
+    if (*code < A || *code > Z) return;
+    k_spinlock_key_t key = k_spin_lock(&layout_lock);
+    if (m2r_mode() == 2) *code = A + (assignment[1 + *code - A] - 'A');
+    k_spin_unlock(&layout_lock, key);
+}
 
 struct held_binding {
     struct zmk_behavior_binding binding;
@@ -66,15 +133,10 @@ static int encoder_switch(struct zmk_behavior_binding binding,
     if (pressed && click == WAIT_SECOND) {
         click = DOUBLE_DOWN;
         k_work_cancel_delayable(&click_work);
-        atomic_xor(&game, 1);
-#if IS_ENABLED(CONFIG_ZMK_BLE)
-        extern void m2r_game_changed(void);
-        m2r_game_changed();
-#endif
-#if IS_ENABLED(CONFIG_M2R_RF)
-        extern void m2r_live_status(void);
-        m2r_live_status();
-#endif
+        k_spinlock_key_t key = k_spin_lock(&layout_lock);
+        atomic_set(&mode, m2r_mode() ? 0 : assignment[0] + 1);
+        k_spin_unlock(&layout_lock, key);
+        notify_mode();
     } else if (pressed && click == CLICK_IDLE) {
         switch_binding = binding;
         switch_event = event;
@@ -119,7 +181,7 @@ int m2r_game_invoke_binding(const struct zmk_behavior_binding *src,
         return zmk_behavior_invoke_binding(&binding, event, false);
     }
 
-    bool active = m2r_game_active();
+    bool active = m2r_mode() == 1;
     /* Ignore overlays, including the dynamically assigned auto-mouse layer. */
     if (active && pos < POSITION_COUNT && event.layer != zmk_keymap_layer_default()) {
         return ZMK_BEHAVIOR_TRANSPARENT;
@@ -131,6 +193,15 @@ int m2r_game_invoke_binding(const struct zmk_behavior_binding *src,
             return encoder_switch(binding, event, true);
         }
         return ZMK_BEHAVIOR_TRANSPARENT;
+    }
+    if (m2r_mode() == 2 && pos < POSITION_COUNT && pos != ENCODER_POSITION &&
+        event.layer == zmk_keymap_layer_default()) {
+        if (!strcmp(binding.behavior_dev, BEHAVIOR(kp))) {
+            remap_letter(&binding.param1);
+        } else if (!strcmp(binding.behavior_dev, BEHAVIOR(mt)) ||
+                   !strcmp(binding.behavior_dev, BEHAVIOR(lt))) {
+            remap_letter(&binding.param2);
+        }
     }
     /* Stock A is Ctrl/A. Movement keys must repeat, not become modifiers. */
     bool movement = !strcmp(binding.behavior_dev, BEHAVIOR(mt)) &&

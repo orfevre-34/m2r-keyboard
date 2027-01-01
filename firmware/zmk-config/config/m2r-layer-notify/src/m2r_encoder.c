@@ -663,6 +663,11 @@ size_t m2r_encoder_serialize_state(uint8_t *buf, size_t max_len) {
     if (max_len - total >= M2R_DIAG_SIZE) {
         diag_read(buf + total);
         total += M2R_DIAG_SIZE;
+        if (max_len - total >= 1 + M2R_ASSIGN_SIZE) {
+            buf[total++] = 0x4c;
+            m2r_assignment_read(buf + total);
+            total += M2R_ASSIGN_SIZE;
+        }
     }
     return total;
 }
@@ -676,6 +681,7 @@ int m2r_encoder_handle_write(const uint8_t *data, size_t len) {
     uint8_t layer_count = clamped_layer_count();
 
     switch (cmd) {
+    case 0x0d: return m2r_assignment_save(data + 1, len - 1);
     case 0x0c: {
         if (len != 2 || data[1] > 2) return -EINVAL;
         return diag_save(data[1]);

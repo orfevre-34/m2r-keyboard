@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "m2r_trackball.h"
+#include "m2r_layout.h"
 
 #define M2R_ENC_PROTOCOL_VERSION 1
 #define M2R_ENC_MAX_LAYERS 16
@@ -18,7 +19,7 @@
 #define M2R_DIAG_KEYS 43
 #define M2R_DIAG_SIZE (2 + 12 + 6 + M2R_DIAG_KEYS * 4)
 #define M2R_ENC_READ_BUF_MAX \
-    (M2R_ENC_HEADER_SIZE + M2R_ENC_MAX_LAYERS * M2R_ENC_LAYER_ENTRY_SIZE + M2R_TB_READ_TOTAL_SIZE + 4 + M2R_DIAG_SIZE)
+    (M2R_ENC_HEADER_SIZE + M2R_ENC_MAX_LAYERS * M2R_ENC_LAYER_ENTRY_SIZE + M2R_TB_READ_TOTAL_SIZE + 4 + M2R_DIAG_SIZE + 1 + M2R_ASSIGN_SIZE)
 
 /* エンコーダー動作モード (BLE GATT プロトコルと共通) */
 enum m2r_enc_mode {

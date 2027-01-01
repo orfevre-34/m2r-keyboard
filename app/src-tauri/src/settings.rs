@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 const ZMK_TEMPLATE_FILES: &[(&str, &str)] = &[
     ("build.ps1", include_str!("../../../firmware/zmk-config/build.ps1")),
     ("config/m2r-layer-notify/src/m2r_game.c", include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_game.c")),
+    ("config/m2r-layer-notify/src/m2r_layout.h", include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_layout.h")),
     ("config/m2r-layer-notify/src/m2r_ota.c", include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_ota.c")),
     ("config/m2r-layer-notify/src/m2r_ota.h", include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/src/m2r_ota.h")),
     ("config/m2r-layer-notify/dts/bindings/behaviors/m2r,behavior-ota.yaml", include_str!("../../../firmware/zmk-config/config/m2r-layer-notify/dts/bindings/behaviors/m2r,behavior-ota.yaml")),

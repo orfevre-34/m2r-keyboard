@@ -123,7 +123,7 @@ extern ssize_t library_write(struct bt_conn *, const struct bt_gatt_attr *, cons
 
 __weak bool m2r_rf_active(void) { return false; }
 
-extern bool m2r_game_active(void);
+extern uint8_t m2r_mode(void);
 static uint8_t current_layer = 0;
 static bool layer_notify_enabled = false;
 static bool status_notify_enabled = false;
@@ -212,7 +212,7 @@ static void host_os_ccc_cfg_changed(const struct bt_gatt_attr *attr, uint16_t va
 static ssize_t read_active_layer(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
                                  uint16_t len, uint16_t offset) {
     current_layer = (uint8_t)zmk_keymap_highest_layer_active();
-    uint8_t value[] = {current_layer, m2r_game_active()};
+    uint8_t value[] = {current_layer, m2r_mode()};
     return bt_gatt_attr_read(conn, attr, buf, len, offset, value, sizeof(value));
 }
 
@@ -391,7 +391,7 @@ static void notify_layer_work_cb(struct k_work *work) {
     if (!layer_notify_enabled) {
         return;
     }
-    uint8_t val[] = {current_layer, m2r_game_active()};
+    uint8_t val[] = {current_layer, m2r_mode()};
     (void)bt_gatt_notify(NULL, &m2r_layer_svc.attrs[1], val, sizeof(val));
 }
 
@@ -569,13 +569,15 @@ int m2r_live_request(uint8_t op, uint8_t *data, uint8_t len, uint8_t *out) {
     case 2: return m2r_encoder_serialize_state(out, M2R_ENC_READ_BUF_MAX);
     case 3: return m2r_host_os_serialize_state(out, M2R_HOST_OS_READ_BUF_MAX);
     case 4: return library_read(NULL, &m2r_layer_svc.attrs[15], out, 512, 0);
-    case 5:
+    case 5: {
+        uint8_t mode = m2r_mode();
         out[0] = zmk_keymap_highest_layer_active();
         out[1] = zmk_battery_state_of_charge();
         out[2] = 255;
         if (zmk_split_central_get_peripheral_battery_level(0, &out[2]) || !out[2]) out[2] = 255;
-        out[3] = m2r_game_active() | m2r_output_flags() | (m2r_switch_target() << 6);
+        out[3] = (mode == 2 ? BIT(4) : mode) | m2r_output_flags() | (m2r_switch_target() << 6);
         return 4;
+    }
     default: return -EINVAL;
     }
 }
