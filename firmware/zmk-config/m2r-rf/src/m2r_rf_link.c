@@ -31,6 +31,16 @@ static struct rf_ptx ptx;
 static uint8_t tx_buf[RF_FRAME_MAX + 1] __aligned(4), rx_buf[RF_FRAME_MAX + 1] __aligned(4);
 static volatile uint8_t radio_state;
 static volatile bool got_reply;
+/* Count only exchanges after link establishment, not discovery or pairing. */
+static uint32_t exchanges, no_reply, connections;
+
+void m2r_rf_quality(uint32_t *sent, uint32_t *missed, uint32_t *reconnects) {
+    unsigned int key = irq_lock();
+    *sent = exchanges;
+    *missed = no_reply;
+    *reconnects = connections ? connections - 1 : 0;
+    irq_unlock(key);
+}
 static uint8_t cur_chan, cur_station;
 static int64_t busy_since;
 
@@ -100,6 +110,10 @@ static void engine(const void *arg) {
     }
     if (radio_state == RADIO_DONE) {
         radio_state = RADIO_IDLE;
+        if (ptx.up) {
+            exchanges++;
+            if (!got_reply) no_reply++;
+        }
         rf_ptx_result(&ptx, now, got_reply ? rx_buf : NULL);
     }
 
@@ -169,6 +183,7 @@ static bool latest_left;
 static struct rf_host latest_host;
 
 static void on_link(void *ctx, bool up) {
+    if (up) connections++;
     if (!up) {
         latest_left = false;
         memset(latest_keys, 0, sizeof(latest_keys));

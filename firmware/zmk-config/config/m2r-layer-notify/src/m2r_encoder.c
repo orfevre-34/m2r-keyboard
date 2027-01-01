@@ -533,6 +533,50 @@ void m2r_hold_adjust(const char *name, int *term_ms, bool *prefer) {
 
 /* ---------- BLE GATT シリアライズ / Write ハンドラ ---------- */
 
+/* Opt-in, RAM only. No keycodes, timestamps or ordered events are retained. */
+static struct k_spinlock diag_lock;
+static int64_t diag_until;
+static uint16_t presses[M2R_DIAG_KEYS];
+static uint8_t held[6];
+
+static int diag_position(const zmk_event_t *eh) {
+    const struct zmk_position_state_changed *ev = as_zmk_position_state_changed(eh);
+    if (!ev || ev->position >= M2R_DIAG_KEYS) return ZMK_EV_EVENT_BUBBLE;
+    unsigned int i = ev->position;
+    k_spinlock_key_t key = k_spin_lock(&diag_lock);
+    if (k_uptime_get() < diag_until) {
+        uint8_t mask = BIT(i % 8);
+        if (ev->state) {
+            if (!(held[i / 8] & mask) && presses[i] < UINT16_MAX) presses[i]++;
+            held[i / 8] |= mask;
+        } else {
+            held[i / 8] &= ~mask;
+        }
+    }
+    k_spin_unlock(&diag_lock, key);
+    return ZMK_EV_EVENT_BUBBLE;
+}
+ZMK_LISTENER(m2r_diag, diag_position);
+ZMK_SUBSCRIPTION(m2r_diag, zmk_position_state_changed);
+
+static void diag_read(uint8_t *out) {
+    uint32_t sent = 0, missed = 0, reconnects = 0;
+#if IS_ENABLED(CONFIG_M2R_RF)
+    extern void m2r_rf_quality(uint32_t *, uint32_t *, uint32_t *);
+    m2r_rf_quality(&sent, &missed, &reconnects);
+#endif
+    out[0] = 0xd1;
+    sys_put_le32(sent, out + 2);
+    sys_put_le32(missed, out + 6);
+    sys_put_le32(reconnects, out + 10);
+    k_spinlock_key_t key = k_spin_lock(&diag_lock);
+    out[1] = k_uptime_get() < diag_until;
+    if (!out[1]) memset(held, 0, sizeof(held));
+    memcpy(out + 14, held, sizeof(held));
+    for (int i = 0; i < M2R_DIAG_KEYS; i++) sys_put_le16(presses[i], out + 20 + i * 2);
+    k_spin_unlock(&diag_lock, key);
+}
+
 size_t m2r_encoder_serialize_state(uint8_t *buf, size_t max_len) {
     uint8_t layer_count = clamped_layer_count();
     size_t total = M2R_ENC_HEADER_SIZE + (size_t)layer_count * M2R_ENC_LAYER_ENTRY_SIZE;
@@ -571,6 +615,10 @@ size_t m2r_encoder_serialize_state(uint8_t *buf, size_t max_len) {
         buf[total++] = (v >> 8) & 255;
         buf[total++] = (v >> 16) | (v != atomic_get(&hold_saved) ? 2 : 0);
     }
+    if (max_len - total >= M2R_DIAG_SIZE) {
+        diag_read(buf + total);
+        total += M2R_DIAG_SIZE;
+    }
     return total;
 }
 
@@ -583,6 +631,15 @@ int m2r_encoder_handle_write(const uint8_t *data, size_t len) {
     uint8_t layer_count = clamped_layer_count();
 
     switch (cmd) {
+    case 0x0c: {
+        if (len != 2 || data[1] > 2) return -EINVAL;
+        k_spinlock_key_t key = k_spin_lock(&diag_lock);
+        memset(held, 0, sizeof(held));
+        if (data[1]) memset(presses, 0, sizeof(presses));
+        diag_until = data[1] == 1 ? k_uptime_get() + 3600000 : 0;
+        k_spin_unlock(&diag_lock, key);
+        return 0;
+    }
     case 0x0b: {
         if (len != 4 || data[3] > 3) return -EINVAL;
         uint8_t values[] = {data[1], data[2], data[3] & 1};
