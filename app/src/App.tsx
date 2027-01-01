@@ -243,6 +243,10 @@ export function App() {
   // 行をまたぐ色は、標準出力とエラー出力で別々に続ける
   const buildLogStyle = useRef<{ out: AnsiStyle; err: AnsiStyle }>({ out: {}, err: {} });
   const [building, setBuilding] = useState(false);
+  const [dockerStatus, setDockerStatus] = useState("");
+  const [dockerIssue, setDockerIssue] = useState<{
+    message: string; canStart: boolean; shields: string[];
+  } | null>(null);
   const [flashing, setFlashing] = useState(false);
   const wirelessUpdate = useWirelessUpdate();
   const [appVersion, setAppVersion] = useState("0.1.0");
@@ -1185,13 +1189,27 @@ export function App() {
     }
   };
 
-  const handleBuild = async (shields: string[]) => {
+  const handleBuild = async (shields: string[], start = false) => {
     if (bundle && dirty) {
       await handleSaveConfig();
     }
     setBuildLogs([]);
     buildLogStyle.current = { out: {}, err: {} };
     setBuilding(true);
+    setDockerIssue(null);
+    setDockerStatus(start ? "Docker Desktop の起動を待っています。初回は Docker の画面で設定を完了してください。" : "Docker の接続を確認しています…");
+    try {
+      await invoke("check_build_docker", { start });
+    } catch (e) {
+      const issue = e as { message?: string; detail?: string; canStart?: boolean };
+      const message = issue?.message ?? String(e);
+      setDockerIssue({ message, canStart: Boolean(issue?.canStart), shields });
+      setBuildLogs([{ id: buildLogId.current++, isError: true, spans: parseAnsiLine(issue?.detail || message, {}).spans }]);
+      setBuilding(false);
+      return;
+    } finally {
+      setDockerStatus("");
+    }
     try {
       await invoke("build_firmware", { shields });
     } catch (e) {
@@ -1694,6 +1712,8 @@ export function App() {
               }}
               onSaveConfig={handleSaveConfig}
               onUpdateSettings={handleUpdateSettings}
+              dockerStatus={dockerStatus}
+              dockerIssue={dockerIssue}
               onBuild={handleBuild}
               onRefreshDrives={refreshDrivesAndArtifacts}
               onFlash={handleFlash}

@@ -25,7 +25,9 @@ USB では、シリアルポートが 2 つ(M2R 設定用と Studio 用)現れ�
 
 ### ビルド
 
-Docker と PowerShell 7 が必要です。
+macOS の M2R Console は Docker を直接使います。Docker Desktop が停止中なら、**ビルド & 書込** でビルドを選び、**Docker Desktop を起動して再試行** を押してください。初回は Docker Desktop の初期設定を完了してください。
+
+次のスクリプトを使う場合は Docker と PowerShell 7 が必要です。
 
 ```powershell
 pwsh -File firmware\zmk-config\build.ps1          # Bluetooth 専用

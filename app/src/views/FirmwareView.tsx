@@ -28,7 +28,9 @@ interface FirmwareViewProps {
   onToggleSleep: (v: boolean) => void;
   onSaveConfig: () => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
-  onBuild: (shields: string[]) => void;
+  dockerStatus: string;
+  dockerIssue: { message: string; canStart: boolean; shields: string[] } | null;
+  onBuild: (shields: string[], start?: boolean) => void;
   onRefreshDrives: () => void;
   onFlash: (uf2Name: string, driveRoot: string, serial?: boolean) => void;
   onBusy: (busy: boolean) => void;
@@ -50,6 +52,8 @@ export function FirmwareView({
   onToggleSleep,
   onSaveConfig,
   onUpdateSettings,
+  dockerStatus,
+  dockerIssue,
   onBuild,
   onRefreshDrives,
   onFlash,
@@ -84,6 +88,22 @@ export function FirmwareView({
   return (
     <>
       <WirelessUpdate update={wirelessUpdate} status={status} artifacts={artifacts} busy={building || flashing} onBusy={onBusy} />
+      {(dockerIssue || dockerStatus) && (
+        <div className="notice-inline" role="status" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+          <div className="row-label">
+            <span className="row-title">{dockerIssue?.message ?? dockerStatus}</span>
+            {dockerIssue && artifacts.length > 0 && (
+              <span className="row-desc">上の更新欄には以前のファイルが表示されています。今回の設定はまだ反映されていません。</span>
+            )}
+          </div>
+          {dockerIssue && (
+            <button className="btn btn-sm btn-primary" disabled={building || flashing}
+              onClick={() => onBuild(dockerIssue.shields, dockerIssue.canStart)}>
+              {dockerIssue.canStart ? "Docker Desktop を起動して再試行" : "再試行"}
+            </button>
+          )}
+        </div>
+      )}
       <div className="two-col">
         {/* ビルド操作 */}
         <div className="stage stage-col">
@@ -135,6 +155,7 @@ export function FirmwareView({
             </div>
           </div>
 
+          <span className="row-desc">ビルドには Docker が必要です。初回は数 GB のファイルをダウンロードします。</span>
           <div className="stage-footer-actions" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
             <div className="row-control">
               <button
@@ -268,7 +289,7 @@ export function FirmwareView({
       </div>
 
       {/* ビルドログ出力 */}
-      {(building || buildLogs.length > 0) && <div className="stage stage-col">
+      {((building && !dockerStatus) || buildLogs.length > 0) && <div className="stage stage-col">
         <div className="log-header">
           <span className="row-title">ビルドログ</span>
           {building && <span className="row-desc">ビルド中</span>}

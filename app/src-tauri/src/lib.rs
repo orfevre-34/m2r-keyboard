@@ -2904,6 +2904,7 @@ pub fn run() {
             select_dongle,
             register_dongle,
             forget_dongle,
+            flasher::check_build_docker,
             build_firmware,
             get_app_version,
             check_app_update,

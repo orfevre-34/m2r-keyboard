@@ -165,12 +165,133 @@ fn find_docker_binary() -> String {
         }
     }
     if let Some(home) = std::env::var_os("HOME") {
-        let orb = PathBuf::from(home).join(".orbstack/bin/docker");
-        if orb.exists() {
-            return orb.to_string_lossy().to_string();
+        for dir in [".orbstack/bin/docker", ".docker/bin/docker"] {
+            let bin = PathBuf::from(&home).join(dir);
+            if bin.is_file() {
+                return bin.to_string_lossy().to_string();
+            }
         }
     }
     "docker".to_string()
+}
+
+#[cfg(not(windows))]
+fn docker_path(binary: &str) -> std::ffi::OsString {
+    // Finder から起動した場合も Docker CLI が認証用の補助コマンドを実行できるようにします。
+    let original = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs = Vec::new();
+    if let Some(dir) = Path::new(binary).parent().filter(|p| p.is_absolute()) {
+        dirs.push(dir.to_path_buf());
+    }
+    #[cfg(target_os = "macos")]
+    dirs.push(PathBuf::from(
+        "/Applications/Docker.app/Contents/Resources/bin",
+    ));
+    dirs.extend(std::env::split_paths(&original));
+    std::env::join_paths(dirs).unwrap_or(original)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DockerIssue {
+    message: String,
+    detail: String,
+    can_start: bool,
+}
+
+fn docker_issue(detail: String, desktop: bool, missing: bool) -> DockerIssue {
+    let text = detail.to_lowercase();
+    let unreachable = [
+        "docker.sock",
+        "cannot connect to the docker daemon",
+        "failed to connect to the docker api",
+        "dockerdesktoplinuxengine",
+        "docker_engine",
+        "connection refused",
+    ]
+    .iter()
+    .any(|s| text.contains(s));
+    let denied = text.contains("permission denied") || text.contains("access is denied");
+    let can_start = desktop && unreachable && !denied && !missing;
+    let message = if missing {
+        "Docker が見つかりません。Docker Desktop をインストールして起動してください。"
+    } else if denied {
+        "Docker への接続が拒否されました。Docker のアクセス権を確認してください。"
+    } else if can_start {
+        "Docker に接続できません。Docker Desktop を起動すると、準備ができ次第ビルドを再開します。"
+    } else if unreachable {
+        "Docker に接続できません。Docker の起動状態と接続先を確認してから再試行してください。"
+    } else {
+        "Docker の状態を確認できませんでした。ビルドログを確認してください。"
+    };
+    DockerIssue {
+        message: message.into(),
+        detail,
+        can_start,
+    }
+}
+
+#[tauri::command]
+pub async fn check_build_docker(start: bool) -> Result<(), DockerIssue> {
+    use tokio::time::{sleep, timeout, Duration, Instant};
+    #[cfg(windows)]
+    let binary = "docker".to_string();
+    #[cfg(not(windows))]
+    let binary = find_docker_binary();
+    let desktop = cfg!(target_os = "macos") && Path::new("/Applications/Docker.app").is_dir();
+    #[cfg(target_os = "macos")]
+    if start && desktop {
+        let status = Command::new("/usr/bin/open")
+            .args(["-g", "/Applications/Docker.app"])
+            .status()
+            .await;
+        if !matches!(status, Ok(s) if s.success()) {
+            return Err(DockerIssue {
+                message: "Docker Desktop を起動できません。アプリケーションから開いて再試行してください。".into(),
+                detail: format!("{status:?}"), can_start: false,
+            });
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        let mut cmd = Command::new(&binary);
+        #[cfg(not(windows))]
+        cmd.env("PATH", docker_path(&binary));
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.kill_on_drop(true)
+            .args(["version", "--format", "{{.Server.Version}}"]);
+        let issue = match timeout(Duration::from_secs(5), cmd.output()).await {
+            Ok(Ok(out)) if out.status.success() => return Ok(()),
+            Ok(Ok(out)) => docker_issue(
+                String::from_utf8_lossy(&out.stderr).trim().into(),
+                desktop,
+                false,
+            ),
+            Ok(Err(e)) => {
+                return Err(docker_issue(
+                    e.to_string(),
+                    desktop,
+                    e.kind() == std::io::ErrorKind::NotFound,
+                ))
+            }
+            Err(_) => DockerIssue {
+                message: "Docker の応答がありません。起動状態を確認してください。".into(),
+                detail: "docker version が5秒以内に完了しませんでした。".into(),
+                can_start: desktop,
+            },
+        };
+        if !start || !desktop || !issue.can_start {
+            return Err(issue);
+        }
+        if Instant::now() >= deadline {
+            return Err(DockerIssue {
+                message: "Docker の起動を確認できません。Docker Desktop で初期設定やエラーを確認してから再試行してください。".into(),
+                can_start: false, ..issue
+            });
+        }
+        sleep(Duration::from_secs(2)).await;
+    }
 }
 
 /// ビルドの間、ターミナルの窓を開かない
@@ -281,7 +402,7 @@ BOARD="{board}"
 
 "$DOCKER_BIN" volume create "$VOLUME" >/dev/null
 
-echo "[1/2] Updating west workspace..."
+echo "[1/2] ビルド環境を準備しています。初回は数 GB のダウンロードに時間がかかります。"
 "$DOCKER_BIN" run --rm \
   -v "$CONFIG_DIR:/ws/config:ro" \
   -v "$OUT_DIR:/out" \
@@ -303,7 +424,7 @@ for shield in {shields_arg}; do
     modules="/ws/config/m2r-layer-notify;/ws/m2r-rf"
     extra="-DEXTRA_DTC_OVERLAY_FILE=/ws/m2r-rf/m2r_rf.overlay"
   fi
-  echo "[2/2] Building $shield -> $out_name..."
+  echo "[2/2] $shield をビルドしています ($out_name)"
   "$DOCKER_BIN" run --rm \
     -v "$CONFIG_DIR:/ws/config:ro" \
     -v "$OUT_DIR:/out" \
@@ -334,6 +455,7 @@ ls -lh "$OUT_DIR"/*.uf2
         );
 
         Command::new("/bin/bash")
+            .env("PATH", docker_path(&docker_bin))
             .args([
                 "-c",
                 &sh_script,
@@ -400,9 +522,9 @@ ls -lh "$OUT_DIR"/*.uf2
         "build-log",
         BuildLogEvent {
             line: if ok {
-                "Build completed successfully.".into()
+                "ビルドが完了しました。".into()
             } else {
-                format!("Build failed with exit code {:?}.", status.code())
+                status.code().map_or_else(|| "ビルドが中断されました。".into(), |code| format!("ビルドに失敗しました（終了コード {code}）。"))
             },
             is_error: !ok,
             finished: true,
@@ -420,6 +542,22 @@ ls -lh "$OUT_DIR"/*.uf2
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn docker_start_is_only_offered_for_connection_errors() {
+        let msg = "failed to connect to the docker API at unix:///home/test/.docker/run/docker.sock: no such file or directory";
+        assert!(docker_issue(msg.into(), true, false).can_start);
+        assert!(!docker_issue(msg.into(), false, false).can_start);
+        assert!(!docker_issue("docker.sock: permission denied".into(), true, false).can_start);
+        assert!(!docker_issue("not found".into(), false, true).can_start);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn docker_helpers_are_available_even_with_spaces_in_the_path() {
+        let path = docker_path("/Applications/Test App/bin/docker");
+        assert_eq!(std::env::split_paths(&path).next().unwrap(), Path::new("/Applications/Test App/bin"));
+    }
 
     #[test]
     fn log_lines_survive_invalid_utf8() {
