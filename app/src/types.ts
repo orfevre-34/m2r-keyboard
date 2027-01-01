@@ -93,6 +93,7 @@ export interface Diagnostics {
 }
 
 export interface EncoderLiveState {
+  doubleClick: [boolean, string] | null;
   diagnostics?: Diagnostics | null;
   trackball?: TrackballLiveState | null;
   automouse: [number, boolean] | null;
@@ -174,6 +175,7 @@ export interface KeyboardStatus {
   studioAvailable: boolean;
   layerNotifyAvailable: boolean;
   gameMode: boolean;
+  alternateLayout: boolean;
   encoderLiveAvailable: boolean;
   transportBt: TransportBtState;
   hostOs: HostOsState;

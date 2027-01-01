@@ -136,6 +136,7 @@ pub fn poll() -> Option<KeyboardStatus> {
                 st.right_battery = (right <= 100).then_some(right);
                 st.left_battery = (left <= 100).then_some(left);
                 st.game_mode = game & 1 != 0;
+                st.alternate_layout = game & 0x10 != 0;
             }
         }
         Ok(())

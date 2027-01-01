@@ -120,6 +120,7 @@ const EMPTY_STATUS: KeyboardStatus = {
   studioAvailable: false,
   layerNotifyAvailable: false,
   gameMode: false,
+  alternateLayout: false,
   encoderLiveAvailable: false,
   transportBt: {
     available: false,
@@ -1392,6 +1393,9 @@ export function App() {
               {usbLive ? <Bluetooth size={14} /> : <Usb size={14} />}
               {usbLive ? (status.dongle?.right ? "ドングル接続へ" : "Bluetooth 接続へ") : "USB 接続へ"}
             </button>
+            {status.connected && status.alternateLayout && (
+              <span className="badge badge-accent" title="左エンコーダーを2回押すと元の配列に戻ります">英字配列 切替中</span>
+            )}
             {status.connected && status.gameMode && (
               <span className="badge badge-accent" title="左エンコーダーを素早く2回押すと通常モードに戻ります">ゲームモード</span>
             )}
@@ -1592,6 +1596,15 @@ export function App() {
               }}
               onJumpToFirmware={() => setTab("firmware")}
               onSetMacInvertScroll={handleSetMacInvertScroll}
+              onDoubleClickSave={async (alternate, keys) => {
+                setEncoderLiveBusy(true);
+                try {
+                  setEncoderLive(await invoke<EncoderLiveState>("set_double_click", { alternate, keys }));
+                  notify("ダブルクリックの動作を本体に保存しました");
+                } finally {
+                  setEncoderLiveBusy(false);
+                }
+              }}
               onLivePull={handleEncoderLivePull}
               onLivePushLayer={handleEncoderLivePushLayer}
               onLivePushSpeeds={handleEncoderLivePushSpeeds}

@@ -20,6 +20,8 @@ pub struct DongleState {
     pub studio: bool,
     pub game: bool,
     #[serde(default)]
+    pub alternate_layout: bool,
+    #[serde(default)]
     pub switching_to_ble: bool,
     /// (USB へ出力中か, USB を優先しているか)。右手が v0.17.0 以前なら `None`
     #[serde(default)]
@@ -48,6 +50,7 @@ fn parse(b: &[u8]) -> Option<DongleState> {
         right_battery: battery(5, b[4]),
         layer: (flag(1) && b[5] == 1).then_some(b[6]),
         game: flag(1) && b[5] == 1 && b[7] == 1,
+        alternate_layout: flag(1) && b[5] == 1 && b[7] == 2,
         studio: flag(1) && b[5] == 1 && b[8] & 1 != 0,
         switching_to_ble: flag(1) && b[5] == 1 && b[8] >> 6 == 2,
         output: (flag(1) && b[5] == 1).then(|| parse_output(b[8])).flatten(),
@@ -354,6 +357,8 @@ mod tests {
     fn live_reports_and_capabilities() {
         let d = parse(&[5, 1, 2, 0, 0, 1, 7, 1, 1]).unwrap();
         assert!(d.game && d.studio && d.layer == Some(7) && !d.switching_to_ble);
+        let alternate = parse(&[5, 1, 2, 0, 0, 1, 7, 2, 1]).unwrap();
+        assert!(alternate.alternate_layout && !alternate.game && alternate.layer == Some(7));
         let pending = parse(&[5, 1, 2, 0, 0, 1, 0, 0, 0x81]).unwrap();
         assert!(pending.switching_to_ble && pending.studio && !pending.game);
         assert_eq!(parse(&[5, 1, 2, 0, 0, 0, 0, 0, 0]).unwrap().layer, None);

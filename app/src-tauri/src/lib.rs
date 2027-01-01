@@ -743,7 +743,9 @@ async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, statu
                         }
                     }
                     status.layer_notify_available = true;
-                    status.game_mode = state.status.lock().unwrap().game_mode;
+                    let current = state.status.lock().unwrap();
+                    status.game_mode = current.game_mode;
+                    status.alternate_layout = current.alternate_layout;
                     status.encoder_live_available = sub.has_encoder();
                     return;
                 }
@@ -766,10 +768,12 @@ async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, statu
             ble::LayerSubscription::subscribe(
                 &dev_id,
                 move |packed| {
-                    let layer_idx = packed & 0x7f;
+                    let layer_idx = packed & 0x3f;
+                    let alternate = packed & 0x40 != 0;
                     let game = packed & 0x80 != 0;
                     let mut st = state_layer.status.lock().unwrap();
-                    if st.game_mode != game {
+                    if st.game_mode != game || st.alternate_layout != alternate {
+                        st.alternate_layout = alternate;
                         st.game_mode = game;
                         let _ = app_layer.emit("keyboard-status", &*st);
                     }
@@ -840,7 +844,8 @@ async fn ensure_layer_subscription(app: &AppHandle, state: &Arc<AppState>, statu
         match sub_res {
             Ok(Ok((sub, initial_layer, initial_transport_bt, initial_host_os))) => {
                 status.game_mode = initial_layer & 0x80 != 0;
-                let initial_layer = initial_layer & 0x7f;
+                status.alternate_layout = initial_layer & 0x40 != 0;
+                let initial_layer = initial_layer & 0x3f;
                 *state.active_layer.lock().unwrap() = initial_layer;
                 let _ = app.emit("active-layer", initial_layer);
                 if !status.transport_bt.available {
@@ -1242,12 +1247,12 @@ fn start_dongle_watch(app: AppHandle, state: Arc<AppState>) {
                     tauri::async_runtime::spawn(async move { poll_once(app, state).await });
                 }
                 usb_output = output;
-                (b[0], b[3] & 1 != 0)
+                (b[0], b[3] & 1 != 0, b[3] & 0x10 != 0)
             }),
-            "dongle" => live_state.dongle.lock().unwrap().and_then(|d| Some((d.layer?, d.game))),
+            "dongle" => live_state.dongle.lock().unwrap().and_then(|d| Some((d.layer?, d.game, d.alternate_layout))),
             _ => None,
         };
-        if let Some((layer, game)) = sample {
+        if let Some((layer, game, alternate)) = sample {
             let mut st = live_state.status.lock().unwrap();
             if st.device_id == id && st.connected {
                 let mut active = live_state.active_layer.lock().unwrap();
@@ -1255,7 +1260,8 @@ fn start_dongle_watch(app: AppHandle, state: Arc<AppState>) {
                     *active = layer;
                     let _ = live_app.emit("active-layer", layer);
                 }
-                if st.game_mode != game {
+                if st.game_mode != game || st.alternate_layout != alternate {
+                    st.alternate_layout = alternate;
                     st.game_mode = game;
                     let _ = live_app.emit("keyboard-status", &*st);
                 }
@@ -1272,6 +1278,7 @@ fn start_dongle_watch(app: AppHandle, state: Arc<AppState>) {
                 if old.layer.is_some() && new.layer.is_some() {
                     old.layer = new.layer;
                     old.game = new.game;
+                    old.alternate_layout = new.alternate_layout;
                     if old == new { return; }
                 }
             }
@@ -1357,6 +1364,7 @@ async fn poll_once(app: AppHandle, state: Arc<AppState>) -> KeyboardStatus {
                         st.device_id = "dongle".into();
                         st.layer_notify_available = true;
                         st.game_mode = d.game;
+                        st.alternate_layout = d.alternate_layout;
                         st.encoder_live_available = true;
                         st.studio_available = d.studio;
                         if let Ok(bytes) = dongle::request(3, &[]) {
@@ -1803,6 +1811,19 @@ async fn set_hold_timing(
     if (actual.mod_ms, actual.layer_ms, actual.prefer_hold) != (mod_ms, layer_ms, prefer_hold)
         || (save && actual.dirty) {
         return Err("長押し判定の変更を確認できませんでした".into());
+    }
+    Ok(live)
+}
+
+#[tauri::command]
+async fn set_double_click(
+    state: State<'_, Arc<AppState>>, alternate: bool, keys: String,
+) -> Result<EncoderLiveState, String> {
+    let packet = ble::encode_double_click(alternate, &keys)?;
+    write_encoder_payload(state.inner(), packet).await?;
+    let live = read_encoder_live_inner(state.inner()).await?;
+    if live.double_click.as_ref() != Some(&(alternate, keys)) {
+        return Err("本体に保存したダブルクリック設定を確認できませんでした".into());
     }
     Ok(live)
 }
@@ -2852,6 +2873,7 @@ pub fn run() {
             encoder_live_read,
             set_hold_timing,
             set_diagnostics,
+            set_double_click,
             set_automouse,
             encoder_live_set_layer,
             encoder_live_set_speeds,
@@ -2916,6 +2938,7 @@ mod link_tests {
         right_battery: Some(80),
         layer: None,
         game: false,
+        alternate_layout: false,
         studio: false,
         switching_to_ble: false,
         output: None,

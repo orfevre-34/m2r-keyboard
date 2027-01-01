@@ -130,6 +130,29 @@ pub struct Diagnostics {
     presses: Vec<u32>,
 }
 
+fn valid_alphabet(keys: &[u8]) -> bool {
+    keys.len() == 26 && keys.iter().all(u8::is_ascii_uppercase)
+        && (b'A'..=b'Z').all(|letter| keys.contains(&letter))
+}
+
+pub fn encode_double_click(alternate: bool, keys: &str) -> Result<Vec<u8>, String> {
+    if !valid_alphabet(keys.as_bytes()) {
+        return Err("A〜Z をそれぞれ1回ずつ指定してください".into());
+    }
+    let mut packet = vec![0x0d, alternate as u8];
+    packet.extend_from_slice(keys.as_bytes());
+    Ok(packet)
+}
+
+fn parse_double_click(extra: &[u8]) -> Option<(bool, String)> {
+    parse_hold_timing(extra)?;
+    let offset = if extra[0] == M2R_TB_READ_ID { M2R_TB_READ_SIZE + M2R_TB_PREC_READ_SIZE } else { 0 };
+    let diag = extra.get(offset + 4..)?;
+    if diag.first() != Some(&0xd2) { return None; }
+    let [0x4c, action @ 0..=1, keys @ ..] = diag.get(20 + 43 * 4..20 + 43 * 4 + 28)? else { return None };
+    valid_alphabet(keys).then(|| (*action == 1, String::from_utf8_lossy(keys).into_owned()))
+}
+
 fn parse_diagnostics(extra: &[u8]) -> Option<Diagnostics> {
     parse_hold_timing(extra)?;
     let offset = if extra[0] == M2R_TB_READ_ID { M2R_TB_READ_SIZE + M2R_TB_PREC_READ_SIZE } else { 0 };
@@ -158,6 +181,8 @@ fn parse_diagnostics(extra: &[u8]) -> Option<Diagnostics> {
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct EncoderLiveState {
+    #[serde(default)]
+    pub double_click: Option<(bool, String)>,
     /// ファームウェアが対応していなければ None
     #[serde(default)]
     pub trackball: Option<TrackballLiveState>,
@@ -255,6 +280,8 @@ pub struct KeyboardStatus {
     pub layer_notify_available: bool,
     #[serde(default)]
     pub game_mode: bool,
+    #[serde(default)]
+    pub alternate_layout: bool,
     /// M2R エンコーダー BLE ライブ制御キャラクタリスティック (7d2e0004) が利用可能か
     #[serde(default)]
     pub encoder_live_available: bool,
@@ -665,6 +692,7 @@ pub fn parse_encoder_live_state(bytes: &[u8]) -> Option<EncoderLiveState> {
 
     Some(EncoderLiveState {
         trackball: parse_trackball_live_state(&bytes[8 + layer_count * 10..]),
+        double_click: parse_double_click(&bytes[8 + layer_count * 10..]),
         diagnostics: parse_diagnostics(&bytes[8 + layer_count * 10..]),
         hold_timing: parse_hold_timing(&bytes[8 + layer_count * 10..]),
         automouse: (bytes[7] & 0x80 != 0).then_some((bytes[7] & 31, bytes[7] & 0x40 != 0)),
@@ -1068,7 +1096,7 @@ mod win_ble {
             // 初回値を読み取る（失敗しても 0 として継続）
             // Pack the optional game flag into the internal single-byte callback.
             let initial_layer = read_char_bytes(&ch)
-                .and_then(|b| Some(*b.first()? | if b.get(1) == Some(&1) { 0x80 } else { 0 }))
+                .and_then(|b| Some(*b.first()? | match b.get(1) { Some(1) => 0x80, Some(2) => 0x40, _ => 0 }))
                 .unwrap_or(0);
 
             let cb = Arc::new(on_layer);
@@ -1079,9 +1107,10 @@ mod win_ble {
                             if let Ok(reader) = DataReader::FromBuffer(&buf) {
                                 if reader.UnconsumedBufferLength().unwrap_or(0) >= 1 {
                                     if let Ok(layer_idx) = reader.ReadByte() {
-                                        let game = reader.UnconsumedBufferLength().unwrap_or(0) > 0
-                                            && reader.ReadByte().ok() == Some(1);
-                                        cb(layer_idx | if game { 0x80 } else { 0 });
+                                        let mode = if reader.UnconsumedBufferLength().unwrap_or(0) > 0 {
+                                            reader.ReadByte().ok()
+                                        } else { None };
+                                        cb(layer_idx | match mode { Some(1) => 0x80, Some(2) => 0x40, _ => 0 });
                                     }
                                 }
                             }
@@ -2307,6 +2336,25 @@ pub fn write_m2r_host_os(device_id: &str, payload: &[u8]) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn double_click_requires_a_complete_permutation() {
+        let keys = "ZYXWVUTSRQPONMLKJIHGFEDCBA";
+        let mut data = vec![0x48, 16, 20, 0, 0xd2, 0];
+        data.resize(196, 0);
+        assert_eq!(parse_double_click(&data), None);
+        let packet = encode_double_click(true, keys).unwrap();
+        assert_eq!(&packet[..2], &[13, 1]);
+        data.push(0x4c);
+        data.extend_from_slice(&packet[1..]);
+        assert_eq!(parse_double_click(&data), Some((true, keys.into())));
+        assert!(parse_diagnostics(&data).is_some());
+        assert!(parse_double_click(&data[..223]).is_none());
+        data[223] = b'B';
+        assert!(parse_double_click(&data).is_none());
+        assert!(encode_double_click(false, "ABCDEFGHIJKLMNOPQRSTUVWXYA").is_err());
+        assert!(encode_double_click(true, "ABC").is_err());
+    }
 
     #[test]
     fn persistent_counts_survive_the_16_bit_boundary() {

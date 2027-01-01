@@ -8,7 +8,9 @@ import {
   formatBindingLabel,
   formatBindingSummary,
 } from "../data/m2rLayout";
+import { alternateBinding } from "../data/alphabet";
 import type {
+  EncoderLiveState,
   AppSettings,
   KeyboardStatus,
   KeymapLayer,
@@ -91,6 +93,23 @@ export function HudView() {
   const [bleLive, setBleLive] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const [alternateDevice, setAlternateDevice] = useState("");
+  const [alphabet, setAlphabet] = useState("");
+  function updateStatus(status: KeyboardStatus) {
+    setBleLive(status.layerNotifyAvailable);
+    setAlternateDevice(status.connected && status.alternateLayout ? status.deviceId : "");
+  }
+
+  useEffect(() => {
+    setAlphabet("");
+    if (!alternateDevice) return;
+    let cancelled = false;
+    invoke<EncoderLiveState>("encoder_live_read").then(live => {
+      if (!cancelled && live.doubleClick?.[0]) setAlphabet(live.doubleClick[1]);
+    }).catch(e => console.warn("英字配列を取得できませんでした", e));
+    return () => { cancelled = true; };
+  }, [alternateDevice]);
+
   const loadLatest = useCallback(async () => {
     try {
       const [cfg, bundle, st, curLayer] = await Promise.all([
@@ -107,7 +126,7 @@ export function HudView() {
       setMacros(bundle.macros ?? []);
       setTrackball(bundle.trackball);
       setLoadError(null);
-      if (st) setBleLive(st.layerNotifyAvailable);
+      if (st) updateStatus(st);
       if (typeof curLayer === "number" && curLayer >= 0 && curLayer < bundle.layers.length) {
         setActiveLayer(curLayer);
       }
@@ -131,7 +150,7 @@ export function HudView() {
     });
 
     const unlistenStatus = listen<KeyboardStatus>("keyboard-status", (ev) => {
-      setBleLive(ev.payload.layerNotifyAvailable);
+      updateStatus(ev.payload);
     });
 
     const unlistenKeymap = listen<KeymapLayer[]>("keymap-updated", (ev) => {
@@ -360,9 +379,9 @@ export function HudView() {
               const isClickableActivator =
                 !isActiveTrigger && clickTarget !== null && clickTarget < layers.length;
 
-              const displayRaw = isActiveTrigger
-                ? layers[0]?.bindings[k.index] ?? raw
-                : raw;
+              const source = isActiveTrigger ? layers[0]?.bindings[k.index] ?? raw : raw;
+              const displayRaw = alphabet && (safeIdx === 0 || isActiveTrigger) && k.index !== 15
+                ? alternateBinding(source, alphabet) : source;
               const { main, hold, sub } = formatBindingLabel(displayRaw, macros);
               const mainText = isTrans && !isActiveTrigger ? "·" : main;
               const isSingle = [...mainText].length === 1;

@@ -1,3 +1,4 @@
+import { DoubleClick } from "./DoubleClick";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
@@ -43,6 +44,7 @@ interface EncoderViewProps {
   onJumpToPushKey: (layerIdx: number) => void;
   onJumpToFirmware: () => void;
   onSetMacInvertScroll: (enabled: boolean) => void;
+  onDoubleClickSave: (alternate: boolean, keys: string) => Promise<void>;
   onLivePull: () => void;
   onLivePushLayer: (layerIdx: number, sensorBindings: string) => void;
   onLivePushSpeeds: (scrollNormal: number, scrollFast: number) => void;
@@ -69,6 +71,7 @@ export function EncoderView({
   onJumpToPushKey,
   onJumpToFirmware,
   onSetMacInvertScroll,
+  onDoubleClickSave,
   onLivePull,
   onLivePushLayer,
   onLivePushSpeeds,
@@ -424,6 +427,9 @@ export function EncoderView({
                 </div>
               </div>
             </div>
+
+            <DoubleClick assignment={liveAvailable ? liveState?.doubleClick ?? null : null}
+              busy={liveBusy} onSave={onDoubleClickSave} />
 
             {/* 方向反転トグル */}
             {parsed.mode !== 12 && (
