@@ -49,6 +49,11 @@ export const MacroIcon = icon(
   </>
 );
 
+/** 打鍵と通信の波形 */
+export const DiagnosticsIcon = icon(
+  <path className="im-signal" pathLength={1} d="M1.5 9h3l2.3-6.5 4.1 13L13.4 9h3.1" />
+);
+
 /** 電池 */
 export const BatteryIcon = icon(
   <>

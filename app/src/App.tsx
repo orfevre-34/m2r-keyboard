@@ -3,7 +3,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  Activity,
   Bluetooth,
   Download,
   Layers,
@@ -45,6 +44,7 @@ import {
   BatteryIcon,
   EncoderIcon,
   FirmwareIcon,
+  DiagnosticsIcon,
   KeymapIcon,
   LedIcon,
   MacroIcon,
@@ -1257,7 +1257,7 @@ export function App() {
     { id: "encoder", label: "エンコーダー", icon: EncoderIcon },
     { id: "led", label: "LED インジケータ", icon: LedIcon },
     { id: "widget", label: IS_MAC ? "メニューバー" : "タスクバー", icon: IS_MAC ? MenuBarIcon : TaskbarIcon },
-    { id: "diagnostics", label: "打鍵 & 通信診断", icon: () => <Activity size={18} strokeWidth={1.6} /> },
+    { id: "diagnostics", label: "打鍵 & 通信診断", icon: DiagnosticsIcon },
     { id: "firmware", label: "ビルド & 書込", icon: FirmwareIcon },
   ];
 

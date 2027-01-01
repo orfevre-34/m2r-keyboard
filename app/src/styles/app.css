@@ -460,6 +460,11 @@ input[type="number"]::-webkit-inner-spin-button {
     animation-delay: 240ms;
   }
 
+  .nav-item.active .im-signal {
+    stroke-dasharray: 1 1;
+    animation: im-signal 560ms ease-in-out backwards;
+  }
+
   /* マクロ: キーが押し込まれ、再生の印が進む */
   .nav-item.active .im-press {
     transform-origin: 9px 9px;
@@ -525,6 +530,10 @@ input[type="number"]::-webkit-inner-spin-button {
   .nav-item.active .im-rail-shrink { animation-name: im-rail-shrink; }
 }
 
+@keyframes im-signal {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
 @keyframes im-key {
   40% { transform: translateY(1.6px); }
 }

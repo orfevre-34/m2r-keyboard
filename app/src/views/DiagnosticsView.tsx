@@ -12,6 +12,22 @@ function finger(key: PhysicalKey) {
 
 function KeyStats({ data, testing }: { data: Diagnostics; testing: boolean }) {
   const counts = data.presses;
+  const map = useRef<SVGSVGElement>(null);
+  const previous = useRef(counts);
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = counts;
+    if (!window.matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
+    map.current?.querySelectorAll<SVGGElement>(".diag-cap").forEach((cap, i) => {
+      // A short tap may have been released before the next sample arrives.
+      if (counts[i] <= before[i]) return;
+      cap.animate([{ transform: "scale(1)" }, { transform: "scale(.86)", offset: .28 },
+        { transform: "scale(1)" }], { duration: 250, easing: "ease-out" });
+      cap.querySelector(".diag-ring")?.animate([
+        { opacity: .9, transform: "scale(.92)" }, { opacity: 0, transform: "scale(1.3)" },
+      ], { duration: 410, easing: "ease-out" });
+    });
+  }, [counts]);
   const total = counts.reduce((sum, n) => sum + n, 0);
   const max = Math.max(1, ...counts);
   const checked = counts.filter(Boolean).length;
@@ -26,7 +42,7 @@ function KeyStats({ data, testing }: { data: Diagnostics; testing: boolean }) {
       <strong>合計 {total.toLocaleString()} 打</strong>
       <span>色が濃いほど打鍵数が多くなります</span>
     </div>}
-    <svg className="diag-map" viewBox="0 0 1354 532" aria-label={testing ? "キーテスター" : "打鍵ヒートマップ"}>
+    <svg ref={map} className="diag-map" viewBox="0 0 1354 532" aria-label={testing ? "キーテスター" : "打鍵ヒートマップ"}>
       {M2R_KEYS.map(key => {
         const { index, rot, rx, ry, x, y, isEncoder } = key;
         const n = counts[index];
@@ -35,6 +51,8 @@ function KeyStats({ data, testing }: { data: Diagnostics; testing: boolean }) {
         const filled = down || n > 0;
         return <g key={index} transform={`rotate(${rot} ${rx} ${ry}) translate(${x} ${y})`}>
           <title>{`#${index + 1} ${key.side === "L" ? "左" : "右"}${fingers[finger(key)]} · ${n} 打${down ? "（押下中）" : ""}`}</title>
+          <g className="diag-arrival" style={{ animationDelay: `${(key.side === "L" ? 5 - key.col : key.col) * 38 + key.row * 24}ms` }}>
+          <g className="diag-cap">
           <rect x="4" y="4" width="92" height="92" rx={isEncoder ? 46 : 15} fill="var(--surface-subtle)" />
           {filled && <rect x="4" y="4" width="92" height="92" rx={isEncoder ? 46 : 15}
             fill={down ? "var(--status-green)" : "var(--accent)"} opacity={strength} />}
@@ -42,6 +60,10 @@ function KeyStats({ data, testing }: { data: Diagnostics; testing: boolean }) {
             fill={filled && strength > 0.65 ? "var(--accent-ink)" : "var(--ink)"}>
             {testing ? down ? "●" : n ? "✓" : index + 1 : n || "·"}
           </text>
+          <rect className="diag-ring" x="4" y="4" width="92" height="92" rx={isEncoder ? 46 : 15}
+            stroke="var(--accent)" strokeWidth="4" fill="none" opacity="0" />
+          </g>
+          </g>
         </g>;
       })}
     </svg>
@@ -52,7 +74,9 @@ function KeyStats({ data, testing }: { data: Diagnostics; testing: boolean }) {
         <tbody>{(["L", "R"] as const).map(side => {
           const sum = byHand[side].reduce((a, b) => a + b, 0);
           return <tr key={side}><th scope="row">{side === "L" ? "左" : "右"} {total ? `${(100 * sum / total).toFixed(1)}%` : "—"}</th>
-            {byHand[side].map((n, i) => <td key={i}>{n.toLocaleString()}</td>)}
+            {byHand[side].map((n, i) => <td key={i}>{n.toLocaleString()}
+              <span className="diag-meter" aria-hidden="true"><span style={{ transform: `scaleX(${n / Math.max(1, ...byHand.L, ...byHand.R)})` }} /></span>
+            </td>)}
           </tr>;
         })}</tbody>
       </table>
@@ -80,7 +104,7 @@ export function DiagnosticsView({ status }: { status: KeyboardStatus }) {
         setData(next);
         setError("");
         if (!next) return;
-        if (next.active) delay = testing ? 250 : 1500;
+        if (next.active) delay = testing ? 250 : 400;
       } catch (e) {
         if (sequence.current !== id) return;
         setError(String(e));
