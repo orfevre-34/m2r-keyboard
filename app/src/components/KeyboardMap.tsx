@@ -5,13 +5,14 @@ interface KeyboardMapProps {
   bindings: string[];
   macros?: KeymapMacro[];
   selectedIndex: number;
+  editKey?: (index: number) => React.ButtonHTMLAttributes<HTMLButtonElement>;
   onSelect: (index: number) => void;
 }
 
 const CANVAS_W = 1360;
 const CANVAS_H = 535;
 
-export function KeyboardMap({ bindings, macros, selectedIndex, onSelect }: KeyboardMapProps) {
+export function KeyboardMap({ bindings, macros, selectedIndex, onSelect, editKey }: KeyboardMapProps) {
   return (
     <div className="kb-stage" role="group" aria-label="M2R 物理キーレイアウト">
       {M2R_KEYS.map((k) => {
@@ -44,6 +45,7 @@ export function KeyboardMap({ bindings, macros, selectedIndex, onSelect }: Keybo
               transform: k.rot !== 0 ? `rotate(${k.rot}deg)` : undefined,
             }}
             onClick={() => onSelect(k.index)}
+            {...editKey?.(k.index)}
             title={`${summary} (${raw})`}
             aria-pressed={selectedIndex === k.index}
             aria-label={`${k.side === "L" ? "左" : "右"} R${k.row}C${k.col}${

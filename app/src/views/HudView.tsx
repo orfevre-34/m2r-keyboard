@@ -8,7 +8,7 @@ import {
   formatBindingLabel,
   formatBindingSummary,
 } from "../data/m2rLayout";
-import { alternateBinding } from "../data/alphabet";
+import { alternateBinding, deviceLayout, libraryKey, readLibrary } from "../data/alphabet";
 import type {
   EncoderLiveState,
   AppSettings,
@@ -94,6 +94,14 @@ export function HudView() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [alternateDevice, setAlternateDevice] = useState("");
+  const [layouts, setLayouts] = useState(readLibrary);
+  useEffect(() => {
+    function reload(e: StorageEvent) {
+      if (e.key === libraryKey) setLayouts(readLibrary());
+    }
+    window.addEventListener("storage", reload);
+    return () => window.removeEventListener("storage", reload);
+  }, []);
   const [alphabet, setAlphabet] = useState("");
   function updateStatus(status: KeyboardStatus) {
     setBleLive(status.layerNotifyAvailable);
@@ -297,6 +305,9 @@ export function HudView() {
             <Layers size={14} strokeWidth={1.5} />
             {safeIdx}: {currentLayer?.displayName ?? "Base"}
           </span>
+          {alphabet && <span className="hud-layer-pill layout-name" data-tauri-drag-region>
+            {deviceLayout(layouts, alphabet).name}
+          </span>}
           {encoderDesc && (
             <span
               className={`hud-enc-pill${encoderDesc.mode === 3 ? " accent" : ""}`}

@@ -40,6 +40,7 @@ interface KeymapViewProps {
   btBusy: boolean;
   onChangeLayers: (layers: KeymapLayer[]) => void;
   onOpenMacros: () => void;
+  onOpenLayouts: () => void;
   onOpenEncoder: () => void;
   onSaveConfig: () => void;
   onSwitchToBle: () => void;
@@ -94,6 +95,7 @@ export function KeymapView({
   btBusy,
   onChangeLayers,
   onOpenMacros,
+  onOpenLayouts,
   onOpenEncoder,
   onSaveConfig,
   onSwitchToBle,
@@ -365,6 +367,7 @@ export function KeymapView({
         </div>
 
         <div className="km-actions">
+          <button className="btn btn-sm" onClick={onOpenLayouts}>英字配列</button>
           {studio?.connected ? (
             <>
               {!studio.unlocked && (

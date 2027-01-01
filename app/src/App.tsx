@@ -1,3 +1,4 @@
+import { useLayouts } from "./views/DoubleClick";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -261,6 +262,17 @@ export function App() {
       setToast((prev) => (prev === msg ? null : prev));
     }, 3200);
   }, []);
+
+  const layouts = useLayouts(bundle?.layers[0]?.bindings ?? [],
+    status.connected && status.encoderLiveAvailable ? encoderLive?.doubleClick ?? null : null,
+    encoderLiveBusy, async (alternate, keys) => {
+      setEncoderLiveBusy(true);
+      try {
+        setEncoderLive(await invoke<EncoderLiveState>("set_double_click", { alternate, keys }));
+      } finally {
+        setEncoderLiveBusy(false);
+      }
+    }, notify);
 
   const refreshDrivesAndArtifacts = useCallback(async () => {
     try {
@@ -1412,7 +1424,7 @@ export function App() {
               {usbLive ? (status.dongle?.right ? "ドングル接続へ" : "Bluetooth 接続へ") : "USB 接続へ"}
             </button>
             {status.connected && status.alternateLayout && (
-              <span className="badge badge-accent" title="左エンコーダーを2回押すと元の配列に戻ります">英字配列 切替中</span>
+              <span className="badge badge-accent" title="左エンコーダーを2回押すと元の配列に戻ります">{layouts.active?.name ?? "英字配列"}</span>
             )}
             {status.connected && status.gameMode && (
               <span className="badge badge-accent" title="左エンコーダーを素早く2回押すと通常モードに戻ります">ゲームモード</span>
@@ -1480,6 +1492,7 @@ export function App() {
                 invoke("broadcast_keymap_preview", { layers }).catch(() => {});
               }}
               onOpenMacros={() => setTab("macro")}
+              onOpenLayouts={layouts.open}
               onOpenEncoder={() => setTab("encoder")}
               onSaveConfig={handleSaveConfig}
               onSwitchToBle={() => handleSetOutputTransport("ble")}
@@ -1614,15 +1627,7 @@ export function App() {
               }}
               onJumpToFirmware={() => setTab("firmware")}
               onSetMacInvertScroll={handleSetMacInvertScroll}
-              onDoubleClickSave={async (alternate, keys) => {
-                setEncoderLiveBusy(true);
-                try {
-                  setEncoderLive(await invoke<EncoderLiveState>("set_double_click", { alternate, keys }));
-                  notify("ダブルクリックの動作を本体に保存しました");
-                } finally {
-                  setEncoderLiveBusy(false);
-                }
-              }}
+              doubleClick={layouts.controls}
               onLivePull={handleEncoderLivePull}
               onLivePushLayer={handleEncoderLivePushLayer}
               onLivePushSpeeds={handleEncoderLivePushSpeeds}
@@ -1722,6 +1727,7 @@ export function App() {
           )}
         </div>
       </main>
+      {layouts.editor}
 
       {toast && (
         <div className="toast" role="status" aria-live="polite">

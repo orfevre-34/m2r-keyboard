@@ -2965,23 +2965,28 @@ label.btn:focus-within {
   outline-offset: 2px;
 }
 
-dialog.alphabet-dialog { max-width: 560px; }
-.alphabet-dialog .select { margin: 6px 0 14px; }
-.alphabet-dialog .row-control { flex-wrap: wrap; gap: 6px; }
-.alphabet-grid { display: grid; gap: 6px; margin: 16px 0 12px; }
-.alphabet-grid > div { display: flex; gap: 4px; justify-content: center; }
-.alphabet-grid .btn {
-  flex: 0 1 calc(10% - 4px);
-  min-width: 0;
-  height: 50px;
-  display: grid;
-  gap: 0;
-  padding: 3px 0;
-  font-size: 16px;
+dialog.layouts { max-width: 1020px; padding: 0; max-height: calc(100vh - 32px); }
+.layouts header, .layouts footer { display: flex; align-items: center; gap: 8px; }
+.layouts > header, .layouts footer { padding: 14px 20px; }
+dialog.layouts h1, .layouts strong, .layouts footer span { flex: 1; margin: 0; overflow-wrap: anywhere; }
+.layouts-body { display: grid; grid-template-columns: 180px minmax(0, 1fr); border-block: 1px solid var(--border); }
+.layouts aside { background: var(--surface-subtle); padding: 0 10px 12px; overflow: auto; max-height: min(450px, 68vh); }
+.layouts aside div > small { display: block; padding: 16px 9px 6px; color: var(--ink-secondary); }
+.layouts aside button {
+  display: flex; gap: 4px; align-items: center; width: 100%; border: none;
+  font: inherit; font-size: 13px; color: var(--ink); background: transparent;
+  padding: 10px 9px; cursor: pointer; border-radius: var(--radius-sm);
 }
-.alphabet-grid small { color: var(--ink-secondary); font-size: 10px; }
-.alphabet-grid [aria-pressed="true"] {
-  color: var(--accent);
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
+.layouts aside span { text-align: left; flex: 1; overflow-wrap: anywhere; }
+.layouts aside button:hover { background: var(--keycap-hover); }
+.layouts aside [aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.layouts section { display: grid; gap: 6px; padding: 16px 20px; min-width: 0; grid-template-columns: minmax(0,1fr); }
+.layouts .input { flex: 1; min-width: 0; }
+.layout-board { margin: 10px 0; }
+.layout-board .kb-stage { width: 100%; }
+.layout-board .kb-key:disabled { opacity: .4; cursor: default; }
+.layout-board .kb-key:enabled { cursor: grab; }
+.layout-board .kb-key:enabled:active { cursor: grabbing; }
+.layout-board .kb-key span { pointer-events: none; }
+.layouts footer { color: var(--ink-secondary); font-size: 12px; }
+.hud-layer-pill.layout-name { display: block; line-height: 24px; max-width: 136px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
