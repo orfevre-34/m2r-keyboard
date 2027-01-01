@@ -2600,6 +2600,28 @@ fn acquire_single_instance(is_autostart: bool) -> Option<SingleInstanceGuard> {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn macos_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::default(app)?;
+    // Tauri の標準メニューでは先頭がアプリメニューで、末尾が「終了」です。
+    // ⌘Q だけを変更し、OS やアップデーターからの終了要求はそのまま処理します。
+    let items = menu.items()?;
+    if let Some(submenu) = items.first().and_then(|item| item.as_submenu()) {
+        let entries = submenu.items()?;
+        if let Some(quit) = entries.last().and_then(|item| item.as_predefined_menuitem()) {
+            submenu.remove(quit)?;
+            submenu.append(&MenuItem::with_id(
+                app,
+                "close-main",
+                "M2R Console を閉じる",
+                true,
+                Some("Cmd+Q"),
+            )?)?;
+        }
+    }
+    Ok(menu)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(windows)]
@@ -2632,7 +2654,19 @@ pub fn run() {
         ota_waiting: Mutex::new(None),
     });
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(macos_menu).on_menu_event(|app, event| {
+        if event.id().as_ref() == "close-main" {
+            if let Some(window) = app.get_webview_window("main") {
+                // ⌘W と同じ CloseRequested で、現在の常駐設定を参照します。
+                if let Err(err) = window.close() {
+                    eprintln!("メイン画面を閉じられませんでした: {err}");
+                }
+            }
+        }
+    });
+    let app = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_state.clone())
         .setup(move |app| {

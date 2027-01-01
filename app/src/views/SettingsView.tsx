@@ -13,10 +13,16 @@ interface SettingsViewProps {
   onOpenReleasePage: (url: string) => void;
 }
 
+const IS_MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent);
+
 const startupOptions = [
   ["autoStart", "ログイン時に自動起動する", ""],
   ["startHidden", "起動時にウィンドウを非表示にする", "手動で起動した場合も非表示になります。トレイやメニューバーから開けます"],
-  ["closeToTray", "ウィンドウを閉じた後も常駐する", ""],
+  [
+    "closeToTray",
+    "ウィンドウを閉じた後も常駐する",
+    IS_MAC ? "オンのときは⌘Qでも常駐します。完全に終了するにはメニューバーのアイコンから「終了」を選びます。" : "",
+  ],
 ] as const;
 
 export function SettingsView({
