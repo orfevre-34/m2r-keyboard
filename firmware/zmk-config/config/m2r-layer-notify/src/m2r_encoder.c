@@ -533,27 +533,73 @@ void m2r_hold_adjust(const char *name, int *term_ms, bool *prefer) {
 
 /* ---------- BLE GATT シリアライズ / Write ハンドラ ---------- */
 
-/* Opt-in, RAM only. No keycodes, timestamps or ordered events are retained. */
+/* Only the opt-in flag and aggregate counts survive a reboot. */
+#define DIAG_KEY "m2r/diag1"
 static struct k_spinlock diag_lock;
-static int64_t diag_until;
-static uint16_t presses[M2R_DIAG_KEYS];
+static K_MUTEX_DEFINE(diag_store_lock);
+static struct diag_state {
+    uint32_t enabled;
+    uint32_t presses[M2R_DIAG_KEYS];
+} diag;
 static uint8_t held[6];
+
+static int diag_load(const char *name, size_t len, settings_read_cb read_cb, void *arg) {
+    struct diag_state saved;
+    if (len != sizeof(saved) || read_cb(arg, &saved, len) != len || saved.enabled > 1) return -EINVAL;
+    k_spinlock_key_t key = k_spin_lock(&diag_lock);
+    diag = saved;
+    k_spin_unlock(&diag_lock, key);
+    return 0;
+}
+SETTINGS_STATIC_HANDLER_DEFINE(m2r_diag_store, DIAG_KEY, NULL, diag_load, NULL, NULL);
+
+/* Serialize flash writes without blocking key events. Action 2 clears only the counts. */
+static int diag_save(int action) {
+    k_mutex_lock(&diag_store_lock, K_FOREVER);
+    k_spinlock_key_t key = k_spin_lock(&diag_lock);
+    struct diag_state saved = diag;
+    k_spin_unlock(&diag_lock, key);
+    if (action == 2) memset(saved.presses, 0, sizeof(saved.presses));
+    else if (action >= 0) saved.enabled = action;
+    int err = settings_save_one(DIAG_KEY, &saved, sizeof(saved));
+    if (!err && action >= 0) {
+        key = k_spin_lock(&diag_lock);
+        if (action == 2) memset(diag.presses, 0, sizeof(diag.presses));
+        diag.enabled = saved.enabled;
+        if (!diag.enabled) memset(held, 0, sizeof(held));
+        k_spin_unlock(&diag_lock, key);
+    }
+    k_mutex_unlock(&diag_store_lock);
+    return err;
+}
+
+static void diag_checkpoint(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(diag_work, diag_checkpoint);
+static void diag_checkpoint(struct k_work *work) {
+    if (diag_save(-1)) k_work_schedule(&diag_work, K_MINUTES(15));
+}
 
 static int diag_position(const zmk_event_t *eh) {
     const struct zmk_position_state_changed *ev = as_zmk_position_state_changed(eh);
     if (!ev || ev->position >= M2R_DIAG_KEYS) return ZMK_EV_EVENT_BUBBLE;
     unsigned int i = ev->position;
     k_spinlock_key_t key = k_spin_lock(&diag_lock);
-    if (k_uptime_get() < diag_until) {
+    bool changed = false;
+    if (diag.enabled) {
         uint8_t mask = BIT(i % 8);
         if (ev->state) {
-            if (!(held[i / 8] & mask) && presses[i] < UINT16_MAX) presses[i]++;
+            if (!(held[i / 8] & mask) && diag.presses[i] < UINT32_MAX) {
+                diag.presses[i]++;
+                changed = true;
+            }
             held[i / 8] |= mask;
         } else {
             held[i / 8] &= ~mask;
         }
     }
     k_spin_unlock(&diag_lock, key);
+    /* Schedule once from the first press, not 15 minutes after the last press. */
+    if (changed) k_work_schedule(&diag_work, K_MINUTES(15));
     return ZMK_EV_EVENT_BUBBLE;
 }
 ZMK_LISTENER(m2r_diag, diag_position);
@@ -565,15 +611,14 @@ static void diag_read(uint8_t *out) {
     extern void m2r_rf_quality(uint32_t *, uint32_t *, uint32_t *);
     m2r_rf_quality(&sent, &missed, &reconnects);
 #endif
-    out[0] = 0xd1;
+    out[0] = 0xd2;
     sys_put_le32(sent, out + 2);
     sys_put_le32(missed, out + 6);
     sys_put_le32(reconnects, out + 10);
     k_spinlock_key_t key = k_spin_lock(&diag_lock);
-    out[1] = k_uptime_get() < diag_until;
-    if (!out[1]) memset(held, 0, sizeof(held));
+    out[1] = diag.enabled;
     memcpy(out + 14, held, sizeof(held));
-    for (int i = 0; i < M2R_DIAG_KEYS; i++) sys_put_le16(presses[i], out + 20 + i * 2);
+    for (int i = 0; i < M2R_DIAG_KEYS; i++) sys_put_le32(diag.presses[i], out + 20 + i * 4);
     k_spin_unlock(&diag_lock, key);
 }
 
@@ -633,12 +678,7 @@ int m2r_encoder_handle_write(const uint8_t *data, size_t len) {
     switch (cmd) {
     case 0x0c: {
         if (len != 2 || data[1] > 2) return -EINVAL;
-        k_spinlock_key_t key = k_spin_lock(&diag_lock);
-        memset(held, 0, sizeof(held));
-        if (data[1]) memset(presses, 0, sizeof(presses));
-        diag_until = data[1] == 1 ? k_uptime_get() + 3600000 : 0;
-        k_spin_unlock(&diag_lock, key);
-        return 0;
+        return diag_save(data[1]);
     }
     case 0x0b: {
         if (len != 4 || data[3] > 3) return -EINVAL;

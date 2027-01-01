@@ -16,7 +16,7 @@
 #define M2R_ENC_LAYER_ENTRY_SIZE 10
 /* 末尾にトラックボールの追加ペイロード (感度 + 精密モード = M2R_TB_READ_TOTAL_SIZE バイト) が付くことがあります */
 #define M2R_DIAG_KEYS 43
-#define M2R_DIAG_SIZE (2 + 12 + 6 + M2R_DIAG_KEYS * 2)
+#define M2R_DIAG_SIZE (2 + 12 + 6 + M2R_DIAG_KEYS * 4)
 #define M2R_ENC_READ_BUF_MAX \
     (M2R_ENC_HEADER_SIZE + M2R_ENC_MAX_LAYERS * M2R_ENC_LAYER_ENTRY_SIZE + M2R_TB_READ_TOTAL_SIZE + 4 + M2R_DIAG_SIZE)
 
