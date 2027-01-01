@@ -87,7 +87,7 @@
   --dur-fast: 140ms;
   --dur-med: 180ms;
   /* メニューのアイコンだけで使う。終わりにわずかに行き過ぎてから止まる */
-  --dur-icon: 900ms;
+  --dur-icon: 700ms;
 
   accent-color: var(--accent);
 
@@ -485,7 +485,6 @@ input[type="number"]::-webkit-inner-spin-button {
   .nav-item.active .im-roll {
     transform-origin: 9px 7.2px;
     animation-name: im-roll;
-
   }
 
   /* エンコーダー: 溝が送られ、矢印が上下に開く */
@@ -517,15 +516,18 @@ input[type="number"]::-webkit-inner-spin-button {
     animation-delay: calc(var(--dur-icon) * .3);
   }
 
-  /* 設定: 2 つのつまみが逆向きに動く。線の長さもつまみに合わせて変える */
-  .nav-item.active .im-knob-right { animation-name: im-knob-right; }
-  .nav-item.active .im-knob-left { animation-name: im-knob-left; }
-  /* 伸び縮みしても線の端の丸みを変えない */
-  .nav-item.active [class^="im-rail"] { vector-effect: non-scaling-stroke; }
-  .nav-item.active .im-rail-left { transform-origin: 1.5px 9px; }
-  .nav-item.active .im-rail-right { transform-origin: 16.5px 9px; }
-  .nav-item.active .im-rail-grow { animation-name: im-rail-grow; }
-  .nav-item.active .im-rail-shrink { animation-name: im-rail-shrink; }
+  /* 一般設定: 固定したレールの上を、上段、下段の順にスライドする。 */
+  .nav-item.active .im-knob-right,
+  .nav-item.active .im-knob-left {
+    animation-name: im-slide;
+    animation-duration: calc(var(--dur-icon) * .8);
+    animation-timing-function: cubic-bezier(.32, 0, .22, 1.22);
+  }
+  .nav-item.active .im-knob-right { --slide-from: -6px; }
+  .nav-item.active .im-knob-left {
+    --slide-from: 6px;
+    animation-delay: calc(var(--dur-icon) * .2);
+  }
 }
 
 @keyframes im-signal {
@@ -574,18 +576,9 @@ input[type="number"]::-webkit-inner-spin-button {
 @keyframes im-tray {
   40% { transform: translateY(0.9px); }
 }
-/* つまみの移動量 3 に対し、線は 6.4 と 3.4 の間で伸び縮みする */
-@keyframes im-knob-right {
-  from { transform: translateX(-3px); }
-}
-@keyframes im-knob-left {
-  from { transform: translateX(3px); }
-}
-@keyframes im-rail-grow {
-  from { transform: scaleX(0.53125); }
-}
-@keyframes im-rail-shrink {
-  from { transform: scaleX(1.88235); }
+@keyframes im-slide {
+  from { transform: translateX(var(--slide-from)); }
+  to { transform: translateX(0); }
 }
 
 .sidebar-footer {

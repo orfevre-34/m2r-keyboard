@@ -117,12 +117,11 @@ export const FirmwareIcon = icon(
 /** つまみを動かす調整 */
 export const SettingsIcon = icon(
   <>
-    <path className="im-rail-grow im-rail-left" d="M1.5 5.5h6.4" />
-    <path className="im-rail-shrink im-rail-right" d="M13.1 5.5h3.4" />
-    <path className="im-rail-shrink im-rail-left" d="M1.5 12.5h3.4" />
-    <path className="im-rail-grow im-rail-right" d="M10.1 12.5h6.4" />
-    <circle className="im-knob-right" cx={10.5} cy={5.5} r={2.6} />
-    <circle className="im-knob-left" cx={7.5} cy={12.5} r={2.6} fill="currentColor" />
+    <path d="M1.5 5.5h15M1.5 12.5h15" />
+    <g fill="currentColor" stroke="none">
+      <circle className="im-knob-right" cx={12} cy={5.5} r={2.6} />
+      <circle className="im-knob-left" cx={6} cy={12.5} r={2.6} />
+    </g>
   </>
 );
 
