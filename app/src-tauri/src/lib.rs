@@ -119,8 +119,23 @@ fn show_settings(app: &AppHandle) {
     let _ = app.emit_to("main", "open-settings", ());
 }
 
+// 常駐中はメニューバーから操作でき、HUD や通知を表示しても Dock には表示しない。
+#[cfg(target_os = "macos")]
+fn set_main_window_dock_visibility(app: &AppHandle, visible: bool) {
+    let policy = if visible {
+        tauri::ActivationPolicy::Regular
+    } else {
+        tauri::ActivationPolicy::Accessory
+    };
+    if let Err(err) = app.set_activation_policy(policy) {
+        eprintln!("Dock の表示を変更できませんでした: {err}");
+    }
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
+        #[cfg(target_os = "macos")]
+        set_main_window_dock_visibility(app, true);
         let _ = win.unminimize();
         let _ = win.show();
         #[cfg(windows)]
@@ -168,6 +183,8 @@ fn toggle_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         if visible_and_not_minimized(&win) {
             let _ = win.hide();
+            #[cfg(target_os = "macos")]
+            set_main_window_dock_visibility(app, false);
             #[cfg(windows)]
             if let Ok(hwnd) = win.hwnd() {
                 unsafe {
@@ -2742,6 +2759,10 @@ pub fn run() {
                 }
             });
 
+            #[cfg(target_os = "macos")]
+            if initial_settings.start_hidden {
+                set_main_window_dock_visibility(&handle, false);
+            }
             if !initial_settings.start_hidden {
                 show_main_window(&handle);
             }
@@ -2759,6 +2780,8 @@ pub fn run() {
                 if state.settings.lock().unwrap().close_to_tray {
                     api.prevent_close();
                     hide_main_window_raw(window);
+                    #[cfg(target_os = "macos")]
+                    set_main_window_dock_visibility(window.app_handle(), false);
                 } else {
                     window.app_handle().exit(0);
                 }
