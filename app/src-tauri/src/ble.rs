@@ -117,6 +117,31 @@ fn parse_hold_timing(extra: &[u8]) -> Option<HoldTiming> {
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Diagnostics {
+    active: bool,
+    sent: u32,
+    missed: u32,
+    reconnects: u32,
+    held: Vec<bool>,
+    presses: Vec<u16>,
+}
+
+fn parse_diagnostics(extra: &[u8]) -> Option<Diagnostics> {
+    parse_hold_timing(extra)?;
+    let offset = if extra[0] == M2R_TB_READ_ID { M2R_TB_READ_SIZE + M2R_TB_PREC_READ_SIZE } else { 0 };
+    let data = extra.get(offset + 4..)?.get(..106)?;
+    if data[0] != 0xd1 || data[1] > 1 { return None; }
+    let word = |i| u32::from_le_bytes([data[i], data[i+1], data[i+2], data[i+3]]);
+    Some(Diagnostics {
+        active: data[1] == 1,
+        sent: word(2), missed: word(6), reconnects: word(10),
+        held: (0..43).map(|i| data[14 + i / 8] & (1 << (i % 8)) != 0).collect(),
+        presses: data[20..].chunks_exact(2).map(|v| u16::from_le_bytes([v[0], v[1]])).collect(),
+    })
+}
+
 /// キーボード本体のエンコーダーライブ設定スナップショット
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -127,6 +152,8 @@ pub struct EncoderLiveState {
     pub automouse: Option<(u8, bool)>,
     #[serde(default)]
     pub hold_timing: Option<HoldTiming>,
+    #[serde(default)]
+    pub diagnostics: Option<Diagnostics>,
     pub available: bool,
     pub dirty: bool,
     pub scroll_normal: u16,
@@ -626,6 +653,7 @@ pub fn parse_encoder_live_state(bytes: &[u8]) -> Option<EncoderLiveState> {
 
     Some(EncoderLiveState {
         trackball: parse_trackball_live_state(&bytes[8 + layer_count * 10..]),
+        diagnostics: parse_diagnostics(&bytes[8 + layer_count * 10..]),
         hold_timing: parse_hold_timing(&bytes[8 + layer_count * 10..]),
         automouse: (bytes[7] & 0x80 != 0).then_some((bytes[7] & 31, bytes[7] & 0x40 != 0)),
         available: true,
@@ -2267,6 +2295,22 @@ pub fn write_m2r_host_os(device_id: &str, payload: &[u8]) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostics_require_a_complete_extension() {
+        let mut data = vec![0x48, 16, 20, 0, 0xd1, 1];
+        data.resize(110, 0);
+        data[6..10].copy_from_slice(&70000u32.to_le_bytes());
+        data[23] = 4;
+        data[108..].copy_from_slice(&321u16.to_le_bytes());
+        for n in 0..110 { assert!(parse_diagnostics(&data[..n]).is_none()); }
+        let diag = parse_diagnostics(&data).unwrap();
+        assert!(diag.active && diag.held[42] && !diag.held[41]);
+        assert_eq!((diag.sent, diag.presses[42]), (70000, 321));
+        let mut tb = vec![M2R_TB_READ_ID; M2R_TB_READ_SIZE + M2R_TB_PREC_READ_SIZE];
+        tb.extend(data);
+        assert_eq!(parse_diagnostics(&tb), Some(diag));
+    }
 
     #[cfg(windows)]
     #[test]

@@ -320,14 +320,14 @@ export function TrackballView({
 
             <div className="section-row wrap-row">
               <div className="row-label">
-                <span className="row-title">動き出しの速さ</span>
+                <span className="row-title">省電力プリセット</span>
                 <span className="row-desc">
                   {precision
-                    ? "短くすると待機後の動き出しが速くなり、電池の消費が増えます"
+                    ? "トラックボールの待機中の確認間隔です。短いほど動き出しが速くなります"
                     : unavailableText}
                 </span>
               </div>
-              <div className="segment" role="group" aria-label="動き出しの速さ">
+              <div className="segment" role="group" aria-label="トラックボールの省電力プリセット">
                 {IDLE_CAP_MS.map((ms, code) => (
                   <button
                     key={ms}
@@ -335,10 +335,10 @@ export function TrackballView({
                     className={`segment-btn${precision?.idleCode === code ? " active" : ""}`}
                     aria-pressed={precision?.idleCode === code}
                     disabled={precisionOff}
-                    title={`待機中の確認間隔の上限 ${ms} ms${code === 0 ? "（省電力・標準）" : ""}`}
+                    title={`待機中の確認間隔の上限 ${ms} ms`}
                     onClick={() => live?.onPrecisionChange({ idleCode: code })}
                   >
-                    {code === 0 ? "標準 (省電力)" : `${ms} ms`}
+                    {["電池持ち優先", "標準", "高速", "応答速度優先"][code]} · {ms} ms
                   </button>
                 ))}
               </div>

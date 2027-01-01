@@ -1,0 +1,22 @@
+.diag-page {
+  display: grid;
+  gap: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.diag-page .stage { display: grid; gap: 14px; }
+.diag-page p { margin: 0; }
+.diag-line, .diag-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.diag-line { justify-content: space-between; }
+.diag-line > span { color: var(--ink-secondary); }
+.diag-line progress { flex: 1; accent-color: var(--accent); }
+.diag-map { width: 100%; max-height: 330px; }
+.diag-hands { width: 100%; border-collapse: collapse; text-align: right; }
+.diag-hands caption { text-align: left; padding-bottom: 6px; }
+.diag-hands th, .diag-hands td { padding: 6px; border-bottom: 1px solid var(--border); }
+.diag-hands th:first-child { text-align: left; }
+.diag-hands thead { color: var(--ink-secondary); }

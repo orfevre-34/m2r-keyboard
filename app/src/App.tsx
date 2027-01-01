@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  Activity,
   Bluetooth,
   Download,
   Layers,
@@ -52,6 +53,7 @@ import {
   TaskbarIcon,
   TrackballIcon,
 } from "./components/Icons";
+import { DiagnosticsView } from "./views/DiagnosticsView";
 import { BatteryView } from "./views/BatteryView";
 import { LinkStatus } from "./components/LinkStatus";
 import { TrackballView } from "./views/TrackballView";
@@ -79,6 +81,7 @@ type NavTab =
   | "keymap"
   | "macro"
   | "battery"
+  | "diagnostics"
   | "trackball"
   | "encoder"
   | "led"
@@ -166,6 +169,7 @@ const TAB_META: Record<NavTab, { title: string }> = {
   macro: {
     title: "マクロ",
   },
+  diagnostics: { title: "打鍵 & 通信診断" },
   battery: {
     title: "バッテリー & 接続",
   },
@@ -1253,6 +1257,7 @@ export function App() {
     { id: "encoder", label: "エンコーダー", icon: EncoderIcon },
     { id: "led", label: "LED インジケータ", icon: LedIcon },
     { id: "widget", label: IS_MAC ? "メニューバー" : "タスクバー", icon: IS_MAC ? MenuBarIcon : TaskbarIcon },
+    { id: "diagnostics", label: "打鍵 & 通信診断", icon: () => <Activity size={18} strokeWidth={1.6} /> },
     { id: "firmware", label: "ビルド & 書込", icon: FirmwareIcon },
   ];
 
@@ -1480,6 +1485,9 @@ export function App() {
             />
           )}
 
+          {tab === "diagnostics" && (
+            <DiagnosticsView key={`${status.deviceId}:${status.linkMode}:${status.connected}`} status={status} />
+          )}
           {tab === "battery" && !libraryLoading && (
             <BatteryView
               status={status}

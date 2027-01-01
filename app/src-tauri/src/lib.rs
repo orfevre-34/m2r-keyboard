@@ -1786,6 +1786,13 @@ async fn encoder_live_read(state: State<'_, Arc<AppState>>) -> Result<EncoderLiv
 }
 
 #[tauri::command]
+async fn set_diagnostics(state: State<'_, Arc<AppState>>, action: u8) -> Result<EncoderLiveState, String> {
+    if action > 2 { return Err("不明な計測操作です".into()); }
+    write_encoder_payload(state.inner(), vec![0x0c, action]).await?;
+    read_encoder_live_inner(state.inner()).await
+}
+
+#[tauri::command]
 async fn set_hold_timing(
     state: State<'_, Arc<AppState>>, mod_ms: u16, layer_ms: u16, prefer_hold: bool, save: bool,
 ) -> Result<EncoderLiveState, String> {
@@ -2844,6 +2851,7 @@ pub fn run() {
             set_mac_invert_scroll,
             encoder_live_read,
             set_hold_timing,
+            set_diagnostics,
             set_automouse,
             encoder_live_set_layer,
             encoder_live_set_speeds,

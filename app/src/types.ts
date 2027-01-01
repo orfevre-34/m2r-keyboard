@@ -82,7 +82,17 @@ export interface TrackballPrecision {
   idleCode: number;
 }
 
+export interface Diagnostics {
+  active: boolean;
+  sent: number;
+  missed: number;
+  reconnects: number;
+  presses: number[];
+  held: boolean[];
+}
+
 export interface EncoderLiveState {
+  diagnostics?: Diagnostics | null;
   trackball?: TrackballLiveState | null;
   automouse: [number, boolean] | null;
   holdTiming: { modMs: number; layerMs: number; preferHold: boolean; dirty: boolean } | null;
