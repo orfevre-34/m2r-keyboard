@@ -56,7 +56,7 @@ function KeyStats({ data, testing }: { data: Diagnostics; testing: boolean }) {
           <rect x="4" y="4" width="92" height="92" rx={isEncoder ? 46 : 15} fill="var(--surface-subtle)" />
           {filled && <rect x="4" y="4" width="92" height="92" rx={isEncoder ? 46 : 15}
             fill={down ? "var(--status-green)" : "var(--accent)"} opacity={strength} />}
-          <text x="50" y="51" textAnchor="middle" dominantBaseline="central" fontSize={n >= 1000 ? 24 : 32}
+          <text x="50" y="51" textAnchor="middle" dominantBaseline="central" fontSize={testing ? 32 : Math.min(32, 128 / String(n).length)}
             fill={filled && strength > 0.65 ? "var(--accent-ink)" : "var(--ink)"}>
             {testing ? down ? "●" : n ? "✓" : index + 1 : n || "·"}
           </text>
@@ -87,6 +87,9 @@ function KeyStats({ data, testing }: { data: Diagnostics; testing: boolean }) {
 export function DiagnosticsView({ status }: { status: KeyboardStatus }) {
   const [data, setData] = useState<Diagnostics | null>();
   const [testing, setTesting] = useState(false);
+  const [baseline, setBaseline] = useState<number[]>([]);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [writeError, setWriteError] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const sequence = useRef(0);
@@ -118,11 +121,16 @@ export function DiagnosticsView({ status }: { status: KeyboardStatus }) {
   async function change(action: 0 | 1 | 2) {
     sequence.current++;
     setBusy(true);
+    setConfirmClear(false);
+    setWriteError("");
     setError("");
     try {
       const result = await invoke<EncoderLiveState>("set_diagnostics", { action });
-      setData(result.diagnostics ?? null);
-    } catch (e) { setError(String(e)); }
+      const next = result.diagnostics ?? null;
+      setData(next);
+      if (action === 2 || !next?.persistent) setBaseline([]);
+      if (action !== 2 && next?.active !== (action === 1)) setWriteError("本体に設定を保存できませんでした。");
+    } catch (e) { setWriteError(String(e)); }
     finally { setBusy(false); }
   }
 
@@ -132,24 +140,40 @@ export function DiagnosticsView({ status }: { status: KeyboardStatus }) {
         <div className="segment" role="group" aria-label="打鍵の表示">
           {["ヒートマップ", "キーテスター"].map((label, i) => <button key={label}
             className={`segment-btn${testing === !!i ? " active" : ""}`}
-            aria-pressed={testing === !!i} onClick={() => setTesting(!!i)}>{label}</button>)}
+            aria-pressed={testing === !!i} onClick={() => {
+              if (i && !testing) setBaseline(data?.presses ?? []);
+              setTesting(!!i);
+              setConfirmClear(false);
+            }}>{label}</button>)}
         </div>
         {ready && data && <div className="diag-actions">
-          <button className="btn btn-sm" disabled={busy} onClick={() => change(2)}>消去</button>
-          <button className="btn btn-sm btn-accent" disabled={busy} onClick={e => {
-            e.currentTarget.blur();
-            void change(data.active ? 0 : 1);
-          }}>{data.active ? "計測を停止" : data.presses.some(Boolean) ? "新しく計測" : "計測を開始"}</button>
+          {testing ? <button className="btn btn-sm" onClick={() => setBaseline(data.presses)}>テストをリセット</button>
+            : confirmClear ? <>
+              <button className="btn btn-sm" onClick={() => setConfirmClear(false)}>キャンセル</button>
+              <button className="btn btn-sm" disabled={busy} onClick={() => change(2)}>累計を消去する</button>
+            </> : <button className="btn btn-sm" disabled={busy} onClick={() => setConfirmClear(true)}>累計を消去</button>}
+          {data.persistent ? <>
+            <span id="record-label">打鍵を記録</span>
+            <button className="toggle" role="switch" aria-checked={data.active} aria-labelledby="record-label"
+              disabled={busy} onClick={() => change(data.active ? 0 : 1)} />
+          </> : <button className="btn btn-sm btn-accent" disabled={busy} onClick={() => change(data.active ? 0 : 1)}>
+            {data.active ? "計測を停止" : data.presses.some(Boolean) ? "新しく計測" : "計測を開始"}
+          </button>}
         </div>}
       </div>
       {!ready ? <p>対応する右側を接続してください。</p> : <>
+        {writeError && <p role="alert">{writeError}</p>}
         {error && <p role="alert">取得できません。{error}</p>}
         {data === null && <p>右側のファームウェアを v0.22.0 以降に更新してください。</p>}
         {data === undefined && !error && <p>本体から読み込み中…</p>}
         {data && <>
-          <p className="row-desc">{data.active ? "計測中" : "停止中"} · 開始すると前回の結果を消去し、本体で最長1時間計測します。入力文字や順序は保存しません。</p>
-          {testing && <p className="row-desc">通常のキー操作も実行されます。各キーを押して離してください。集計はヒートマップと共通です。</p>}
-          <KeyStats data={data} testing={testing} />
+          <p className="row-desc">{data.persistent
+            ? data.active ? "記録中 · Console を閉じても本体で打鍵数を記録します。入力文字や順序は保存しません。"
+              : "記録はオフです。オンにすると、前回の累計から記録を続けます。"
+            : "右側を v0.23.0 以降に更新すると常時記録できます。現在は開始のたびに累計が消え、1時間で停止します。"}</p>
+          {testing && <p className="row-desc">通常のキー操作も実行されます。テストをリセットしても累計は残ります。</p>}
+          <KeyStats key={String(testing)} data={testing ? { ...data, presses: data.presses.map((n, i) =>
+            n >= baseline[i] ? n - baseline[i] : n) } : data} testing={testing} />
         </>}
       </>}
     </section>

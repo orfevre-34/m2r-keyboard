@@ -83,6 +83,7 @@ export interface TrackballPrecision {
 }
 
 export interface Diagnostics {
+  persistent: boolean;
   active: boolean;
   sent: number;
   missed: number;

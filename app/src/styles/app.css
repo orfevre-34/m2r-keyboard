@@ -87,8 +87,7 @@
   --dur-fast: 140ms;
   --dur-med: 180ms;
   /* メニューのアイコンだけで使う。終わりにわずかに行き過ぎてから止まる */
-  --ease-settle: cubic-bezier(0.3, 1.45, 0.5, 1);
-  --dur-icon: 560ms;
+  --dur-icon: 900ms;
 
   accent-color: var(--accent);
 
@@ -441,28 +440,28 @@ input[type="number"]::-webkit-inner-spin-button {
     overflow: visible;
   }
   .nav-item.active [class^="im-"] {
-    animation: var(--dur-icon) var(--ease-settle) backwards;
+    /* 部品の遅延も含めて、どのメニューも同じ時間で動き終える。 */
+    animation: var(--dur-icon) ease-in-out backwards;
   }
 
   /* キーマップ: 左から順にキーを押す */
   .nav-item.active .im-key {
     animation-name: im-key;
-    animation-duration: 330ms;
-    animation-timing-function: var(--ease-out);
+    animation-duration: calc(var(--dur-icon) * .6);
   }
-  .nav-item.active .im-key:nth-child(2) { animation-delay: 75ms; }
-  .nav-item.active .im-key:nth-child(3) { animation-delay: 150ms; }
-  .nav-item.active .im-key:nth-child(4) { animation-delay: 225ms; }
+  .nav-item.active .im-key:nth-child(2) { animation-delay: calc(var(--dur-icon) * .12); }
+  .nav-item.active .im-key:nth-child(3) { animation-delay: calc(var(--dur-icon) * .24); }
+  .nav-item.active .im-key:nth-child(4) { animation-delay: calc(var(--dur-icon) * .36); }
   .nav-item.active .im-space {
     transform-origin: 9px 11.5px;
     animation-name: im-widen;
-    animation-duration: 390ms;
-    animation-delay: 240ms;
+    animation-duration: calc(var(--dur-icon) * .6);
+    animation-delay: calc(var(--dur-icon) * .4);
   }
 
   .nav-item.active .im-signal {
     stroke-dasharray: 1 1;
-    animation: im-signal 560ms ease-in-out backwards;
+    animation-name: im-signal;
   }
 
   /* マクロ: キーが押し込まれ、再生の印が進む */
@@ -472,7 +471,8 @@ input[type="number"]::-webkit-inner-spin-button {
   }
   .nav-item.active .im-play {
     animation-name: im-play;
-    animation-delay: 90ms;
+    animation-duration: calc(var(--dur-icon) * .85);
+    animation-delay: calc(var(--dur-icon) * .15);
   }
 
   /* バッテリー: 残量がたまる */
@@ -485,8 +485,7 @@ input[type="number"]::-webkit-inner-spin-button {
   .nav-item.active .im-roll {
     transform-origin: 9px 7.2px;
     animation-name: im-roll;
-    animation-duration: 680ms;
-    animation-timing-function: var(--ease-out);
+
   }
 
   /* エンコーダー: 溝が送られ、矢印が上下に開く */
@@ -514,9 +513,8 @@ input[type="number"]::-webkit-inner-spin-button {
   .nav-item.active .im-drop { animation-name: im-drop; }
   .nav-item.active .im-tray {
     animation-name: im-tray;
-    animation-duration: 420ms;
-    animation-delay: 150ms;
-    animation-timing-function: ease-in-out;
+    animation-duration: calc(var(--dur-icon) * .7);
+    animation-delay: calc(var(--dur-icon) * .3);
   }
 
   /* 設定: 2 つのつまみが逆向きに動く。線の長さもつまみに合わせて変える */

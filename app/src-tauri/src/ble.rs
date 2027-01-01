@@ -120,25 +120,37 @@ fn parse_hold_timing(extra: &[u8]) -> Option<HoldTiming> {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Diagnostics {
+    #[serde(default)]
+    persistent: bool,
     active: bool,
     sent: u32,
     missed: u32,
     reconnects: u32,
     held: Vec<bool>,
-    presses: Vec<u16>,
+    presses: Vec<u32>,
 }
 
 fn parse_diagnostics(extra: &[u8]) -> Option<Diagnostics> {
     parse_hold_timing(extra)?;
     let offset = if extra[0] == M2R_TB_READ_ID { M2R_TB_READ_SIZE + M2R_TB_PREC_READ_SIZE } else { 0 };
-    let data = extra.get(offset + 4..)?.get(..106)?;
-    if data[0] != 0xd1 || data[1] > 1 { return None; }
+    let data = extra.get(offset + 4..)?;
+    let width = match data.first()? {
+        0xd1 => 2, // v0.22: temporary, one-hour measurement
+        0xd2 => 4, // v0.23: cumulative, stored on the keyboard
+        _ => return None,
+    };
+    let data = data.get(..20 + 43 * width)?;
+    if data[1] > 1 { return None; }
     let word = |i| u32::from_le_bytes([data[i], data[i+1], data[i+2], data[i+3]]);
     Some(Diagnostics {
+        persistent: width == 4,
         active: data[1] == 1,
         sent: word(2), missed: word(6), reconnects: word(10),
         held: (0..43).map(|i| data[14 + i / 8] & (1 << (i % 8)) != 0).collect(),
-        presses: data[20..].chunks_exact(2).map(|v| u16::from_le_bytes([v[0], v[1]])).collect(),
+        presses: data[20..].chunks_exact(width).map(|v| {
+            if width == 4 { u32::from_le_bytes([v[0], v[1], v[2], v[3]]) }
+            else { u16::from_le_bytes([v[0], v[1]]) as u32 }
+        }).collect(),
     })
 }
 
@@ -2297,6 +2309,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn persistent_counts_survive_the_16_bit_boundary() {
+        let mut data = vec![0x48, 16, 20, 0, 0xd2, 0];
+        data.resize(196, 0);
+        data[192..].copy_from_slice(&1234567u32.to_le_bytes());
+        assert!(parse_diagnostics(&data[..195]).is_none());
+        let diag = parse_diagnostics(&data).unwrap();
+        assert!(diag.persistent && !diag.active);
+        assert_eq!(diag.presses.len(), 43);
+        assert_eq!(diag.presses[42], 1234567);
+    }
+
+    #[test]
     fn diagnostics_require_a_complete_extension() {
         let mut data = vec![0x48, 16, 20, 0, 0xd1, 1];
         data.resize(110, 0);
@@ -2305,7 +2329,7 @@ mod tests {
         data[108..].copy_from_slice(&321u16.to_le_bytes());
         for n in 0..110 { assert!(parse_diagnostics(&data[..n]).is_none()); }
         let diag = parse_diagnostics(&data).unwrap();
-        assert!(diag.active && diag.held[42] && !diag.held[41]);
+        assert!(!diag.persistent && diag.active && diag.held[42] && !diag.held[41]);
         assert_eq!((diag.sent, diag.presses[42]), (70000, 321));
         let mut tb = vec![M2R_TB_READ_ID; M2R_TB_READ_SIZE + M2R_TB_PREC_READ_SIZE];
         tb.extend(data);
