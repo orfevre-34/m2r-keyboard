@@ -17,9 +17,11 @@ def launch(target, expected):
         output, errors = Path(tmp) / "progress", Path(tmp) / "errors"
         command = ["/usr/bin/open", "-n", "-g", "-W", "--stdout", str(output),
                    "--stderr", str(errors), str(APP), "--args", "ota", *target]
+        launcher_log = Path(tmp) / "launcher"
         output.touch()
         pending = ""
-        with output.open() as stream, subprocess.Popen(command) as proc:
+        with output.open() as stream, launcher_log.open("w") as log, \
+                subprocess.Popen(command, stderr=log) as proc:
             while True:
                 try:
                     proc.wait(timeout=0.3)
@@ -36,9 +38,12 @@ def launch(target, expected):
                     print(line, flush=True)
                 if proc.returncode is not None:
                     break
+        # 短い照会は open が PID を取得する前に終了します。失敗時には起動時の診断も表示します。
+        if expected or pending:
+            print(launcher_log.read_text(), file=sys.stderr, end="")
         if errors.exists():
             print(errors.read_text(), file=sys.stderr, end="")
-        return int(bool(proc.returncode or expected or pending))
+        return int(bool(expected or pending))
 
 
 def main():
