@@ -14,6 +14,9 @@ if(CONFIG_M2R_RF)
   if(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
     target_sources(app PRIVATE
       src/m2r_rf_right.c src/rf_pair.c src/m2r_rf_live.c core/rf_host.c)
+    # 右の物理キーだけを対象にします。ZMK が再処理するイベントには適用しません。
+    set_property(SOURCE "${APPLICATION_SOURCE_DIR}/src/physical_layouts.c" TARGET_DIRECTORY app
+                 APPEND PROPERTY COMPILE_DEFINITIONS raise_zmk_position_state_changed=m2r_rf_local_key)
     # Select our Studio transport only for RPC, never for keyboard HID.
     set_property(SOURCE "${APPLICATION_SOURCE_DIR}/src/studio/rpc.c" TARGET_DIRECTORY app
                  APPEND PROPERTY COMPILE_DEFINITIONS zmk_endpoint_get_selected=m2r_rpc_endpoint)

@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "rf_host.h"
+#include "rf_order.h"
 #include "rf_ota.h"
 #include "rf_prx.h"
 #include "rf_ptx.h"
@@ -1576,6 +1577,33 @@ static void test_power(void) {
         t;                                                                                         \
     } while (0)
 
+static void test_order(void) {
+    struct rf_order q = {.keys = {{100, 1, true}, {103, 1, false}}, .count = 2};
+    struct rf_local_key key;
+    /* 左が 102ms に押され、106ms に右が受信した場合、右の解放より前に処理します。 */
+    int64_t at = rf_left_time(106000, 4000 / RF_AGE_UNIT_US);
+    CHECK(at == 102, "左の押下時刻");
+    CHECK(rf_order_pop(&q, at, &key) && key.down && key.pos == 1, "右の押下が先");
+    CHECK(!rf_order_pop(&q, at, &key), "左の後の右の解放は保留");
+    CHECK(!rf_order_pop(&q, 108 - RF_ORDER_MS, &key), "待機中");
+    CHECK(rf_order_pop(&q, 109 - RF_ORDER_MS, &key) && !key.down, "期限で解放");
+    CHECK(!rf_order_pop(&q, INT64_MAX, &key), "二重送信なし");
+}
+
+static void test_retry_spacing(void) {
+    sim_init(0);
+    run(500000);
+    struct rf_ptx l = S.n[RF_LEFT].p, r = S.n[RF_RIGHT].p;
+    l.fails = r.fails = 0;
+    rf_ptx_result(&l, S.now, NULL);
+    rf_ptx_result(&r, S.now, NULL);
+    CHECK(r.not_before - l.not_before >= 900, "再送時に左の往復時間を確保");
+    for (int i = 0; i < 30 && l.state == RF_PTX_LINKED; i++) {
+        rf_ptx_result(&l, S.now + i * 1500, NULL);
+    }
+    CHECK(l.recovery_until > S.now && l.up, "接続を維持して送信間隔を短縮");
+}
+
 int main(void) {
     RUN(test_crypto());
     RUN(test_queue());
@@ -1621,6 +1649,8 @@ int main(void) {
     RUN(test_update(RF_RIGHT, 40000, 0, 200, true));
     RUN(test_update_resume());
     RUN(test_power());
+    RUN(test_order());
+    RUN(test_retry_spacing());
     int n;
     failures += test_ota(&n);
     checks += n;

@@ -163,6 +163,7 @@ const RF_MODULE_FILES: &[(&str, &str)] = &[
     ("core/rf_proto.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_proto.h")),
     ("core/rf_prx.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_prx.c")),
     ("core/rf_prx.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_prx.h")),
+    ("core/rf_order.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_order.h")),
     ("core/rf_ptx.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_ptx.c")),
     ("core/rf_ptx.h", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_ptx.h")),
     ("core/rf_queue.c", include_str!("../../../firmware/zmk-config/m2r-rf/core/rf_queue.c")),

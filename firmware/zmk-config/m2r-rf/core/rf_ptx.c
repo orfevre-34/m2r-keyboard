@@ -14,8 +14,11 @@ static uint32_t prng(struct rf_ptx *p) {
 }
 
 /* 左右が同時に送って衝突したとき、同じ間隔で再送し続けないようにずらす。
- * 1 往復が約 0.7ms なので、ずれの幅はそれより広く取る。右は短め、左は長めにする */
+ * 初回は左の送信と応答に必要な約 0.7ms を確保し、右が次の送信で左の入力を受け取れるようにします。 */
 static int64_t backoff(struct rf_ptx *p) {
+    if (p->state == RF_PTX_LINKED && p->fails == 1) {
+        return (p->station == RF_LEFT ? 0 : 1200) + (int64_t)(prng(p) % 4) * 100;
+    }
     uint32_t steps = p->station == RF_LEFT ? 12 : 8;
     return (p->station == RF_LEFT ? 100 : 0) + (int64_t)(prng(p) % steps) * 100;
 }
@@ -110,6 +113,9 @@ static int64_t interval(const struct rf_ptx *p, int64_t now) {
     if (p->station == RF_LEFT) {
         if (now < p->fast_until) {
             return RF_POLL_ACTIVE_US;
+        }
+        if (p->held && now < p->recovery_until) {
+            return RF_RECOVERY_HELD_US;
         }
         return p->held ? RF_KEEPALIVE_HELD_US : RF_KEEPALIVE_US;
     }
@@ -315,6 +321,10 @@ void rf_ptx_result(struct rf_ptx *p, int64_t now, const uint8_t *reply) {
     }
     if (p->fails < 255) {
         p->fails++;
+    }
+    /* 通信を再開する前後だけ左の押下状態をこまめに通知します。 */
+    if (p->station == RF_LEFT && p->up && p->fails == LINKED_TRIES) {
+        p->recovery_until = now + RF_ACTIVE_US;
     }
     p->not_before = now + backoff(p);
 

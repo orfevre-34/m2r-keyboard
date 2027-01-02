@@ -14,6 +14,7 @@
 #include <zmk/event_manager.h>
 #include <zmk/events/battery_state_changed.h>
 #include <zmk/events/ble_active_profile_changed.h>
+#include <zmk/events/position_state_changed.h>
 #include <zmk/hid.h>
 #include <zmk/hog.h>
 #include <zmk/split/central.h>
@@ -21,6 +22,9 @@
 
 #include "m2r_rf_cmd.h"
 #include "rf_radio.h"
+#include "rf_order.h"
+
+extern uint8_t m2r_mode(void);
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -80,6 +84,45 @@ static void raise_left(struct zmk_split_transport_peripheral_event ev) {
     zmk_split_transport_central_peripheral_event_handler(&m2r_rf_central, 0, ev);
 }
 
+/* 物理スキャンと無線の受信処理はともにシステムワークキューで実行されます。 */
+static struct rf_order pending;
+static void flush_right(int64_t through) {
+    struct rf_local_key key;
+    while (rf_order_pop(&pending, through, &key)) {
+        raise_zmk_position_state_changed((struct zmk_position_state_changed){
+            .source = ZMK_POSITION_STATE_CHANGE_SOURCE_LOCAL, .position = key.pos,
+            .state = key.down, .timestamp = k_uptime_get()});
+    }
+}
+
+static void release_right(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(order_work, release_right);
+static void schedule_right(void) {
+    if (pending.count) {
+        int64_t wait = pending.keys[0].at + RF_ORDER_MS - k_uptime_get();
+        k_work_reschedule(&order_work, K_MSEC(MAX(wait, 0)));
+    }
+}
+static void release_right(struct k_work *work) {
+    flush_right(k_uptime_get() - RF_ORDER_MS);
+    schedule_right();
+}
+
+int m2r_rf_local_key(struct zmk_position_state_changed ev) {
+    if (!m2r_rf_active() || !left_linked || m2r_mode() == 1) {
+        flush_right(INT64_MAX);
+        return raise_zmk_position_state_changed(ev);
+    }
+    if (pending.count == ARRAY_SIZE(pending.keys)) {
+        flush_right(pending.keys[0].at);
+    }
+    pending.keys[pending.count++] = (struct rf_local_key){ev.timestamp, ev.position, ev.state};
+    if (pending.count == 1) {
+        schedule_right();
+    }
+    return 0;
+}
+
 static void apply_left_keys(const uint8_t now[M2R_RF_KEYS_LEN]) {
     /* 離した分を先に渡す。1 件のレコードに両方が入るのは、再接続後の同期のときだけ */
     for (int press = 0; press < 2; press++) {
@@ -100,6 +143,7 @@ static void apply_left_keys(const uint8_t now[M2R_RF_KEYS_LEN]) {
 static void left_down(void) {
     static const uint8_t none[M2R_RF_KEYS_LEN];
 
+    flush_right(INT64_MAX);
     left_linked = false;
     apply_left_keys(none);
 }
@@ -492,6 +536,10 @@ static void on_record(const struct rf_rec *r) {
         break;
     case RF_REC_KEYS:
         if (r->len == M2R_RF_KEYS_LEN) {
+            if (memcmp(left_keys, r->data, sizeof(left_keys))) {
+                /* 左の送信時刻より前の右の打鍵だけを先に処理します。 */
+                flush_right(rf_left_time(r->t, r->age));
+            }
             count_latency(r);
             apply_left_keys(r->data);
         }
@@ -569,6 +617,7 @@ void m2r_rf_on_overflow(void) {
     if (left_linked) {
         m2r_rf_trial_passed();
     }
+    flush_right(INT64_MAX);
     apply_left_keys(keys);
     apply_host();
     update_ready();

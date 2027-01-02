@@ -20,6 +20,7 @@ enum rf_ptx_state { RF_PTX_OFF, RF_PTX_PAIR, RF_PTX_HELLO, RF_PTX_LINKED };
 #define RF_ACTIVE_US 2000000
 #define RF_RELAX_US 30000000
 /* 左の生存確認。キーを押している間は短くする */
+#define RF_RECOVERY_HELD_US 16000
 #define RF_KEEPALIVE_HELD_US 50000
 #define RF_KEEPALIVE_US 1000000
 /* ファームウェアの更新中は、左も右と同じ間隔で受け取りに行く。最後の受信からこの時間だけ続ける */
@@ -42,6 +43,7 @@ struct rf_ptx {
     struct rf_session s;
     struct rf_arq arq;
     int64_t last_ok, fail_since, last_activity, not_before, burst_at, burst_end, stage_start, ack_at;
+    int64_t recovery_until;
     int64_t fast_until, promised; /* promised は、最後の DATA でドングルに知らせた次の送信までの時間 */
     uint32_t prng;
     uint8_t station, state, chan, home, sweep, fails, burst_left;
