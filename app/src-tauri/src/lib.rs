@@ -2,6 +2,7 @@ mod ble;
 mod dongle;
 mod flasher;
 mod ota;
+mod ota_cli;
 mod settings;
 mod studio;
 mod usb;
@@ -2240,6 +2241,7 @@ async fn update_firmware(
         return Err("待ち受け中の本体が分かりません。最初からやり直してください。".into());
     }
 
+    let _update_lock = ota_cli::lock()?;
     let cancel = Arc::new(AtomicBool::new(false));
     {
         let mut running = state.update_cancel.lock().unwrap();
@@ -2652,6 +2654,14 @@ fn macos_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("ota")) {
+        if let Err(message) = ota_cli::run(args.collect()) {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+        return;
+    }
     #[cfg(windows)]
     let is_autostart = std::env::args().any(|a| a == "--autostart");
     #[cfg(windows)]

@@ -44,6 +44,23 @@
 
 入れ替え中に電池が切れると、起動しなくなります。その場合は、下の USB での書き込みで復旧します。
 
+### コマンドラインからドングルで更新する
+
+M2R Console v0.25.2 以降では画面を開かずに更新できます。macOS ではリポジトリの `tools/m2r-ota` を使います。Python 3 と、入力監視を許可した `/Applications/M2R Console.app` が必要です。Console に設定したビルド先のファイルを使う例です。
+
+```sh
+tools/m2r-ota status        # 左右の接続と電池残量
+tools/m2r-ota status 60     # 60 秒間の接続変化
+tools/m2r-ota --check both  # UF2 の検査のみ
+tools/m2r-ota both          # 左、右の順に書き込み
+```
+
+片側だけ更新する場合は `tools/m2r-ota right` のように指定します。`left` と `right` の後に UF2 のパス、`both` の後にフォルダのパスを指定することもできます。`both` は `m2r_left.uf2` と `m2r_right.uf2` を両方検査してから左の更新を開始し、失敗した時点で中止します。
+
+進捗は標準出力に 1 行ずつ JSON で出力します。再起動後に新しいファームウェアを確認すると `phase` が `done` になります。終了コードは成功時に 0、失敗時に 1 です。更新中はコマンドを終了したり、電源を切ったりしないでください。
+
+Console の実行ファイルにも `m2r-console ota right <UF2>`、`m2r-console ota both <フォルダ>`、`m2r-console ota status [秒数]` を指定できます。macOS でターミナルから直接起動するとドングルを開けない場合にも、上記のスクリプトは macOS の `open` を通じて署名済みのアプリを起動します。
+
 ### Bluetooth で更新する
 
 [uv](https://docs.astral.sh/uv/) が必要です。初回は、必要なツールをインターネットから取得します。

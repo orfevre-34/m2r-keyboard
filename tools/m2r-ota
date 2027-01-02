@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""macOS の M2R Console でドングル経由の更新と接続確認を行います。"""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+APP = Path("/Applications/M2R Console.app")
+ROOT = Path.home() / "Library/Application Support/m2r-console"
+
+
+def launch(target, expected):
+    # open の終了コードだけでは更新の成否が分からないので、左右別に完了通知を確認します。
+    with tempfile.TemporaryDirectory() as tmp:
+        output, errors = Path(tmp) / "progress", Path(tmp) / "errors"
+        command = ["/usr/bin/open", "-n", "-g", "-W", "--stdout", str(output),
+                   "--stderr", str(errors), str(APP), "--args", "ota", *target]
+        output.touch()
+        pending = ""
+        with output.open() as stream, subprocess.Popen(command) as proc:
+            while True:
+                try:
+                    proc.wait(timeout=0.3)
+                except subprocess.TimeoutExpired:
+                    pass
+                lines = (pending + stream.read()).split("\n")
+                pending = lines.pop()
+                for line in lines:
+                    event = json.loads(line)
+                    if event["phase"] == "done":
+                        expected.discard(event["side"])
+                    if event["phase"] == "status":
+                        expected = set() if event["readable"] else {"status"}
+                    print(line, flush=True)
+                if proc.returncode is not None:
+                    break
+        if errors.exists():
+            print(errors.read_text(), file=sys.stderr, end="")
+        return int(bool(proc.returncode or expected or pending))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="ファイルの検査だけを行います")
+    parser.add_argument("side", choices=["left", "right", "both", "status"])
+    parser.add_argument("path", nargs="?", help="UF2、両側ならフォルダ、status なら計測秒数")
+    args = parser.parse_args()
+    if args.side == "status":
+        if args.check or (args.path is not None and not args.path.isdecimal()):
+            parser.error("status の引数には計測秒数を指定してください。")
+        return launch(["status", args.path or "0"], {"status"})
+    if args.path is not None:
+        path = Path(args.path)
+    else:
+        settings = json.loads((ROOT / "settings.json").read_text())
+        path = Path(settings.get("zmkConfigPath") or ROOT / "zmk-config") / "out"
+        if args.side != "both":
+            path /= f"m2r_{args.side}.uf2"
+    target = [args.side, str(path.resolve())]
+    if args.check:
+        return subprocess.call([str(APP / "Contents/MacOS/m2r-console"), "ota", "--check", *target])
+    expected = {"left", "right"} if args.side == "both" else {args.side}
+    return launch(target, expected)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -165,7 +165,7 @@ fn open(api: &mut hidapi::HidApi) -> Option<hidapi::HidDevice> {
 }
 
 #[cfg(any(windows, target_os = "macos"))]
-fn read_state(d: &hidapi::HidDevice) -> Option<DongleState> {
+pub(crate) fn read_state(d: &hidapi::HidDevice) -> Option<DongleState> {
     let mut buf = [0u8; 45];
     buf[0] = REPORT_ID;
     let n = d.get_feature_report(&mut buf).ok()?;
